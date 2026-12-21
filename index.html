@@ -6,89 +6,54 @@
   <title>RiskChart Pro · 币安全量看盘与可变亏损风控终端</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body>
+<body data-theme="dark">
   <div class="app-shell">
-    <!-- Top Market & Toolbar Header (OpenMarket / Binance Pro Style) -->
+    <!-- Unified Single-Row Top Toolbar (FastBull Clean Style) -->
     <header class="topbar">
       <div class="topbar-left">
-        <div class="brand">
+        <div class="brand" title="RiskChart Pro · 币安看盘与可变亏损风控终端">
           <span class="brand-dot"></span>
           <span class="brand-name">RiskChart</span>
-          <span class="brand-tag">PRO</span>
         </div>
 
         <div class="divider"></div>
 
-        <!-- Market Type Switch -->
-        <div class="seg-group" id="marketTypeGroup" title="切换币安全量 U本位永续 / 现货">
-          <button class="seg-btn active" data-market="futures">U本位永续</button>
-          <button class="seg-btn" data-market="spot">现货</button>
-        </div>
-
-        <!-- Quick Core Watchlist (Lightweight 1-click access) -->
-        <div class="core-tabs" id="coreWatchlist">
-          <button class="core-tab active" data-sym="BTCUSDT" title="比特币 (2011至今全历史拼接)">BTC</button>
-          <button class="core-tab gold-tab" data-sym="XAUUSDT" title="币安国际现货黄金 TradFi 永续 (2000至今全历史拼接)">黄金 XAU</button>
-          <button class="core-tab" data-sym="ETHUSDT" title="以太坊">ETH</button>
-          <button class="core-tab" data-sym="SOLUSDT" title="Solana">SOL</button>
-        </div>
-
-        <!-- Searchable All-Binance Symbol Trigger -->
+        <!-- Symbol Search Trigger + Compact Market Type -->
         <button class="symbol-trigger" id="symbolModalTrigger" title="搜索全部币安交易对含 TradFi 黄金/美股 (快捷键 /)">
+          <svg class="search-svg" viewBox="0 0 16 16" width="13" height="13" fill="none">
+            <circle cx="7" cy="7" r="5" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M11 11l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
           <span class="sym-pair" id="activeSymbolName">BTC/USDT</span>
           <span class="sym-count" id="symbolCountBadge">全部</span>
           <span class="sym-caret">▾</span>
         </button>
 
-        <!-- Live Ticker Strip -->
-        <div class="ticker-strip">
-          <div class="ticker-price-block">
-            <span class="ticker-last" id="tickerLastPrice">--</span>
-            <span class="ticker-pct" id="tickerChangePct">--</span>
-          </div>
-          <div class="ticker-stat">
-            <span>24h高</span>
-            <b id="tickerHigh24">--</b>
-          </div>
-          <div class="ticker-stat">
-            <span>24h低</span>
-            <b id="tickerLow24">--</b>
-          </div>
-          <div class="ticker-stat">
-            <span>24h成交额</span>
-            <b id="tickerVol24">--</b>
-          </div>
-          <div class="ticker-stat" id="tickerFundingWrap">
-            <span>资金费率 / 倒计时</span>
-            <b id="tickerFunding">--</b>
-          </div>
+        <div class="seg-group market-seg" id="marketTypeGroup" title="切换币安 U本位永续 / 现货">
+          <button class="seg-btn active" data-market="futures">永续</button>
+          <button class="seg-btn" data-market="spot">现货</button>
         </div>
-      </div>
 
-      <div class="topbar-right">
-        <button class="icon-btn" id="alertListBtn" title="查看/管理当前币种到价预警">🔔 预警 <span class="badge-num" id="alertCountBadge">0</span></button>
-        <button class="icon-btn" id="journalBtn" title="打开交易计划快照与复盘统计（存在VPS，多设备同步）">📓 日志</button>
-        <div class="status-pill" id="connectionStatus" title="点击重新连接币安行情">
-          <span class="status-dot"></span>
-          <span class="status-text">连接中...</span>
+        <!-- Compact Live Quote -->
+        <div class="topbar-quote">
+          <span class="ticker-last" id="tickerLastPrice">--</span>
+          <span class="ticker-pct" id="tickerChangePct">--</span>
         </div>
-      </div>
-    </header>
 
-    <!-- Secondary Chart Sub-Bar: Timeframes, Indicators, Quick Actions -->
-    <div class="chart-subbar">
-      <div class="subbar-left">
-        <div class="seg-group" id="intervalGroup">
-          <button class="seg-btn" data-interval="5m">5m</button>
-          <button class="seg-btn" data-interval="15m">15m</button>
-          <button class="seg-btn active" data-interval="1h">1h</button>
-          <button class="seg-btn" data-interval="4h">4h</button>
-          <button class="seg-btn" data-interval="1d">1d</button>
-          <button class="seg-btn" data-interval="1w">1w</button>
-          <button class="seg-btn" data-interval="1M">1M</button>
+        <div class="divider"></div>
+
+        <!-- Clean Borderless Timeframes -->
+        <div class="tf-strip" id="intervalGroup">
+          <button class="tf-btn" data-interval="5m">5m</button>
+          <button class="tf-btn" data-interval="15m">15m</button>
+          <button class="tf-btn active" data-interval="1h">1h</button>
+          <button class="tf-btn" data-interval="4h">4h</button>
+          <button class="tf-btn" data-interval="1d">1d</button>
+          <button class="tf-btn" data-interval="1w">1w</button>
+          <button class="tf-btn" data-interval="1M">1M</button>
         </div>
-        <select class="extra-interval-select" id="extraIntervalSelect" title="更多币安周期">
-          <option value="">更多 ▾</option>
+        <select class="extra-interval-select" id="extraIntervalSelect" title="更多周期">
+          <option value="">▾</option>
           <option value="1m">1m</option>
           <option value="3m">3m</option>
           <option value="30m">30m</option>
@@ -100,372 +65,529 @@
 
         <div class="divider"></div>
 
-        <!-- Indicators -->
-        <div class="ema-toggles">
-          <label class="ema-pill ema-21"><input type="checkbox" id="ema21Toggle" checked />EMA 21</label>
-          <label class="ema-pill ema-55"><input type="checkbox" id="ema55Toggle" checked />EMA 55</label>
-          <label class="ema-pill ema-200"><input type="checkbox" id="ema200Toggle" checked />EMA 200</label>
-          <label class="ema-pill sig-pill" title="EMA21/200 金死叉(▲多/▼空) + 收盘连续3根站稳/跌破EMA200先行预警圆点"><input type="checkbox" id="macroSigToggle" checked />趋势信号</label>
-          <label class="ema-pill td9-pill" title="极简 TD 神奇九转（仅标注第 9 / 13 根，不遮挡盘面）"><input type="checkbox" id="td9Toggle" checked />TD9</label>
-          <label class="ema-pill pdh-pill" title="显示前一日最高/最低点虚线 (PDH / PDL)"><input type="checkbox" id="pdhToggle" />昨高低</label>
-          <label class="ema-pill boll-pill"><input type="checkbox" id="bollToggle" />BOLL</label>
+        <!-- Unified Indicators Popover (replaces 7 cluttered checkboxes) -->
+        <div class="popover-wrap" id="indicatorPopoverWrap">
+          <button class="ghost-btn" id="indicatorMenuBtn" title="配置图表技术指标">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+              <path d="M2 12l3.5-4.5 3 2.5L13.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>指标</span>
+            <span class="micro-badge" id="indicatorCountBadge">5</span>
+            <span class="caret-sm">▾</span>
+          </button>
+          <div class="popover-menu hidden" id="indicatorMenuPanel">
+            <div class="popover-title">图表指标开关</div>
+            <label class="pop-check"><input type="checkbox" id="ema21Toggle" checked /><span class="dot" style="background:#e69f00"></span>EMA 21 短期均线</label>
+            <label class="pop-check"><input type="checkbox" id="ema55Toggle" checked /><span class="dot" style="background:#c084fc"></span>EMA 55 中期均线</label>
+            <label class="pop-check"><input type="checkbox" id="ema200Toggle" checked /><span class="dot" style="background:#3b82f6"></span>EMA 200 牛熊分界</label>
+            <div class="pop-sep"></div>
+            <label class="pop-check" title="EMA21/200 金死叉(▲多/▼空) + 收盘连续3根站稳/跌破EMA200先行预警圆点"><input type="checkbox" id="macroSigToggle" checked /><span class="dot" style="background:#38bdf8"></span>趋势信号 (▲多 / ▼空 / ●预警)</label>
+            <label class="pop-check" title="极简 TD 神奇九转（仅标注第 9 / 13 根，不遮挡盘面）"><input type="checkbox" id="td9Toggle" checked /><span class="dot" style="background:#34d399"></span>TD9 神奇九转</label>
+            <label class="pop-check" title="显示前一日最高/最低点虚线 (PDH / PDL)"><input type="checkbox" id="pdhToggle" /><span class="dot" style="background:#fbbf24"></span>昨高低 (PDH / PDL)</label>
+            <label class="pop-check"><input type="checkbox" id="bollToggle" /><span class="dot" style="background:#22d3ee"></span>BOLL 布林带</label>
+          </div>
         </div>
+
+        <!-- Candlestick Style Cycle -->
+        <button class="ghost-btn" id="candleStyleBtn" title="切换 K 线样式（空心绿涨红跌 / 实心红绿 / 极简黑白）">空心K</button>
       </div>
 
-      <div class="subbar-right">
-        <button class="action-btn btn-long" id="createLongBtn" title="在当前价格放置做多风控框">+ 做多 Long</button>
-        <button class="action-btn btn-short" id="createShortBtn" title="在当前价格放置做空风控框">+ 做空 Short</button>
-        <button class="icon-btn" id="magnetBtn" title="磁铁吸附：拖动价格线时自动贴合K线高低点">🧲 磁铁</button>
-        <button class="icon-btn" id="candleStyleBtn" title="切换 K 线样式（空心绿涨红跌 / 实心红绿 / 极简黑白）">空心K</button>
-        <button class="icon-btn" id="themeToggleBtn" title="切换暗色 / 浅色白底盘面">🌙 暗色</button>
-        <button class="icon-btn" id="fitViewBtn" title="重置缩放与视角">重置视角</button>
-        <button class="icon-btn" id="clearToolBtn" title="清除画线">清除</button>
-      </div>
-    </div>
+      <div class="topbar-right">
+        <button class="ghost-btn" id="alertListBtn" title="查看/管理当前币种到价预警">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+            <path d="M8 2a4 4 0 00-4 4v2.6L2.7 11h10.6L12 8.6V6a4 4 0 00-4-4zM6.5 13a1.5 1.5 0 003 0" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>预警</span>
+          <span class="badge-num" id="alertCountBadge">0</span>
+        </button>
 
-    <!-- Main Workspace -->
+        <button class="ghost-btn" id="journalBtn" title="打开交易计划快照与复盘统计（VPS多设备同步）">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+            <rect x="3" y="2" width="10" height="12" rx="1.6" stroke="currentColor" stroke-width="1.35"/>
+            <path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+          </svg>
+          <span>日志</span>
+        </button>
+
+        <button class="ghost-btn" id="themeToggleBtn" title="切换全站浅色 / 暗色主题">🌙 暗色</button>
+
+        <div class="divider"></div>
+
+        <!-- FastBull-Style Right Panel Toggle (Expand / Minimize / Hide) -->
+        <button class="panel-toggle-btn" id="panelToggleBtn" title="隐藏 / 显示右侧风控面板 (快捷键 ])">
+          <svg viewBox="0 0 18 18" width="16" height="16" fill="none">
+            <rect x="2" y="3" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M11 3v12" stroke="currentColor" stroke-width="1.4"/>
+            <path class="toggle-arrow" d="M6.5 7l2 2-2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace (Floating Cards Separated by Calm Gutters) -->
     <main class="workspace">
-      <!-- Left Mini Drawing Rail (OpenMarket / TradingView style) -->
+      <!-- Left Vertical Drawing Rail -->
       <nav class="draw-rail" aria-label="画线工具栏">
         <button class="rail-btn active" id="railPointerBtn" title="十字光标 / 拖动图表">
           <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 2v16M2 10h16" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2"/></svg>
         </button>
-        <button class="rail-btn rail-long" id="railLongBtn" title="新建做多盈亏比框">
-          <span>多</span>
+        <button class="rail-btn rail-long" id="railLongBtn" title="新建做多风控框 (Long)">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+            <rect x="3" y="3" width="14" height="7" rx="1.5" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.4"/>
+            <rect x="3" y="10" width="14" height="6" rx="1.5" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3" stroke-dasharray="2 1.5"/>
+          </svg>
         </button>
-        <button class="rail-btn rail-short" id="railShortBtn" title="新建做空盈亏比框">
-          <span>空</span>
+        <button class="rail-btn rail-short" id="railShortBtn" title="新建做空风控框 (Short)">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+            <rect x="3" y="4" width="14" height="6" rx="1.5" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3" stroke-dasharray="2 1.5"/>
+            <rect x="3" y="10" width="14" height="7" rx="1.5" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.4"/>
+          </svg>
         </button>
         <button class="rail-btn" id="railHLineBtn" title="画水平支撑/阻力线（激活后点击图表添加）">
-          <svg viewBox="0 0 20 20" width="16" height="16"><path d="M2 10h16" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="10" r="2.2" fill="currentColor"/></svg>
+          <svg viewBox="0 0 20 20" width="16" height="16"><path d="M2.5 10h15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10" cy="10" r="2.2" fill="currentColor"/></svg>
         </button>
-        <button class="rail-btn" id="railAlertBtn" title="画到价预警线（点击图表放线，到价自动响铃+弹窗，右键删除）">🔔</button>
+        <button class="rail-btn" id="railAlertBtn" title="画到价预警线（点击图表放线，右键删除）">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+            <path d="M10 3a4.5 4.5 0 00-4.5 4.5v3L4 13.5h12l-1.5-3v-3A4.5 4.5 0 0010 3zM8.3 15.8a1.8 1.8 0 003.4 0" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
         <div class="rail-sep"></div>
-        <button class="rail-btn" id="railMagnetBtn" title="开关 K 线磁铁吸附">🧲</button>
+        <button class="rail-btn" id="railMagnetBtn" title="开关 K 线磁铁吸附">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+            <path d="M6 4v6a4 4 0 008 0V4M4.5 4h3M12.5 4h3" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+          </svg>
+        </button>
         <button class="rail-btn" id="railFitBtn" title="自动居中适配视角">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         </button>
-        <button class="rail-btn" id="railClearLinesBtn" title="清除全部水平线">
+        <button class="rail-btn" id="railClearLinesBtn" title="清除全部水平价位线">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none"><path d="M3 10h14M13 6l4 4-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-opacity="0.45"/><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <div class="rail-spacer"></div>
+        <button class="rail-btn rail-danger" id="clearToolBtn" title="清除当前多空风控框与水平线">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none"><path d="M4 6h12M8 6V4h4v2m-6 0v10a1 1 0 001 1h6a1 1 0 001-1V6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
       </nav>
 
-      <!-- Chart Stage -->
-      <section class="chart-stage" id="chartStage">
-        <div class="ohlc-bar" id="ohlcBar">
-          <span class="ohlc-symbol" id="ohlcSymbol">BTCUSDT · 1h</span>
-          <span class="ohlc-item">O <b id="ohlcO">--</b></span>
-          <span class="ohlc-item">H <b id="ohlcH">--</b></span>
-          <span class="ohlc-item">L <b id="ohlcL">--</b></span>
-          <span class="ohlc-item">C <b id="ohlcC">--</b></span>
-          <span class="ohlc-chg" id="ohlcChg">--</span>
-          <span class="ohlc-item">Vol <b id="ohlcV">--</b></span>
-          <span class="ohlc-ema ema21-text" id="legendEma21"></span>
-          <span class="ohlc-ema ema55-text" id="legendEma55"></span>
-          <span class="ohlc-ema ema200-text" id="legendEma200"></span>
-          <span class="ohlc-ema boll-text" id="legendBoll"></span>
-          <span class="ohlc-hist-badge" id="historySpanBadge"></span>
+      <!-- Center Chart Card (Canvas + FastBull-Style Bottom Tabs Bar) -->
+      <section class="chart-card">
+        <div class="chart-stage" id="chartStage">
+          <!-- Clean Transparent 2-Line OHLC Legend (Zero overlap with MTF strip) -->
+          <div class="ohlc-bar" id="ohlcBar">
+            <div class="ohlc-row">
+              <span class="ohlc-symbol" id="ohlcSymbol">BTCUSDT · 1h</span>
+              <span class="ohlc-item">开 <b id="ohlcO">--</b></span>
+              <span class="ohlc-item">高 <b id="ohlcH">--</b></span>
+              <span class="ohlc-item">低 <b id="ohlcL">--</b></span>
+              <span class="ohlc-item">收 <b id="ohlcC">--</b></span>
+              <span class="ohlc-chg" id="ohlcChg">--</span>
+              <span class="ohlc-item">量 <b id="ohlcV">--</b></span>
+              <span class="ohlc-hist-badge" id="historySpanBadge"></span>
+            </div>
+            <div class="ohlc-subrow">
+              <span class="ohlc-ema ema21-text" id="legendEma21"></span>
+              <span class="ohlc-ema ema55-text" id="legendEma55"></span>
+              <span class="ohlc-ema ema200-text" id="legendEma200"></span>
+              <span class="ohlc-ema boll-text" id="legendBoll"></span>
+            </div>
+          </div>
+
+          <!-- Multi-Timeframe EMA Trend Status Strip (Top-Right, Cleanly Anchored) -->
+          <div class="mtf-strip" id="mtfStrip" title="多周期 EMA200 趋势状态（点击直接切换周期）"></div>
+
+          <canvas id="chartCanvas"></canvas>
+
+          <!-- Floating Restore Pill when Right Panel is Completely Hidden -->
+          <button class="panel-restore-fab hidden" id="panelRestoreFab" title="展开右侧风控面板 (快捷键 ])">
+            <span class="fab-arrow">⇤</span>
+            <span class="fab-risk" id="fabRiskText">风控</span>
+          </button>
+
+          <!-- Bottom-Right Scale Controls: Auto & Log -->
+          <div class="axis-controls" id="axisControls">
+            <button class="axis-btn active" id="autoScaleBtn" title="自动适应价格高度（关闭后可自由上下拖动图表）">自动</button>
+            <button class="axis-btn" id="logScaleBtn" title="切换对数坐标 (Logarithmic Scale)">对数</button>
+          </div>
+
+          <!-- History Loading Indicator -->
+          <div class="history-loader hidden" id="historyLoader">加载更早历史K线...</div>
+
+          <!-- Toast notification inside chart -->
+          <div class="chart-toast" id="chartToast"></div>
         </div>
 
-        <!-- Multi-Timeframe EMA Trend Status Strip -->
-        <div class="mtf-strip" id="mtfStrip" title="多周期 EMA200 趋势状态（点击直接切换周期）"></div>
+        <!-- FastBull-Style Bottom Chart Tabs & Quick Order Bar -->
+        <div class="chart-bottom-bar">
+          <div class="core-tabs" id="coreWatchlist">
+            <button class="core-tab active" data-sym="BTCUSDT" title="比特币 (2011至今全历史拼接)">BTC</button>
+            <button class="core-tab gold-tab" data-sym="XAUUSDT" title="币安国际现货黄金 TradFi 永续 (2000至今全历史拼接)">黄金 XAU</button>
+            <button class="core-tab" data-sym="ETHUSDT" title="以太坊">ETH</button>
+            <button class="core-tab" data-sym="SOLUSDT" title="Solana">SOL</button>
+          </div>
+          <button class="tab-add-btn" id="openMoreSymBtn" title="搜索并切换更多币安品种 (快捷键 /)">＋</button>
 
-        <canvas id="chartCanvas"></canvas>
+          <div class="bottom-bar-spacer"></div>
 
-        <!-- Bottom-Right Scale Controls: Auto & Log (TradingView / Binance Standard Placement) -->
-        <div class="axis-controls" id="axisControls">
-          <button class="axis-btn active" id="autoScaleBtn" title="自动适应价格高度（关闭后可自由上下拖动图表）">自动</button>
-          <button class="axis-btn" id="logScaleBtn" title="切换对数坐标 (Logarithmic Scale)">对数</button>
+          <div class="quick-trade-actions">
+            <button class="action-btn btn-long" id="createLongBtn" title="在当前价格放置做多风控框">+ 做多 Long</button>
+            <button class="action-btn btn-short" id="createShortBtn" title="在当前价格放置做空风控框">+ 做空 Short</button>
+          </div>
         </div>
-
-        <!-- History Loading Indicator -->
-        <div class="history-loader hidden" id="historyLoader">加载更早历史K线...</div>
-
-        <!-- Toast notification inside chart -->
-        <div class="chart-toast" id="chartToast"></div>
       </section>
 
-      <!-- Right Risk & Position Control Panel -->
-      <aside class="risk-panel">
-        <!-- Core Mode Switch -->
-        <div class="panel-card highlight-card">
-          <div class="card-title-row">
-            <span class="card-title">计算逻辑模式</span>
-            <span class="mode-badge" id="modeBadge">仓位锁定 · 亏损可变</span>
+      <!-- Draggable Resize Splitter (FastBull .drag-line style) -->
+      <div class="panel-resizer" id="panelResizer" title="左右拖动调整风控面板宽度"></div>
+
+      <!-- Right Risk & Position Dock (Expanded / Minimized / Hidden) -->
+      <aside class="risk-dock" id="riskDock" data-state="expanded">
+        <!-- Minimized Compact Vertical Strip (54px wide) -->
+        <div class="risk-minibar hidden" id="riskMiniBar">
+          <button class="mini-ctrl-btn" id="miniExpandBtn" title="展开完整风控面板">⇤</button>
+          <button class="mini-ctrl-btn" id="miniHideBtn" title="完全隐藏右侧面板">⇥</button>
+          <div class="mini-sep"></div>
+          <div class="mini-stat-box safe" id="miniRiskBox" title="当前止损风险占本金比例（点击展开）">
+            <span class="mini-stat-lbl">风险</span>
+            <b class="mini-stat-val" id="miniRiskPct">--</b>
           </div>
-          <div class="mode-switch" id="calcModeGroup">
-            <button class="mode-btn active" data-mode="fixed_position">
-              <strong>🔒 锁仓位 · 亏损可变</strong>
-              <small>拖 SL 亏损金额实时变</small>
-            </button>
-            <button class="mode-btn" data-mode="fixed_risk">
-              <strong>🎯 锁风险 · 变 Qty</strong>
-              <small>以损定仓，自动缩仓</small>
-            </button>
+          <div class="mini-stat-box" id="miniRRBox" title="当前盈亏比 (TP:SL)（点击展开）">
+            <span class="mini-stat-lbl">R/R</span>
+            <b class="mini-stat-val" id="miniRRVal">--</b>
           </div>
+          <div class="mini-sep"></div>
+          <button class="mini-side-btn long" id="miniLongBtn" title="新建做多风控框">多</button>
+          <button class="mini-side-btn short" id="miniShortBtn" title="新建做空风控框">空</button>
+          <button class="mini-ctrl-btn" id="miniRollBtn" title="打开金字塔滚仓计划">🔺</button>
+          <button class="mini-ctrl-btn" id="miniSaveBtn" title="记录当前交易计划到日志">📌</button>
         </div>
 
-        <!-- Account & Max Risk Limit -->
-        <div class="panel-card">
-          <div class="card-title-row">
-            <span class="card-title">账户与风险上限</span>
-            <span class="muted-val text-amber" id="maxRiskUsdtLabel">上限 = 50.00 U</span>
-          </div>
-
-          <div class="form-grid-2">
-            <label class="field">
-              <span>总本金 (USDT)</span>
-              <input type="number" id="accountBalance" value="1000" min="1" step="100" />
-            </label>
-            <label class="field">
-              <span>单笔风险上限 (%)</span>
-              <input type="number" id="riskLimitPct" value="5" min="0.1" max="100" step="0.5" />
-            </label>
-          </div>
-
-          <div class="quick-pills" id="riskQuickPills">
-            <button data-risk="1">1%</button>
-            <button data-risk="2">2%</button>
-            <button data-risk="3">3%</button>
-            <button class="active" data-risk="5">5%</button>
-            <button data-risk="10">10%</button>
-          </div>
-
-          <div class="exceed-box" id="exceedBehaviorBox">
-            <span class="sub-label">止损超过风险上限时：</span>
-            <div class="seg-group full-width" id="exceedModeGroup">
-              <button class="seg-btn active" data-exceed="warn">⚠️ 允许拉 · 标红预警</button>
-              <button class="seg-btn" data-exceed="clamp">🛑 硬卡在红线</button>
+        <!-- Full Expanded Panel -->
+        <div class="risk-panel" id="riskPanel">
+          <!-- Panel Header with Minimize & Hide Buttons -->
+          <div class="panel-header">
+            <div class="panel-header-left">
+              <span class="panel-title">风控终端</span>
+              <span class="mode-badge" id="modeBadge">仓位锁定 · 亏损可变</span>
             </div>
-          </div>
-        </div>
-
-        <!-- Position Size Controls -->
-        <div class="panel-card" id="positionConfigCard">
-          <div class="card-title-row">
-            <span class="card-title">锁定仓位设置</span>
-            <span class="muted-val" id="posNotionalPreview">名义 ≈ -- U</span>
-          </div>
-
-          <div class="seg-group full-width" id="sizingTypeGroup">
-            <button class="seg-btn active" data-sizing="margin">保证金×杠杆</button>
-            <button class="seg-btn" data-sizing="notional">开仓价值 U</button>
-            <button class="seg-btn" data-sizing="qty">币数 Qty</button>
-          </div>
-
-          <div class="sizing-pane" id="paneMargin">
-            <label class="field">
-              <span>保证金 (USDT)</span>
-              <input type="number" id="marginInput" value="100" min="1" step="10" />
-            </label>
-          </div>
-
-          <div class="sizing-pane hidden" id="paneNotional">
-            <label class="field">
-              <span>开仓名义价值 (USDT)</span>
-              <input type="number" id="notionalInput" value="1000" min="1" step="50" />
-            </label>
-          </div>
-
-          <div class="sizing-pane hidden" id="paneQty">
-            <label class="field">
-              <span>固定开仓数量 (Qty 币数)</span>
-              <input type="number" id="qtyInput" value="0.011" min="0.000001" step="0.001" />
-            </label>
-          </div>
-
-          <!-- Shared Leverage Setting (applies consistently to Margin, Notional & Qty so Liq Price never disappears!) -->
-          <div class="leverage-shared" id="sharedLeverageBox">
-            <div class="lev-header-row">
-              <span class="sub-label">合约杠杆倍数（用于计算保证金与预估强平价）</span>
-              <div class="lev-inline-input">
-                <input type="number" id="leverageInput" value="10" min="1" max="125" step="1" />
-                <span>x</span>
-              </div>
-            </div>
-            <div class="quick-pills" id="levQuickPills">
-              <button data-lev="1">1x</button>
-              <button data-lev="3">3x</button>
-              <button data-lev="5">5x</button>
-              <button class="active" data-lev="10">10x</button>
-              <button data-lev="20">20x</button>
-              <button data-lev="50">50x</button>
+            <div class="panel-header-actions">
+              <button class="panel-icon-btn" id="panelMinBtn" title="最小化为迷你风控条">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+                  <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+              </button>
+              <button class="panel-icon-btn" id="panelHideBtn" title="隐藏右侧面板，全屏看盘 (快捷键 ])">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+                  <path d="M5.5 4l4 4-4 4M11.5 3.5v9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
             </div>
           </div>
 
-          <div class="check-row">
-            <label class="check-item">
-              <input type="checkbox" id="includeFeeToggle" />
-              <span>计入双边手续费</span>
-            </label>
-            <div class="fee-input-wrap">
-              <input type="number" id="feeRateInput" value="0.05" min="0" max="1" step="0.01" />
-              <span>%/边</span>
+          <!-- Always-Visible Risk Hero Summary (FastBull Stock-Info Style) -->
+          <div class="risk-hero">
+            <div class="risk-hero-top">
+              <span class="hero-label">当前止损风险</span>
+              <span class="risk-status-tag safe" id="riskStatusTag">安全范围</span>
             </div>
-          </div>
-
-          <div class="check-row">
-            <label class="check-item">
-              <input type="checkbox" id="showLiqToggle" checked />
-              <span>显示预估强平价</span>
-            </label>
-            <label class="check-item">
-              <input type="checkbox" id="showRiskLineToggle" checked />
-              <span>画风险上限线</span>
-            </label>
-          </div>
-
-          <div class="check-row">
-            <label class="check-item">
-              <input type="checkbox" id="showRRulerToggle" checked />
-              <span>画金字塔加仓线</span>
-            </label>
-            <span class="muted-val" id="atrStopBadge" title="当前止损距离与 ATR(14) 比值">ATR: --</span>
-          </div>
-        </div>
-
-        <!-- Live Risk Meter & Summary -->
-        <div class="panel-card live-card" id="liveMetricsCard">
-          <div class="card-title-row">
-            <span class="card-title">实时风控监控</span>
-            <span class="risk-status-tag safe" id="riskStatusTag">安全范围</span>
-          </div>
-
-          <div class="risk-meter-wrap">
-            <div class="risk-meter-labels">
-              <span>当前止损风险 (占本金)</span>
-              <strong id="riskPctDisplay">--</strong>
-            </div>
+            <div class="risk-hero-val" id="riskPctDisplay">--</div>
             <div class="risk-meter-track">
               <div class="risk-meter-fill" id="riskMeterFill"></div>
               <div class="risk-meter-threshold" id="riskMeterThreshold" title="单笔风险上限"></div>
             </div>
             <div class="risk-alert-banner hidden" id="riskAlertBanner"></div>
+
+            <!-- Precision TP / Entry / SL Inputs -->
+            <div class="price-edit-grid">
+              <label class="price-field tp-field">
+                <span>止盈 TP</span>
+                <input type="number" id="tpPriceInput" step="any" />
+              </label>
+              <label class="price-field entry-field">
+                <span>开仓 Entry</span>
+                <input type="number" id="entryPriceInput" step="any" />
+              </label>
+              <label class="price-field sl-field">
+                <span>止损 SL</span>
+                <input type="number" id="slPriceInput" step="any" />
+              </label>
+            </div>
           </div>
 
-          <div class="price-edit-grid">
-            <label class="price-field tp-field">
-              <span>止盈 TP</span>
-              <input type="number" id="tpPriceInput" step="any" />
-            </label>
-            <label class="price-field entry-field">
-              <span>开仓 Entry</span>
-              <input type="number" id="entryPriceInput" step="any" />
-            </label>
-            <label class="price-field sl-field">
-              <span>止损 SL</span>
-              <input type="number" id="slPriceInput" step="any" />
-            </label>
+          <!-- Clean 2-Tab Navigation inside Right Panel -->
+          <div class="panel-tabs" id="panelTabs">
+            <button class="panel-tab active" data-tab="risk">风控与仓位</button>
+            <button class="panel-tab" data-tab="pyramid">🔺 金字塔滚仓</button>
           </div>
 
-          <div class="metrics-list">
-            <div class="metric-row">
-              <span>方向 / 赔率 (TP:SL)</span>
-              <strong id="metricSideRR">--</strong>
-            </div>
-            <div class="metric-row">
-              <span>仓位价值</span>
-              <strong id="metricQty">--</strong>
-            </div>
-            <div class="metric-row">
-              <span>预期盈利 (TP)</span>
-              <strong class="text-green" id="metricTp">--</strong>
-            </div>
-            <div class="metric-row">
-              <span>预期亏损 (SL)</span>
-              <strong class="text-red" id="metricSl">--</strong>
-            </div>
-            <div class="metric-row">
-              <span id="riskLinePriceLabel">5% 风险上限价</span>
-              <div class="inline-action">
-                <strong class="text-amber" id="metricRiskPrice">--</strong>
-                <button class="mini-btn" id="snapToRiskBtn" title="把止损线精确对齐到风险上限红线">对齐</button>
+          <!-- Scrollable Panel Body -->
+          <div class="panel-body">
+            <!-- TAB 1: Risk & Position Controls -->
+            <div class="panel-tab-pane" id="panelPaneRisk">
+              <!-- Live Metrics List -->
+              <div class="panel-section">
+                <div class="metrics-list">
+                  <div class="metric-row">
+                    <span>方向 / 赔率</span>
+                    <strong id="metricSideRR">--</strong>
+                  </div>
+                  <div class="metric-row">
+                    <span>仓位价值</span>
+                    <strong id="metricQty">--</strong>
+                  </div>
+                  <div class="metric-row">
+                    <span>预期盈利 (TP)</span>
+                    <strong class="text-green" id="metricTp">--</strong>
+                  </div>
+                  <div class="metric-row">
+                    <span>预期亏损 (SL)</span>
+                    <strong class="text-red" id="metricSl">--</strong>
+                  </div>
+                  <div class="metric-row">
+                    <span id="riskLinePriceLabel">5% 风险上限价</span>
+                    <div class="inline-action">
+                      <strong class="text-amber" id="metricRiskPrice">--</strong>
+                      <button class="mini-btn" id="snapToRiskBtn" title="把止损线精确对齐到风险上限红线">对齐</button>
+                    </div>
+                  </div>
+                  <div class="metric-row" id="metricLiqRow">
+                    <span>预估强平价</span>
+                    <strong id="metricLiq">--</strong>
+                  </div>
+                  <div class="metric-row" id="metricFeeRow">
+                    <span>双边手续费</span>
+                    <strong id="metricFee">--</strong>
+                  </div>
+                  <div class="metric-row">
+                    <span>止损波动比</span>
+                    <strong class="muted-val" id="atrStopBadge" title="当前止损距离与 ATR(14) 比值">ATR: --</strong>
+                  </div>
+                </div>
+
+                <div class="btn-row-2">
+                  <button class="copy-plan-btn" id="copyPlanBtn">📋 复制参数</button>
+                  <button class="copy-plan-btn save-plan-btn" id="saveJournalBtn" title="保存当前计划到 VPS 交易日志">📌 记录计划</button>
+                </div>
+              </div>
+
+              <!-- Collapsible Accordion 1: Account & Position Size (Open by default) -->
+              <div class="accordion open" id="accPosition">
+                <button class="accordion-head" type="button" data-acc="accPosition">
+                  <span class="acc-title">本金与仓位设置</span>
+                  <span class="acc-meta" id="posNotionalPreview">名义 ≈ -- U</span>
+                  <span class="acc-chevron">⌃</span>
+                </button>
+                <div class="accordion-body">
+                  <div class="form-grid-2">
+                    <label class="field">
+                      <span>总本金 (USDT)</span>
+                      <input type="number" id="accountBalance" value="1000" min="1" step="100" />
+                    </label>
+                    <label class="field">
+                      <span class="field-head-row"><span>风险上限 (%)</span><em class="text-amber" id="maxRiskUsdtLabel">50 U</em></span>
+                      <input type="number" id="riskLimitPct" value="5" min="0.1" max="100" step="0.5" />
+                    </label>
+                  </div>
+
+                  <div class="quick-pills" id="riskQuickPills">
+                    <button data-risk="1">1%</button>
+                    <button data-risk="2">2%</button>
+                    <button data-risk="3">3%</button>
+                    <button class="active" data-risk="5">5%</button>
+                    <button data-risk="10">10%</button>
+                  </div>
+
+                  <div class="pos-subbox" id="positionConfigCard">
+                    <div class="seg-group full-width" id="sizingTypeGroup">
+                      <button class="seg-btn active" data-sizing="margin">保证金×杠杆</button>
+                      <button class="seg-btn" data-sizing="notional">开仓价值 U</button>
+                      <button class="seg-btn" data-sizing="qty">币数 Qty</button>
+                    </div>
+
+                    <div class="sizing-pane" id="paneMargin">
+                      <label class="field">
+                        <span>保证金 (USDT)</span>
+                        <input type="number" id="marginInput" value="100" min="1" step="10" />
+                      </label>
+                    </div>
+
+                    <div class="sizing-pane hidden" id="paneNotional">
+                      <label class="field">
+                        <span>开仓名义价值 (USDT)</span>
+                        <input type="number" id="notionalInput" value="1000" min="1" step="50" />
+                      </label>
+                    </div>
+
+                    <div class="sizing-pane hidden" id="paneQty">
+                      <label class="field">
+                        <span>固定开仓数量 (Qty 币数)</span>
+                        <input type="number" id="qtyInput" value="0.011" min="0.000001" step="0.001" />
+                      </label>
+                    </div>
+
+                    <!-- Shared Leverage Setting -->
+                    <div class="leverage-shared" id="sharedLeverageBox">
+                      <div class="lev-header-row">
+                        <span class="sub-label">合约杠杆倍数</span>
+                        <div class="lev-inline-input">
+                          <input type="number" id="leverageInput" value="10" min="1" max="125" step="1" />
+                          <span>x</span>
+                        </div>
+                      </div>
+                      <div class="quick-pills" id="levQuickPills">
+                        <button data-lev="1">1x</button>
+                        <button data-lev="3">3x</button>
+                        <button data-lev="5">5x</button>
+                        <button class="active" data-lev="10">10x</button>
+                        <button data-lev="20">20x</button>
+                        <button data-lev="50">50x</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Collapsible Accordion 2: Mode & Display Settings (Collapsed by default for clean look) -->
+              <div class="accordion" id="accAdvanced">
+                <button class="accordion-head" type="button" data-acc="accAdvanced">
+                  <span class="acc-title">计算模式与图表辅助线</span>
+                  <span class="acc-chevron">⌃</span>
+                </button>
+                <div class="accordion-body">
+                  <div class="mode-switch" id="calcModeGroup">
+                    <button class="mode-btn active" data-mode="fixed_position">
+                      <strong>🔒 锁仓位 · 亏损可变</strong>
+                      <small>拖 SL 亏损实时变</small>
+                    </button>
+                    <button class="mode-btn" data-mode="fixed_risk">
+                      <strong>🎯 锁风险 · 变 Qty</strong>
+                      <small>以损定仓，自动缩仓</small>
+                    </button>
+                  </div>
+
+                  <div class="exceed-box" id="exceedBehaviorBox">
+                    <span class="sub-label">止损超过风险上限时：</span>
+                    <div class="seg-group full-width" id="exceedModeGroup">
+                      <button class="seg-btn active" data-exceed="warn">⚠️ 标红预警</button>
+                      <button class="seg-btn" data-exceed="clamp">🛑 硬卡红线</button>
+                    </div>
+                  </div>
+
+                  <div class="check-row">
+                    <label class="check-item">
+                      <input type="checkbox" id="includeFeeToggle" />
+                      <span>计入双边手续费</span>
+                    </label>
+                    <div class="fee-input-wrap">
+                      <input type="number" id="feeRateInput" value="0.05" min="0" max="1" step="0.01" />
+                      <span>%/边</span>
+                    </div>
+                  </div>
+
+                  <div class="check-row">
+                    <label class="check-item">
+                      <input type="checkbox" id="showLiqToggle" checked />
+                      <span>显示预估强平价</span>
+                    </label>
+                    <label class="check-item">
+                      <input type="checkbox" id="showRiskLineToggle" checked />
+                      <span>画风险上限线</span>
+                    </label>
+                  </div>
+
+                  <div class="check-row">
+                    <label class="check-item">
+                      <input type="checkbox" id="showRRulerToggle" checked />
+                      <span>画金字塔加仓线 (+2R / +3R)</span>
+                    </label>
+                  </div>
+                </div>
               </div>
             </div>
-            <div class="metric-row" id="metricLiqRow">
-              <span>预估强平价</span>
-              <strong id="metricLiq">--</strong>
-            </div>
-            <div class="metric-row" id="metricFeeRow">
-              <span>双边手续费</span>
-              <strong id="metricFee">--</strong>
-            </div>
-          </div>
 
-          <div class="btn-row-2">
-            <button class="copy-plan-btn" id="copyPlanBtn">📋 复制参数</button>
-            <button class="copy-plan-btn save-plan-btn" id="saveJournalBtn" title="保存当前计划到 VPS 交易日志">📌 记录计划</button>
-          </div>
-        </div>
+            <!-- TAB 2: Pyramid Rolling Calculator -->
+            <div class="panel-tab-pane hidden" id="panelPanePyramid">
+              <div class="panel-section">
+                <div class="card-title-row">
+                  <span class="card-title">金字塔比例 (+2R / +3R)</span>
+                  <span class="roll-badge locked" id="rollUnlockBadge">🔒 等待 +2R</span>
+                </div>
 
-        <!-- Pyramid Rolling / Scaling-In Calculator (5:3:2 default) -->
-        <div class="panel-card rolling-card" id="rollingCard">
-          <div class="card-title-row">
-            <span class="card-title">🔺 金字塔滚仓计划</span>
-            <span class="roll-badge locked" id="rollUnlockBadge">🔒 等待 +2R</span>
-          </div>
+                <div class="quick-pills" id="pyrRatioPills">
+                  <button class="active" data-ratio="5:3:2">5:3:2</button>
+                  <button data-ratio="5:3:1">5:3:1</button>
+                  <button data-ratio="4:3:2">4:3:2</button>
+                  <button data-ratio="6:3:1">6:3:1</button>
+                </div>
 
-          <!-- Ratio Controls (Fixed +2R / +3R Triggers) -->
-          <div class="pyr-controls">
-            <div class="cap-row">
-              <span class="sub-label">金字塔比例 (+2R / +3R)</span>
-              <div class="quick-pills pyr-ratio-pills" id="pyrRatioPills">
-                <button class="active" data-ratio="5:3:2">5:3:2</button>
-                <button data-ratio="5:3:1">5:3:1</button>
-                <button data-ratio="4:3:2">4:3:2</button>
-                <button data-ratio="6:3:1">6:3:1</button>
+                <!-- 3-Tier Pyramid Execution Table -->
+                <div class="pyr-table">
+                  <div class="pyr-head">
+                    <span>阶段</span>
+                    <span class="right">触发价格</span>
+                    <span class="right">加仓金额</span>
+                    <span class="right">合并均价</span>
+                  </div>
+                  <div class="pyr-row" id="pyrRow1">
+                    <span class="pyr-tag t1" id="pyrTag1">①底仓(5)</span>
+                    <b class="right" id="pyrP1">--</b>
+                    <b class="right" id="pyrN1">--</b>
+                    <b class="right muted" id="pyrAvg1">--</b>
+                  </div>
+                  <div class="pyr-row" id="pyrRow2">
+                    <span class="pyr-tag t2" id="pyrTag2">②2R(3)</span>
+                    <b class="right text-amber" id="pyrP2">--</b>
+                    <b class="right text-amber" id="pyrN2">--</b>
+                    <b class="right" id="pyrAvg2">--</b>
+                  </div>
+                  <div class="pyr-row" id="pyrRow3">
+                    <span class="pyr-tag t3" id="pyrTag3">③3R(2)</span>
+                    <b class="right text-cyan" id="pyrP3">--</b>
+                    <b class="right text-cyan" id="pyrN3">--</b>
+                    <b class="right" id="pyrAvg3">--</b>
+                  </div>
+                </div>
+
+                <!-- Summary Metrics -->
+                <div class="metrics-list">
+                  <div class="metric-row">
+                    <span>满仓总仓位 / 保证金</span>
+                    <strong id="pyrTotalPos">--</strong>
+                  </div>
+                  <div class="metric-row">
+                    <span>满仓保本位 (零风险SL)</span>
+                    <strong class="text-amber" id="pyrBreakeven">--</strong>
+                  </div>
+                  <div class="metric-row">
+                    <span>滚仓吃到 TP 预期盈利</span>
+                    <strong class="text-green" id="pyrCombinedTp">--</strong>
+                  </div>
+                </div>
+
+                <button class="copy-plan-btn" id="copyRollPlanBtn">📋 复制金字塔滚仓挂单计划</button>
               </div>
             </div>
           </div>
-
-          <!-- 3-Tier Pyramid Execution Table -->
-          <div class="pyr-table">
-            <div class="pyr-head">
-              <span>阶段</span>
-              <span class="right">触发价格</span>
-              <span class="right">加仓金额</span>
-              <span class="right">合并均价</span>
-            </div>
-            <div class="pyr-row" id="pyrRow1">
-              <span class="pyr-tag t1" id="pyrTag1">①底仓(5)</span>
-              <b class="right" id="pyrP1">--</b>
-              <b class="right" id="pyrN1">--</b>
-              <b class="right muted" id="pyrAvg1">--</b>
-            </div>
-            <div class="pyr-row" id="pyrRow2">
-              <span class="pyr-tag t2" id="pyrTag2">②2R(3)</span>
-              <b class="right text-amber" id="pyrP2">--</b>
-              <b class="right text-amber" id="pyrN2">--</b>
-              <b class="right" id="pyrAvg2">--</b>
-            </div>
-            <div class="pyr-row" id="pyrRow3">
-              <span class="pyr-tag t3" id="pyrTag3">③3R(2)</span>
-              <b class="right text-cyan" id="pyrP3">--</b>
-              <b class="right text-cyan" id="pyrN3">--</b>
-              <b class="right" id="pyrAvg3">--</b>
-            </div>
-          </div>
-
-          <!-- Summary Metrics -->
-          <div class="metrics-list">
-            <div class="metric-row">
-              <span>满仓总仓位 / 保证金</span>
-              <strong id="pyrTotalPos">--</strong>
-            </div>
-            <div class="metric-row">
-              <span>满仓保本位 (零风险SL)</span>
-              <strong class="text-amber" id="pyrBreakeven">--</strong>
-            </div>
-            <div class="metric-row">
-              <span>滚仓吃到 TP 预期盈利</span>
-              <strong class="text-green" id="pyrCombinedTp">--</strong>
-            </div>
-          </div>
-
-          <button class="copy-plan-btn" id="copyRollPlanBtn">📋 复制金字塔滚仓挂单计划</button>
         </div>
       </aside>
     </main>
+
+    <!-- Global Slim Status Footer (FastBull .footerInfo Style) -->
+    <footer class="status-footer">
+      <div class="footer-stats">
+        <span class="f-stat">24h高 <b id="tickerHigh24">--</b></span>
+        <span class="f-dot">·</span>
+        <span class="f-stat">24h低 <b id="tickerLow24">--</b></span>
+        <span class="f-dot">·</span>
+        <span class="f-stat">24h成交额 <b id="tickerVol24">--</b></span>
+        <span class="f-stat" id="tickerFundingWrap"><span class="f-dot">·</span> 资金费率 <b id="tickerFunding">--</b></span>
+      </div>
+      <div class="footer-right">
+        <span class="footer-clock" id="liveClock">--:--:-- UTC+8</span>
+        <div class="status-pill" id="connectionStatus" title="点击重新连接币安行情">
+          <span class="status-dot"></span>
+          <span class="status-text">连接中...</span>
+        </div>
+      </div>
+    </footer>
   </div>
 
   <!-- Searchable All-Binance Symbol Picker Modal -->
@@ -474,7 +596,7 @@
       <div class="modal-header">
         <div class="modal-search-box">
           <span class="search-icon">🔍</span>
-          <input id="symbolSearchInput" type="text" placeholder="搜索全部币安交易对，如 BTC / PEPE / SUI / WIF / 1000SHIB..." autocomplete="off" />
+          <input id="symbolSearchInput" type="text" placeholder="搜索全部币安交易对，如 BTC / XAU / ETH / SOL / PEPE..." autocomplete="off" />
           <button class="modal-close-btn" id="symbolModalClose" title="关闭 (ESC)">✕</button>
         </div>
         <div class="modal-tabs" id="symbolFilterTabs">

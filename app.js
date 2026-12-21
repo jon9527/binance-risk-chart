@@ -32,6 +32,9 @@
     interval: saved.interval || '1h',
     candleStyle: saved.candleStyleV3 || 'hollow', // 'hollow' (绿空心涨/红实心跌) | 'classic' | 'mono'
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
+    panelState: saved.panelState || 'expanded', // 'expanded' | 'minimized' | 'hidden'
+    panelWidth: saved.panelWidth || 312,
+    panelTab: saved.panelTab || 'risk', // 'risk' | 'pyramid'
     candles: [],
     isLive: false,
     loadingOlder: false,
@@ -118,6 +121,9 @@
           interval: state.interval,
           candleStyleV3: state.candleStyle,
           chartTheme: state.chartTheme,
+          panelState: state.panelState,
+          panelWidth: state.panelWidth,
+          panelTab: state.panelTab,
           favorites: [...state.favorites],
           ema21: state.showEma[21],
           ema55: state.showEma[55],
@@ -288,6 +294,33 @@
     copyRollPlanBtn: document.getElementById('copyRollPlanBtn'),
 
     symbolModalBackdrop: document.getElementById('symbolModalBackdrop'),
+    openMoreSymBtn: document.getElementById('openMoreSymBtn'),
+    indicatorMenuBtn: document.getElementById('indicatorMenuBtn'),
+    indicatorMenuPanel: document.getElementById('indicatorMenuPanel'),
+    indicatorCountBadge: document.getElementById('indicatorCountBadge'),
+    panelToggleBtn: document.getElementById('panelToggleBtn'),
+    panelResizer: document.getElementById('panelResizer'),
+    riskDock: document.getElementById('riskDock'),
+    riskMiniBar: document.getElementById('riskMiniBar'),
+    riskPanel: document.getElementById('riskPanel'),
+    panelMinBtn: document.getElementById('panelMinBtn'),
+    panelHideBtn: document.getElementById('panelHideBtn'),
+    panelRestoreFab: document.getElementById('panelRestoreFab'),
+    fabRiskText: document.getElementById('fabRiskText'),
+    miniExpandBtn: document.getElementById('miniExpandBtn'),
+    miniHideBtn: document.getElementById('miniHideBtn'),
+    miniRiskBox: document.getElementById('miniRiskBox'),
+    miniRiskPct: document.getElementById('miniRiskPct'),
+    miniRRBox: document.getElementById('miniRRBox'),
+    miniRRVal: document.getElementById('miniRRVal'),
+    miniLongBtn: document.getElementById('miniLongBtn'),
+    miniShortBtn: document.getElementById('miniShortBtn'),
+    miniRollBtn: document.getElementById('miniRollBtn'),
+    miniSaveBtn: document.getElementById('miniSaveBtn'),
+    panelTabs: document.getElementById('panelTabs'),
+    panelPaneRisk: document.getElementById('panelPaneRisk'),
+    panelPanePyramid: document.getElementById('panelPanePyramid'),
+    liveClock: document.getElementById('liveClock'),
     symbolSearchInput: document.getElementById('symbolSearchInput'),
     symbolModalClose: document.getElementById('symbolModalClose'),
     symbolFilterTabs: document.getElementById('symbolFilterTabs'),
@@ -647,9 +680,9 @@
       };
     }
     return {
-      bg: '#080a0e',
-      grid: 'rgba(32, 40, 53, 0.52)',
-      axisLine: '#202835',
+      bg: '#0d1118',
+      grid: 'rgba(30, 38, 52, 0.52)',
+      axisLine: '#1e2634',
       axisText: '#687385',
       hiloText: 'rgba(203, 213, 225, 0.78)',
       crosshair: 'rgba(148, 163, 184, 0.36)',
@@ -2998,11 +3031,15 @@
     el.bollToggle.checked = state.showBoll;
     el.logScaleBtn.classList.toggle('active', state.scaleMode === 'log');
     el.autoScaleBtn.classList.toggle('active', state.autoScaleY);
-    el.magnetBtn.classList.toggle('active', state.magnet);
+    if (el.magnetBtn) el.magnetBtn.classList.toggle('active', state.magnet);
     el.railMagnetBtn.classList.toggle('active', state.magnet);
     const styleLabels = { hollow: '空心K', classic: '红绿K', mono: '黑白K' };
     el.candleStyleBtn.textContent = styleLabels[state.candleStyle] || '空心K';
-    el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️ 白底' : '🌙 暗色';
+    document.body.dataset.theme = state.chartTheme;
+    el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️ 浅色' : '🌙 暗色';
+    updateIndicatorCountBadge();
+    applyPanelState(state.panelState, false);
+    applyPanelTab(state.panelTab, false);
     el.activeSymbolName.textContent = state.symbol.endsWith('USDT') ? `${state.symbol.slice(0, -4)}/USDT` : state.symbol;
 
     // Sync active buttons from saved prefs
@@ -3034,7 +3071,7 @@
     const balance = Math.max(1, Number(state.accountBalance) || 1000);
     const riskPct = Math.max(0.1, Number(state.riskLimitPct) || 5);
     const maxRiskU = balance * (riskPct / 100);
-    el.maxRiskUsdtLabel.textContent = `上限 = ${fmtUsdt(maxRiskU)} U`;
+    el.maxRiskUsdtLabel.textContent = `${fmtUsdt(maxRiskU)} U`;
     el.riskLinePriceLabel.textContent = `${riskPct}% 风险上限价`;
 
     const isFixedPos = state.calcMode === 'fixed_position';
@@ -3062,6 +3099,11 @@
       el.metricRiskPrice.textContent = '--';
       el.metricLiq.textContent = '--';
       el.metricFee.textContent = '--';
+      if (el.miniRiskPct) el.miniRiskPct.textContent = '--';
+      if (el.miniRRVal) el.miniRRVal.textContent = '--';
+      if (el.miniRiskBox) el.miniRiskBox.className = 'mini-stat-box safe';
+      if (el.fabRiskText) el.fabRiskText.textContent = '风控';
+      if (el.panelRestoreFab) el.panelRestoreFab.classList.remove('danger');
       return;
     }
 
@@ -3113,6 +3155,13 @@
     }
 
     el.metricSideRR.textContent = `${m.side === 'long' ? '做多 Long' : '做空 Short'} · R/R ${m.rr.toFixed(2)}`;
+    if (el.miniRiskPct) el.miniRiskPct.textContent = `-${m.slAccPct.toFixed(1)}%`;
+    if (el.miniRRVal) el.miniRRVal.textContent = `${m.rr.toFixed(1)}R`;
+    if (el.miniRiskBox) {
+      el.miniRiskBox.className = `mini-stat-box ${m.isOverRisk || m.liqBeforeSl ? 'danger' : m.slAccPct >= riskPct * 0.85 ? 'warn' : 'safe'}`;
+    }
+    if (el.fabRiskText) el.fabRiskText.textContent = `-${m.slAccPct.toFixed(1)}% · ${m.rr.toFixed(1)}R`;
+    if (el.panelRestoreFab) el.panelRestoreFab.classList.toggle('danger', Boolean(m.isOverRisk || m.liqBeforeSl));
     el.metricQty.textContent = `${fmtUsdt(m.notional)} U (保证金 ${fmtUsdt(m.requiredMargin)} U)`;
     el.metricTp.textContent = `${fmtUsdt(m.tpNet, true)} U · ${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R (+${Math.abs(m.tpMovePct).toFixed(2)}%)`;
     el.metricSl.textContent = `-${fmtUsdt(m.slLossNet)} U · -${m.slInR.toFixed(2)}R (-${Math.abs(m.slMovePct).toFixed(2)}%)`;
@@ -3514,10 +3563,75 @@
 
   function toggleMagnet() {
     state.magnet = !state.magnet;
-    el.magnetBtn.classList.toggle('active', state.magnet);
+    if (el.magnetBtn) el.magnetBtn.classList.toggle('active', state.magnet);
     el.railMagnetBtn.classList.toggle('active', state.magnet);
     persistPrefs();
     showToast(state.magnet ? '🧲 磁铁吸附已开启（自动贴合K线高低点）' : '磁铁吸附已关闭');
+  }
+
+  // ---------------- FastBull-Style Layout Controls (Panel Dock, Resize, Tabs, Popover, Clock) ----------------
+  function updateIndicatorCountBadge() {
+    if (!el.indicatorCountBadge) return;
+    let count = 0;
+    if (state.showEma[21]) count++;
+    if (state.showEma[55]) count++;
+    if (state.showEma[200]) count++;
+    if (state.showMacroSignals) count++;
+    if (state.showTd9) count++;
+    if (state.showPdh) count++;
+    if (state.showBoll) count++;
+    el.indicatorCountBadge.textContent = String(count);
+  }
+
+  function applyPanelState(nextState, save = true) {
+    state.panelState = nextState;
+    if (!el.riskDock) return;
+    el.riskDock.dataset.state = nextState;
+    if (nextState === 'expanded') {
+      el.riskDock.style.width = `${Math.max(276, Math.min(440, state.panelWidth || 312))}px`;
+      el.riskPanel.classList.remove('hidden');
+      el.riskMiniBar.classList.add('hidden');
+      el.panelResizer.classList.remove('hidden');
+      el.panelRestoreFab.classList.add('hidden');
+      el.panelToggleBtn.classList.remove('collapsed');
+    } else if (nextState === 'minimized') {
+      el.riskDock.style.width = '54px';
+      el.riskPanel.classList.add('hidden');
+      el.riskMiniBar.classList.remove('hidden');
+      el.panelResizer.classList.add('hidden');
+      el.panelRestoreFab.classList.add('hidden');
+      el.panelToggleBtn.classList.add('collapsed');
+    } else {
+      el.riskPanel.classList.add('hidden');
+      el.riskMiniBar.classList.add('hidden');
+      el.panelResizer.classList.add('hidden');
+      el.panelRestoreFab.classList.remove('hidden');
+      el.panelToggleBtn.classList.add('collapsed');
+    }
+    if (save) persistPrefs();
+    requestAnimationFrame(resizeCanvas);
+  }
+
+  function applyPanelTab(tabName, save = true) {
+    state.panelTab = tabName === 'pyramid' ? 'pyramid' : 'risk';
+    if (!el.panelTabs) return;
+    el.panelTabs.querySelectorAll('.panel-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === state.panelTab);
+    });
+    el.panelPaneRisk.classList.toggle('hidden', state.panelTab !== 'risk');
+    el.panelPanePyramid.classList.toggle('hidden', state.panelTab !== 'pyramid');
+    if (save) persistPrefs();
+  }
+
+  function updateLiveClock() {
+    if (!el.liveClock) return;
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    const offsetH = -now.getTimezoneOffset() / 60;
+    const tz = `UTC${offsetH >= 0 ? '+' : ''}${offsetH}`;
+    el.liveClock.textContent = `${hh}:${mm}:${ss} ${tz}`;
   }
 
   // ---------------- Event Wiring ----------------
@@ -3618,6 +3732,88 @@
 
   // Symbol Modal Events
   el.symbolModalTrigger.addEventListener('click', openSymbolModal);
+  if (el.openMoreSymBtn) el.openMoreSymBtn.addEventListener('click', openSymbolModal);
+
+  // Indicator Popover Menu
+  if (el.indicatorMenuBtn && el.indicatorMenuPanel) {
+    el.indicatorMenuBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = el.indicatorMenuPanel.classList.contains('hidden');
+      el.indicatorMenuPanel.classList.toggle('hidden', !willOpen);
+      el.indicatorMenuBtn.classList.toggle('active', willOpen);
+    });
+    el.indicatorMenuPanel.addEventListener('click', (e) => e.stopPropagation());
+    document.addEventListener('click', () => {
+      el.indicatorMenuPanel.classList.add('hidden');
+      el.indicatorMenuBtn.classList.remove('active');
+    });
+  }
+
+  // Right Panel Dock Controls (Expand / Minimize / Hide / Drag-Resize / Tabs / Accordions)
+  if (el.panelToggleBtn) {
+    el.panelToggleBtn.addEventListener('click', () => {
+      applyPanelState(state.panelState === 'expanded' ? 'hidden' : 'expanded');
+    });
+  }
+  if (el.panelMinBtn) el.panelMinBtn.addEventListener('click', () => applyPanelState('minimized'));
+  if (el.panelHideBtn) el.panelHideBtn.addEventListener('click', () => applyPanelState('hidden'));
+  if (el.panelRestoreFab) el.panelRestoreFab.addEventListener('click', () => applyPanelState('expanded'));
+  if (el.miniExpandBtn) el.miniExpandBtn.addEventListener('click', () => applyPanelState('expanded'));
+  if (el.miniHideBtn) el.miniHideBtn.addEventListener('click', () => applyPanelState('hidden'));
+  if (el.miniRiskBox) el.miniRiskBox.addEventListener('click', () => applyPanelState('expanded'));
+  if (el.miniRRBox) el.miniRRBox.addEventListener('click', () => applyPanelState('expanded'));
+  if (el.miniLongBtn) el.miniLongBtn.addEventListener('click', () => createPositionTool('long'));
+  if (el.miniShortBtn) el.miniShortBtn.addEventListener('click', () => createPositionTool('short'));
+  if (el.miniRollBtn) {
+    el.miniRollBtn.addEventListener('click', () => {
+      applyPanelTab('pyramid');
+      applyPanelState('expanded');
+    });
+  }
+  if (el.miniSaveBtn) el.miniSaveBtn.addEventListener('click', saveCurrentPlanToJournal);
+
+  if (el.panelTabs) {
+    el.panelTabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('.panel-tab');
+      if (!btn || !btn.dataset.tab) return;
+      applyPanelTab(btn.dataset.tab);
+    });
+  }
+
+  document.querySelectorAll('.accordion-head').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const acc = btn.closest('.accordion');
+      if (acc) acc.classList.toggle('open');
+    });
+  });
+
+  // Left-Edge Drag Resizer for Right Panel (FastBull .drag-line style)
+  if (el.panelResizer && el.riskDock) {
+    let resizingPanel = false;
+    el.panelResizer.addEventListener('mousedown', (e) => {
+      if (state.panelState !== 'expanded') return;
+      resizingPanel = true;
+      el.panelResizer.classList.add('dragging');
+      el.riskDock.classList.add('resizing');
+      document.body.style.cursor = 'col-resize';
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!resizingPanel) return;
+      const newW = Math.max(276, Math.min(440, window.innerWidth - e.clientX - 6));
+      state.panelWidth = Math.round(newW);
+      el.riskDock.style.width = `${state.panelWidth}px`;
+    });
+    window.addEventListener('mouseup', () => {
+      if (!resizingPanel) return;
+      resizingPanel = false;
+      el.panelResizer.classList.remove('dragging');
+      el.riskDock.classList.remove('resizing');
+      document.body.style.cursor = '';
+      persistPrefs();
+      resizeCanvas();
+    });
+  }
   el.symbolModalClose.addEventListener('click', closeSymbolModal);
   el.symbolModalBackdrop.addEventListener('click', (e) => {
     if (e.target === el.symbolModalBackdrop) closeSymbolModal();
@@ -3636,6 +3832,8 @@
       closeSymbolModal();
       el.journalModalBackdrop.classList.add('hidden');
       el.alertsModalBackdrop.classList.add('hidden');
+      if (el.indicatorMenuPanel) el.indicatorMenuPanel.classList.add('hidden');
+      if (el.indicatorMenuBtn) el.indicatorMenuBtn.classList.remove('active');
       setDrawMode('pointer');
     } else if (
       e.key === '/' &&
@@ -3644,6 +3842,13 @@
     ) {
       e.preventDefault();
       openSymbolModal();
+    } else if (
+      e.key === ']' &&
+      document.activeElement.tagName !== 'INPUT' &&
+      document.activeElement.tagName !== 'TEXTAREA'
+    ) {
+      e.preventDefault();
+      applyPanelState(state.panelState === 'expanded' ? 'hidden' : 'expanded');
     }
   });
 
@@ -3659,6 +3864,7 @@
   ].forEach(([chk, period]) => {
     chk.addEventListener('change', () => {
       state.showEma[period] = chk.checked;
+      updateIndicatorCountBadge();
       persistPrefs();
       updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
       render();
@@ -3667,18 +3873,21 @@
 
   el.macroSigToggle.addEventListener('change', () => {
     state.showMacroSignals = el.macroSigToggle.checked;
+    updateIndicatorCountBadge();
     persistPrefs();
     render();
   });
 
   el.td9Toggle.addEventListener('change', () => {
     state.showTd9 = el.td9Toggle.checked;
+    updateIndicatorCountBadge();
     persistPrefs();
     render();
   });
 
   el.pdhToggle.addEventListener('change', () => {
     state.showPdh = el.pdhToggle.checked;
+    updateIndicatorCountBadge();
     persistPrefs();
     if (state.showPdh && !state.pdh) loadMtfStatus();
     render();
@@ -3686,6 +3895,7 @@
 
   el.bollToggle.addEventListener('change', () => {
     state.showBoll = el.bollToggle.checked;
+    updateIndicatorCountBadge();
     persistPrefs();
     updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
     render();
@@ -3738,9 +3948,9 @@
     if (e.target === el.journalModalBackdrop) el.journalModalBackdrop.classList.add('hidden');
   });
   el.saveJournalBtn.addEventListener('click', saveCurrentPlanToJournal);
-  el.magnetBtn.addEventListener('click', toggleMagnet);
+  if (el.magnetBtn) el.magnetBtn.addEventListener('click', toggleMagnet);
   el.railMagnetBtn.addEventListener('click', toggleMagnet);
-  el.fitViewBtn.addEventListener('click', () => fitView(true));
+  if (el.fitViewBtn) el.fitViewBtn.addEventListener('click', () => fitView(true));
   el.railFitBtn.addEventListener('click', () => fitView(true));
   el.clearToolBtn.addEventListener('click', () => {
     state.tool = null;
@@ -3772,7 +3982,8 @@
 
   el.themeToggleBtn.addEventListener('click', () => {
     state.chartTheme = state.chartTheme === 'dark' ? 'light' : 'dark';
-    el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️ 白底' : '🌙 暗色';
+    document.body.dataset.theme = state.chartTheme;
+    el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️ 浅色' : '🌙 暗色';
     persistPrefs();
     render();
   });
@@ -4028,8 +4239,10 @@
     }
   }
 
-  // Tick countdown timer every second (for live bar countdown & funding countdown)
+  // Tick countdown timer every second (for live bar countdown, funding countdown & footer clock)
+  updateLiveClock();
   setInterval(() => {
+    updateLiveClock();
     if (state.isLive && state.candles.length) {
       updateTickerStrip();
       render();
