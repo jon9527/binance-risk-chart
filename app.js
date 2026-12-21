@@ -53,6 +53,9 @@
     ema55: [],
     ema200: [],
     boll: { mid: [], up: [], dn: [] },
+    obv: [],
+    obvMa: [],
+    rsiSeries: [[], [], []],
     macroSignals: [], // [{ idx, type: 'golden'|'dead'|'dot_up'|'dot_down', price }]
     td9Signals: [], // [{ idx, num: 9|13, dir: 'up'|'down', price }]
     pdh: null,
@@ -63,10 +66,22 @@
       55: saved.ema55 !== undefined ? saved.ema55 : true,
       200: saved.ema200 !== undefined ? saved.ema200 : true,
     },
-    showMacroSignals: saved.showMacroSignals !== undefined ? saved.showMacroSignals : true,
+    showMacroSignals: true,
     showTd9: saved.showTd9 !== undefined ? saved.showTd9 : true,
     showPdh: Boolean(saved.showPdh),
     showBoll: Boolean(saved.showBoll),
+    showObv: Boolean(saved.showObv),
+    showRsi: Boolean(saved.showRsi),
+    obvParams: saved.obvParams || { showMa: true, maType: 'SMA', maPeriod: 30 },
+    rsiParams: saved.rsiParams || {
+      lines: [
+        { enabled: true, period: 14, color: '#a855f7' },
+        { enabled: false, period: 6, color: '#f59e0b' },
+        { enabled: false, period: 24, color: '#06b6d4' },
+      ],
+      ob: 70,
+      os: 30,
+    },
 
     // Viewport & Scaling (Linear + Log transformed space)
     barSpacing: 10.5,
@@ -132,6 +147,10 @@
           showTd9: state.showTd9,
           showPdh: state.showPdh,
           showBoll: state.showBoll,
+          showObv: state.showObv,
+          showRsi: state.showRsi,
+          obvParams: state.obvParams,
+          rsiParams: state.rsiParams,
           alerts: state.alerts,
           scaleMode: state.scaleMode,
           magnet: state.magnet,
@@ -182,6 +201,25 @@
     td9Toggle: document.getElementById('td9Toggle'),
     pdhToggle: document.getElementById('pdhToggle'),
     bollToggle: document.getElementById('bollToggle'),
+    obvToggle: document.getElementById('obvToggle'),
+    rsiToggle: document.getElementById('rsiToggle'),
+    obvCfgBtn: document.getElementById('obvCfgBtn'),
+    rsiCfgBtn: document.getElementById('rsiCfgBtn'),
+    obvParamMenu: document.getElementById('obvParamMenu'),
+    rsiParamMenu: document.getElementById('rsiParamMenu'),
+    obvMaToggle: document.getElementById('obvMaToggle'),
+    obvMaTypeSelect: document.getElementById('obvMaTypeSelect'),
+    obvMaPeriodInput: document.getElementById('obvMaPeriodInput'),
+    obvResetBtn: document.getElementById('obvResetBtn'),
+    rsi1Toggle: document.getElementById('rsi1Toggle'),
+    rsi1PeriodInput: document.getElementById('rsi1PeriodInput'),
+    rsi2Toggle: document.getElementById('rsi2Toggle'),
+    rsi2PeriodInput: document.getElementById('rsi2PeriodInput'),
+    rsi3Toggle: document.getElementById('rsi3Toggle'),
+    rsi3PeriodInput: document.getElementById('rsi3PeriodInput'),
+    rsiObInput: document.getElementById('rsiObInput'),
+    rsiOsInput: document.getElementById('rsiOsInput'),
+    rsiResetBtn: document.getElementById('rsiResetBtn'),
     alertListBtn: document.getElementById('alertListBtn'),
     alertCountBadge: document.getElementById('alertCountBadge'),
     journalBtn: document.getElementById('journalBtn'),
@@ -596,11 +634,81 @@
     state.td9Signals = out;
   }
 
+  function computeOBV(candles, params) {
+    const n = candles.length;
+    const obv = new Array(n).fill(0);
+    for (let i = 1; i < n; i++) {
+      const c = candles[i].close;
+      const p = candles[i - 1].close;
+      const v = candles[i].volume || 0;
+      if (c > p) obv[i] = obv[i - 1] + v;
+      else if (c < p) obv[i] = obv[i - 1] - v;
+      else obv[i] = obv[i - 1];
+    }
+    const ma = new Array(n).fill(null);
+    const period = Math.max(2, Math.min(200, Math.round(Number(params?.maPeriod) || 30)));
+    if (params?.showMa && n >= period) {
+      if (params.maType === 'EMA') {
+        let sum = 0;
+        for (let i = 0; i < period; i++) sum += obv[i];
+        ma[period - 1] = sum / period;
+        const k = 2 / (period + 1);
+        for (let i = period; i < n; i++) {
+          ma[i] = obv[i] * k + ma[i - 1] * (1 - k);
+        }
+      } else {
+        let sum = 0;
+        for (let i = 0; i < n; i++) {
+          sum += obv[i];
+          if (i >= period) sum -= obv[i - period];
+          if (i >= period - 1) ma[i] = sum / period;
+        }
+      }
+    }
+    return { obv, ma };
+  }
+
+  function computeRSI(candles, period) {
+    const n = candles.length;
+    const p = Math.max(2, Math.min(100, Math.round(Number(period) || 14)));
+    const out = new Array(n).fill(null);
+    if (n <= p) return out;
+    let avgGain = 0;
+    let avgLoss = 0;
+    for (let i = 1; i <= p; i++) {
+      const diff = candles[i].close - candles[i - 1].close;
+      if (diff >= 0) avgGain += diff;
+      else avgLoss -= diff;
+    }
+    avgGain /= p;
+    avgLoss /= p;
+    out[p] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+    for (let i = p + 1; i < n; i++) {
+      const diff = candles[i].close - candles[i - 1].close;
+      const gain = diff > 0 ? diff : 0;
+      const loss = diff < 0 ? -diff : 0;
+      avgGain = (avgGain * (p - 1) + gain) / p;
+      avgLoss = (avgLoss * (p - 1) + loss) / p;
+      out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+    }
+    return out;
+  }
+
+  function recalcSubIndicators() {
+    const obvRes = computeOBV(state.candles, state.obvParams);
+    state.obv = obvRes.obv;
+    state.obvMa = obvRes.ma;
+    state.rsiSeries = state.rsiParams.lines.map((line) =>
+      line.enabled ? computeRSI(state.candles, line.period) : []
+    );
+  }
+
   function recalcIndicators() {
     state.ema21 = computeEMA(state.candles, 21);
     state.ema55 = computeEMA(state.candles, 55);
     state.ema200 = computeEMA(state.candles, 200);
     state.boll = computeBOLL(state.candles, 20, 2);
+    recalcSubIndicators();
     computeMacroSignals();
     computeTD9();
   }
@@ -634,6 +742,9 @@
       state.boll.mid[i] = mean;
       state.boll.up[i] = mean + 2 * sd;
       state.boll.dn[i] = Math.max(1e-9, mean - 2 * sd);
+    }
+    if (state.showObv || state.showRsi) {
+      recalcSubIndicators();
     }
     const prevLast = state.macroSignals.length ? state.macroSignals[state.macroSignals.length - 1] : null;
     computeMacroSignals();
@@ -726,8 +837,22 @@
     const w = canvas.width / dpr;
     const h = canvas.height / dpr;
     const plotW = Math.max(100, w - AXIS_RIGHT_W);
-    const plotH = Math.max(100, h - AXIS_BOTTOM_H);
-    return { dpr, w, h, plotW, plotH };
+    const totalPlotH = Math.max(120, h - AXIS_BOTTOM_H);
+    const activeIds = [];
+    if (state.showObv) activeIds.push('obv');
+    if (state.showRsi) activeIds.push('rsi');
+    const subH = activeIds.length === 2
+      ? Math.max(72, Math.min(96, Math.floor(totalPlotH * 0.165)))
+      : activeIds.length === 1
+        ? Math.max(82, Math.min(114, Math.floor(totalPlotH * 0.19)))
+        : 0;
+    const totalSubH = activeIds.length * subH;
+    const plotH = Math.max(120, totalPlotH - totalSubH);
+    const subPanes = activeIds.map((id, idx) => {
+      const top = plotH + idx * subH;
+      return { id, top, bottom: top + subH, height: subH };
+    });
+    return { dpr, w, h, plotW, plotH, totalPlotH, subPanes };
   }
 
   function idxToX(idx, plotW) {
@@ -1418,7 +1543,7 @@
 
   // ---------------- Main Render Loop ----------------
   function render() {
-    const { dpr, w, h, plotW, plotH } = getChartDims();
+    const { dpr, w, h, plotW, plotH, totalPlotH, subPanes } = getChartDims();
     const pal = getCanvasPalette();
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1435,7 +1560,7 @@
     }
 
     // 1. Grid & Axes
-    drawGridAndAxes(plotW, plotH, w, h, pal);
+    drawGridAndAxes(plotW, plotH, totalPlotH, w, h, pal);
 
     // 2. Plot Area Clipped
     ctx.save();
@@ -1449,7 +1574,7 @@
     drawCandlesAndHiLo(plotW, plotH, pal);
     drawEMAs(plotW, plotH, pal);
     if (state.showTd9) drawTD9(plotW, plotH);
-    if (state.showMacroSignals) drawMacroSignals(plotW, plotH);
+    if (state.showEma[21] && state.showEma[200]) drawMacroSignals(plotW, plotH);
     drawHLines(plotW, plotH);
     drawAlertLines(plotW, plotH);
     drawLastPriceLine(plotW, plotH);
@@ -1459,7 +1584,7 @@
       drawPositionTool(plotW, plotH, metrics);
     }
 
-    // Crosshair lines
+    // Main-chart Crosshair horizontal line
     if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= 0 && state.mouseY <= plotH) {
       ctx.strokeStyle = pal.crosshair;
       ctx.lineWidth = 1;
@@ -1467,13 +1592,29 @@
       ctx.beginPath();
       ctx.moveTo(0, state.mouseY);
       ctx.lineTo(plotW, state.mouseY);
-      ctx.moveTo(state.mouseX, 0);
-      ctx.lineTo(state.mouseX, plotH);
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
     ctx.restore();
+
+    // 2.5 Sub-Indicator Panes (OBV & RSI)
+    for (const pane of subPanes) {
+      if (pane.id === 'obv') drawObvPane(pane, plotW, w, pal);
+      else if (pane.id === 'rsi') drawRsiPane(pane, plotW, w, pal);
+    }
+
+    // Full-height vertical crosshair across main chart + all sub-panes
+    if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= 0 && state.mouseY <= totalPlotH) {
+      ctx.strokeStyle = pal.crosshair;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(state.mouseX, 0);
+      ctx.lineTo(state.mouseX, totalPlotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     // 3. Right Price Axis Tags
     let lastPriceY = -999;
@@ -1553,9 +1694,11 @@
     }
 
     // Crosshair Price & Time Axis Tooltips
-    if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= 0 && state.mouseY <= plotH) {
-      const hoverPrice = yToPrice(state.mouseY, plotH);
-      drawPriceAxisTag(ctx, plotW, state.mouseY, hoverPrice, '#2a3444', '#f8fafc');
+    if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= 0 && state.mouseY <= totalPlotH) {
+      if (state.mouseY <= plotH) {
+        const hoverPrice = yToPrice(state.mouseY, plotH);
+        drawPriceAxisTag(ctx, plotW, state.mouseY, hoverPrice, '#2a3444', '#f8fafc');
+      }
 
       const barIdx = Math.round(xToIdx(state.mouseX, plotW));
       const c = state.candles[barIdx];
@@ -1566,18 +1709,336 @@
         const tw = ctx.measureText(tStr).width + 14;
         const tx = Math.max(2, Math.min(plotW - tw - 2, state.mouseX - tw / 2));
         ctx.fillStyle = '#2a3444';
-        ctx.fillRect(tx, plotH + 2, tw, AXIS_BOTTOM_H - 4);
+        ctx.fillRect(tx, totalPlotH + 2, tw, AXIS_BOTTOM_H - 4);
         ctx.fillStyle = '#f8fafc';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(tStr, tx + tw / 2, plotH + AXIS_BOTTOM_H / 2);
+        ctx.fillText(tStr, tx + tw / 2, totalPlotH + AXIS_BOTTOM_H / 2);
       }
     }
 
     ctx.restore();
   }
 
-  function drawGridAndAxes(plotW, plotH, w, h, pal) {
+  function fmtSignedCompact(v) {
+    if (!Number.isFinite(v)) return '--';
+    const sign = v < 0 ? '-' : '';
+    const abs = Math.abs(v);
+    if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(2)}M`;
+    if (abs >= 1e3) return `${sign}${(abs / 1e3).toFixed(1)}K`;
+    return `${sign}${abs.toFixed(0)}`;
+  }
+
+  function drawSubAxisTag(plotW, y, label, bg, fg) {
+    const th = 16;
+    const py = Math.round(y - th / 2);
+    ctx.fillStyle = bg;
+    ctx.fillRect(plotW + 1, py, AXIS_RIGHT_W - 2, th);
+    ctx.fillStyle = fg;
+    ctx.font = '600 10px "SF Mono", Menlo, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, plotW + 6, y);
+  }
+
+  function drawObvPane(pane, plotW, w, pal) {
+    const { top, bottom, height } = pane;
+    const padT = 20;
+    const padB = 7;
+    const innerH = Math.max(20, height - padT - padB);
+
+    // Top divider
+    ctx.strokeStyle = pal.axisLine;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, top + 0.5);
+    ctx.lineTo(w, top + 0.5);
+    ctx.stroke();
+
+    const visibleBars = Math.ceil(plotW / state.barSpacing) + 2;
+    const rightIdx = Math.floor(state.scrollRightIdx);
+    const leftIdx = Math.max(0, rightIdx - visibleBars);
+    const endIdx = Math.min(state.candles.length - 1, rightIdx);
+
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = leftIdx; i <= endIdx; i++) {
+      const v = state.obv[i];
+      if (Number.isFinite(v)) {
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      const m = state.obvMa[i];
+      if (state.obvParams.showMa && Number.isFinite(m)) {
+        if (m < lo) lo = m;
+        if (m > hi) hi = m;
+      }
+    }
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+      lo = -1;
+      hi = 1;
+    }
+    if (hi === lo) {
+      hi += 1;
+      lo -= 1;
+    }
+    const pad = (hi - lo) * 0.08;
+    lo -= pad;
+    hi += pad;
+    const valToY = (v) => top + padT + ((hi - v) / (hi - lo)) * innerH;
+
+    // Horizontal mid grid + right axis labels
+    ctx.strokeStyle = pal.grid;
+    ctx.lineWidth = 1;
+    const mid = (hi + lo) / 2;
+    [hi - pad, mid, lo + pad].forEach((val) => {
+      const y = Math.round(valToY(val)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(plotW, y);
+      ctx.stroke();
+      ctx.fillStyle = pal.axisText;
+      ctx.font = '10px "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(fmtSignedCompact(val), plotW + 6, y);
+    });
+
+    // Clipped plot lines
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, top + 1, plotW, height - 1);
+    ctx.clip();
+
+    // OBV line
+    ctx.beginPath();
+    let started = false;
+    for (let i = Math.max(0, leftIdx - 1); i <= endIdx; i++) {
+      const v = state.obv[i];
+      if (!Number.isFinite(v)) continue;
+      const x = idxToX(i, plotW);
+      const y = valToY(v);
+      if (!started) {
+        ctx.moveTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.strokeStyle = state.chartTheme === 'light' ? '#0284c7' : '#38bdf8';
+    ctx.lineWidth = 1.45;
+    ctx.stroke();
+
+    // OBV MA line
+    if (state.obvParams.showMa) {
+      ctx.beginPath();
+      started = false;
+      for (let i = Math.max(0, leftIdx - 1); i <= endIdx; i++) {
+        const m = state.obvMa[i];
+        if (!Number.isFinite(m)) continue;
+        const x = idxToX(i, plotW);
+        const y = valToY(m);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Hover horizontal crosshair inside OBV pane
+    if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= top && state.mouseY <= bottom) {
+      ctx.strokeStyle = pal.crosshair;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, state.mouseY);
+      ctx.lineTo(plotW, state.mouseY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+
+    // Sub-pane top-left live legend (clickable to open OBV params!)
+    const readIdx = state.hoverBarIdx >= 0 && state.hoverBarIdx < state.candles.length
+      ? state.hoverBarIdx
+      : state.candles.length - 1;
+    const obvVal = state.obv[readIdx];
+    const maVal = state.obvMa[readIdx];
+    ctx.font = '600 10.5px "SF Mono", Menlo, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    let lx = 10;
+    const ly = top + 5;
+    const titleStr = `OBV ${fmtSignedCompact(obvVal)}`;
+    ctx.fillStyle = state.chartTheme === 'light' ? '#0284c7' : '#38bdf8';
+    ctx.fillText(titleStr, lx, ly);
+    lx += ctx.measureText(titleStr).width + 10;
+    if (state.obvParams.showMa) {
+      const maStr = `${state.obvParams.maType}(${state.obvParams.maPeriod}) ${fmtSignedCompact(maVal)}`;
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillText(maStr, lx, ly);
+      lx += ctx.measureText(maStr).width + 8;
+    }
+    ctx.fillStyle = pal.axisText;
+    ctx.fillText('⚙', lx, ly);
+
+    // Last value right-axis tag
+    const lastV = state.obv[state.candles.length - 1];
+    if (Number.isFinite(lastV)) {
+      const lyTag = Math.max(top + 10, Math.min(bottom - 10, valToY(lastV)));
+      drawSubAxisTag(plotW, lyTag, fmtSignedCompact(lastV), '#0369a1', '#ffffff');
+    }
+    if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= top && state.mouseY <= bottom) {
+      const hv = hi - ((state.mouseY - (top + padT)) / innerH) * (hi - lo);
+      drawSubAxisTag(plotW, state.mouseY, fmtSignedCompact(hv), '#2a3444', '#f8fafc');
+    }
+  }
+
+  function drawRsiPane(pane, plotW, w, pal) {
+    const { top, bottom, height } = pane;
+    const padT = 20;
+    const padB = 7;
+    const innerH = Math.max(20, height - padT - padB);
+    const valToY = (v) => top + padT + ((100 - v) / 100) * innerH;
+
+    // Top divider
+    ctx.strokeStyle = pal.axisLine;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, top + 0.5);
+    ctx.lineTo(w, top + 0.5);
+    ctx.stroke();
+
+    const ob = Math.max(50, Math.min(95, Number(state.rsiParams.ob) || 70));
+    const os = Math.max(5, Math.min(50, Number(state.rsiParams.os) || 30));
+    const yOb = valToY(ob);
+    const yOs = valToY(os);
+    const yMid = valToY(50);
+
+    // Subtle shaded OB-OS band
+    ctx.fillStyle = state.chartTheme === 'light' ? 'rgba(124, 58, 237, 0.055)' : 'rgba(168, 85, 247, 0.07)';
+    ctx.fillRect(0, yOb, plotW, Math.max(1, yOs - yOb));
+
+    // OB / 50 / OS guide lines + right-axis labels
+    [
+      { v: ob, y: yOb, col: 'rgba(246, 70, 93, 0.45)' },
+      { v: 50, y: yMid, col: pal.grid },
+      { v: os, y: yOs, col: 'rgba(14, 203, 129, 0.45)' },
+    ].forEach(({ v, y, col }) => {
+      const ry = Math.round(y) + 0.5;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, ry);
+      ctx.lineTo(plotW, ry);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = pal.axisText;
+      ctx.font = '10px "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(v), plotW + 6, ry);
+    });
+
+    const visibleBars = Math.ceil(plotW / state.barSpacing) + 2;
+    const rightIdx = Math.floor(state.scrollRightIdx);
+    const leftIdx = Math.max(0, rightIdx - visibleBars);
+    const endIdx = Math.min(state.candles.length - 1, rightIdx);
+
+    // Clipped RSI lines
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, top + 1, plotW, height - 1);
+    ctx.clip();
+
+    state.rsiParams.lines.forEach((line, idx) => {
+      if (!line.enabled) return;
+      const arr = state.rsiSeries[idx] || [];
+      ctx.beginPath();
+      let started = false;
+      for (let i = Math.max(0, leftIdx - 1); i <= endIdx; i++) {
+        const v = arr[i];
+        if (v === null || v === undefined || !Number.isFinite(v)) continue;
+        const x = idxToX(i, plotW);
+        const y = valToY(v);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.strokeStyle = line.color;
+      ctx.lineWidth = idx === 0 ? 1.5 : 1.25;
+      ctx.stroke();
+    });
+
+    // Hover horizontal crosshair inside RSI pane
+    if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= top && state.mouseY <= bottom) {
+      ctx.strokeStyle = pal.crosshair;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, state.mouseY);
+      ctx.lineTo(plotW, state.mouseY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+
+    // Sub-pane top-left live legend (clickable to open RSI params!)
+    const readIdx = state.hoverBarIdx >= 0 && state.hoverBarIdx < state.candles.length
+      ? state.hoverBarIdx
+      : state.candles.length - 1;
+    ctx.font = '600 10.5px "SF Mono", Menlo, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    let lx = 10;
+    const ly = top + 5;
+    let drewAny = false;
+    state.rsiParams.lines.forEach((line, idx) => {
+      if (!line.enabled) return;
+      drewAny = true;
+      const val = (state.rsiSeries[idx] || [])[readIdx];
+      const txt = `RSI(${line.period}) ${Number.isFinite(val) ? val.toFixed(1) : '--'}`;
+      ctx.fillStyle = line.color;
+      ctx.fillText(txt, lx, ly);
+      lx += ctx.measureText(txt).width + 10;
+    });
+    if (!drewAny) {
+      ctx.fillStyle = pal.axisText;
+      ctx.fillText('RSI (未启用曲线)', lx, ly);
+      lx += 110;
+    }
+    ctx.fillStyle = pal.axisText;
+    ctx.fillText('⚙', lx, ly);
+
+    // Last primary RSI right-axis tag
+    const primaryIdx = state.rsiParams.lines.findIndex((l) => l.enabled);
+    if (primaryIdx >= 0) {
+      const lastRsi = (state.rsiSeries[primaryIdx] || [])[state.candles.length - 1];
+      if (Number.isFinite(lastRsi)) {
+        const ryTag = Math.max(top + 10, Math.min(bottom - 10, valToY(lastRsi)));
+        drawSubAxisTag(plotW, ryTag, lastRsi.toFixed(1), state.rsiParams.lines[primaryIdx].color, '#ffffff');
+      }
+    }
+    if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= top && state.mouseY <= bottom) {
+      const hr = Math.max(0, Math.min(100, 100 - ((state.mouseY - (top + padT)) / innerH) * 100));
+      drawSubAxisTag(plotW, state.mouseY, hr.toFixed(1), '#2a3444', '#f8fafc');
+    }
+  }
+
+  function drawGridAndAxes(plotW, plotH, totalPlotH, w, h, pal) {
     const ticks = generatePriceTicks(plotH);
 
     ctx.strokeStyle = pal.grid;
@@ -1597,7 +2058,7 @@
       ctx.fillText(fmtPrice(p), plotW + 6, y);
     }
 
-    // Vertical time ticks
+    // Vertical time ticks (span full chart + sub-panes cleanly)
     const stepBars = Math.max(4, Math.round(115 / state.barSpacing));
     const visibleBars = Math.ceil(plotW / state.barSpacing) + 2;
     const rightIdx = Math.floor(state.scrollRightIdx);
@@ -1613,7 +2074,7 @@
       if (x < 24 || x > plotW - 24) continue;
       ctx.beginPath();
       ctx.moveTo(x, 0);
-      ctx.lineTo(x, plotH);
+      ctx.lineTo(x, totalPlotH);
       ctx.stroke();
 
       const dt = new Date(c.time);
@@ -1623,15 +2084,15 @@
           : state.interval === '1d' || state.interval === '3d' || state.interval === '1w'
             ? `${dt.getFullYear()}/${dt.getMonth() + 1}/${dt.getDate()}`
             : `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-      ctx.fillText(label, x, plotH + 7);
+      ctx.fillText(label, x, totalPlotH + 7);
     }
 
     ctx.strokeStyle = pal.axisLine;
     ctx.beginPath();
     ctx.moveTo(plotW + 0.5, 0);
     ctx.lineTo(plotW + 0.5, h);
-    ctx.moveTo(0, plotH + 0.5);
-    ctx.lineTo(w, plotH + 0.5);
+    ctx.moveTo(0, totalPlotH + 0.5);
+    ctx.lineTo(w, totalPlotH + 0.5);
     ctx.stroke();
   }
 
@@ -2509,7 +2970,14 @@
   canvas.addEventListener('mousedown', (e) => {
     if (e.button === 2) return; // handled by contextmenu
     const { x, y } = getMousePos(e);
-    const { plotW, plotH } = getChartDims();
+    const { plotW, plotH, totalPlotH, subPanes } = getChartDims();
+
+    // Clicking on OBV / RSI sub-pane top-left label is handled on click (don't start pan drag)
+    for (const pane of subPanes) {
+      if (y >= pane.top && y <= pane.top + 22 && x >= 6 && x <= 260) {
+        return;
+      }
+    }
 
     // Right price axis: vertical zoom (disables Auto cleanly)
     if (x > plotW && y < plotH) {
@@ -2525,7 +2993,7 @@
     }
 
     // Bottom time axis: horizontal time zoom
-    if (y >= plotH && x <= plotW) {
+    if (y >= totalPlotH && x <= plotW) {
       state.drag = {
         type: 'xscale',
         startX: x,
@@ -2535,8 +3003,8 @@
       return;
     }
 
-    // H-Line placement mode
-    if (state.drawMode === 'hline') {
+    // H-Line placement mode (main chart only)
+    if (state.drawMode === 'hline' && y <= plotH) {
       const price = snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH);
       state.hlines.push({ id: Date.now() + Math.random(), price });
       setDrawMode('pointer');
@@ -2545,39 +3013,41 @@
       return;
     }
 
-    // Price Alert placement mode
-    if (state.drawMode === 'alert') {
+    // Price Alert placement mode (main chart only)
+    if (state.drawMode === 'alert' && y <= plotH) {
       const price = snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH);
       addPriceAlert(price);
       setDrawMode('pointer');
       return;
     }
 
-    const hit = hitTestTool(x, y);
-    if (hit && state.tool) {
-      state.drag = {
-        type: hit,
-        startX: x,
-        startY: y,
-        origTool: {
-          ...state.tool,
-          shot2: state.tool.shot2 ? { ...state.tool.shot2 } : null,
-        },
-        clampedNotified: false,
-      };
-      return;
-    }
+    if (y <= plotH) {
+      const hit = hitTestTool(x, y);
+      if (hit && state.tool) {
+        state.drag = {
+          type: hit,
+          startX: x,
+          startY: y,
+          origTool: {
+            ...state.tool,
+            shot2: state.tool.shot2 ? { ...state.tool.shot2 } : null,
+          },
+          clampedNotified: false,
+        };
+        return;
+      }
 
-    const al = hitTestAlert(y, plotH);
-    if (al) {
-      state.drag = { type: 'alert', alertObj: al };
-      return;
-    }
+      const al = hitTestAlert(y, plotH);
+      if (al) {
+        state.drag = { type: 'alert', alertObj: al };
+        return;
+      }
 
-    const hl = hitTestHLine(y, plotH);
-    if (hl) {
-      state.drag = { type: 'hline', line: hl };
-      return;
+      const hl = hitTestHLine(y, plotH);
+      if (hl) {
+        state.drag = { type: 'hline', line: hl };
+        return;
+      }
     }
 
     // Pan chart (horizontal if Auto ON, full 2D if Auto OFF)
@@ -2589,6 +3059,18 @@
       origTMin: state.tMin,
       origTMax: state.tMax,
     };
+  });
+
+  canvas.addEventListener('click', (e) => {
+    const { x, y } = getMousePos(e);
+    const { subPanes } = getChartDims();
+    for (const pane of subPanes) {
+      if (y >= pane.top && y <= pane.top + 22 && x >= 6 && x <= 260) {
+        e.stopPropagation();
+        openParamPopover(pane.id);
+        return;
+      }
+    }
   });
 
   canvas.addEventListener('contextmenu', (e) => {
@@ -2615,24 +3097,29 @@
 
   window.addEventListener('mousemove', (e) => {
     const { x, y } = getMousePos(e);
-    const { plotW, plotH } = getChartDims();
+    const { plotW, plotH, totalPlotH, subPanes } = getChartDims();
     state.mouseX = x;
     state.mouseY = y;
 
     if (!state.drag) {
-      if (x > plotW && y < plotH) {
+      const overSubTitle = subPanes.some((p) => y >= p.top && y <= p.top + 22 && x >= 6 && x <= 260);
+      if (overSubTitle) {
+        canvas.style.cursor = 'pointer';
+      } else if (x > plotW && y < plotH) {
         canvas.style.cursor = 'ns-resize';
-      } else if (y >= plotH && x <= plotW) {
+      } else if (y >= totalPlotH && x <= plotW) {
         canvas.style.cursor = 'ew-resize';
-      } else if (state.drawMode === 'hline') {
+      } else if (state.drawMode === 'hline' && y <= plotH) {
         canvas.style.cursor = 'copy';
-      } else {
+      } else if (y <= plotH) {
         const hit = hitTestTool(x, y);
         if (['tp', 'sl', 'entry', 's2_be', 's2_entry', 's2_sl'].includes(hit)) canvas.style.cursor = 'ns-resize';
         else if (hit === 'right') canvas.style.cursor = 'ew-resize';
         else if (hit === 'move') canvas.style.cursor = 'grab';
         else if (hitTestHLine(y, plotH)) canvas.style.cursor = 'ns-resize';
         else canvas.style.cursor = 'crosshair';
+      } else {
+        canvas.style.cursor = 'crosshair';
       }
 
       const barIdx = Math.round(xToIdx(x, plotW));
@@ -2884,9 +3371,9 @@
     const e200 = state.ema200[idx];
     const bUp = state.boll.up[idx];
     const bDn = state.boll.dn[idx];
-    el.legendEma21.textContent = state.showEma[21] && e21 ? `EMA21 ${fmtPrice(e21)}` : 'EMA21';
-    el.legendEma55.textContent = state.showEma[55] && e55 ? `EMA55 ${fmtPrice(e55)}` : 'EMA55';
-    el.legendEma200.textContent = state.showEma[200] && e200 ? `EMA200 ${fmtPrice(e200)}` : 'EMA200';
+    el.legendEma21.textContent = state.showEma[21] && e21 ? `EMA21 ${fmtPrice(e21)}` : '';
+    el.legendEma55.textContent = state.showEma[55] && e55 ? `EMA55 ${fmtPrice(e55)}` : '';
+    el.legendEma200.textContent = state.showEma[200] && e200 ? `EMA200 ${fmtPrice(e200)}` : '';
     el.legendBoll.textContent = state.showBoll && bUp && bDn ? `BOLL ${fmtPrice(bUp)} / ${fmtPrice(bDn)}` : '';
   }
 
@@ -3025,10 +3512,21 @@
     el.ema21Toggle.checked = state.showEma[21];
     el.ema55Toggle.checked = state.showEma[55];
     el.ema200Toggle.checked = state.showEma[200];
-    el.macroSigToggle.checked = state.showMacroSignals;
+    if (el.macroSigToggle) el.macroSigToggle.checked = state.showMacroSignals;
     el.td9Toggle.checked = state.showTd9;
     el.pdhToggle.checked = state.showPdh;
     el.bollToggle.checked = state.showBoll;
+    if (el.obvToggle) el.obvToggle.checked = state.showObv;
+    if (el.rsiToggle) el.rsiToggle.checked = state.showRsi;
+    if (el.obvMaToggle) el.obvMaToggle.checked = Boolean(state.obvParams.showMa);
+    if (el.obvMaTypeSelect) el.obvMaTypeSelect.value = state.obvParams.maType || 'SMA';
+    if (el.obvMaPeriodInput) el.obvMaPeriodInput.value = state.obvParams.maPeriod || 30;
+    const rLines = state.rsiParams.lines || [];
+    if (el.rsi1Toggle && rLines[0]) { el.rsi1Toggle.checked = Boolean(rLines[0].enabled); el.rsi1PeriodInput.value = rLines[0].period; }
+    if (el.rsi2Toggle && rLines[1]) { el.rsi2Toggle.checked = Boolean(rLines[1].enabled); el.rsi2PeriodInput.value = rLines[1].period; }
+    if (el.rsi3Toggle && rLines[2]) { el.rsi3Toggle.checked = Boolean(rLines[2].enabled); el.rsi3PeriodInput.value = rLines[2].period; }
+    if (el.rsiObInput) el.rsiObInput.value = state.rsiParams.ob ?? 70;
+    if (el.rsiOsInput) el.rsiOsInput.value = state.rsiParams.os ?? 30;
     el.logScaleBtn.classList.toggle('active', state.scaleMode === 'log');
     el.autoScaleBtn.classList.toggle('active', state.autoScaleY);
     if (el.magnetBtn) el.magnetBtn.classList.toggle('active', state.magnet);
@@ -3734,20 +4232,47 @@
   el.symbolModalTrigger.addEventListener('click', openSymbolModal);
   if (el.openMoreSymBtn) el.openMoreSymBtn.addEventListener('click', openSymbolModal);
 
-  // Indicator Popover Menu
-  if (el.indicatorMenuBtn && el.indicatorMenuPanel) {
-    el.indicatorMenuBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = el.indicatorMenuPanel.classList.contains('hidden');
-      el.indicatorMenuPanel.classList.toggle('hidden', !willOpen);
-      el.indicatorMenuBtn.classList.toggle('active', willOpen);
-    });
-    el.indicatorMenuPanel.addEventListener('click', (e) => e.stopPropagation());
-    document.addEventListener('click', () => {
-      el.indicatorMenuPanel.classList.add('hidden');
-      el.indicatorMenuBtn.classList.remove('active');
-    });
+  function openParamPopover(which) {
+    if (el.obvParamMenu) el.obvParamMenu.classList.toggle('hidden', which !== 'obv');
+    if (el.rsiParamMenu) el.rsiParamMenu.classList.toggle('hidden', which !== 'rsi');
   }
+
+  function closeParamPopovers() {
+    if (el.obvParamMenu) el.obvParamMenu.classList.add('hidden');
+    if (el.rsiParamMenu) el.rsiParamMenu.classList.add('hidden');
+  }
+
+  if (el.obvCfgBtn && el.obvParamMenu) {
+    el.obvCfgBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = el.obvParamMenu.classList.contains('hidden');
+      openParamPopover(willOpen ? 'obv' : null);
+    });
+    el.obvParamMenu.addEventListener('click', (e) => e.stopPropagation());
+  }
+  if (el.rsiCfgBtn && el.rsiParamMenu) {
+    el.rsiCfgBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = el.rsiParamMenu.classList.contains('hidden');
+      openParamPopover(willOpen ? 'rsi' : null);
+    });
+    el.rsiParamMenu.addEventListener('click', (e) => e.stopPropagation());
+  }
+  document.addEventListener('click', closeParamPopovers);
+
+  // Clicking EMA legend items on chart top-left toggles the matching topbar EMA checkbox
+  [
+    [el.legendEma21, el.ema21Toggle],
+    [el.legendEma55, el.ema55Toggle],
+    [el.legendEma200, el.ema200Toggle],
+  ].forEach(([lbl, chk]) => {
+    if (lbl && chk) {
+      lbl.addEventListener('click', () => {
+        chk.checked = !chk.checked;
+        chk.dispatchEvent(new Event('change'));
+      });
+    }
+  });
 
   // Right Panel Dock Controls (Expand / Minimize / Hide / Drag-Resize / Tabs / Accordions)
   if (el.panelToggleBtn) {
@@ -3832,8 +4357,7 @@
       closeSymbolModal();
       el.journalModalBackdrop.classList.add('hidden');
       el.alertsModalBackdrop.classList.add('hidden');
-      if (el.indicatorMenuPanel) el.indicatorMenuPanel.classList.add('hidden');
-      if (el.indicatorMenuBtn) el.indicatorMenuBtn.classList.remove('active');
+      closeParamPopovers();
       setDrawMode('pointer');
     } else if (
       e.key === '/' &&
@@ -3871,12 +4395,98 @@
     });
   });
 
-  el.macroSigToggle.addEventListener('change', () => {
-    state.showMacroSignals = el.macroSigToggle.checked;
-    updateIndicatorCountBadge();
+  if (el.macroSigToggle) {
+    el.macroSigToggle.addEventListener('change', () => {
+      state.showMacroSignals = el.macroSigToggle.checked;
+      persistPrefs();
+      render();
+    });
+  }
+
+  // OBV Toggle & Live Parameter Controls
+  if (el.obvToggle) {
+    el.obvToggle.addEventListener('change', () => {
+      state.showObv = el.obvToggle.checked;
+      if (state.showObv) recalcSubIndicators();
+      persistPrefs();
+      render();
+    });
+  }
+  const onObvParamChange = () => {
+    state.obvParams.showMa = Boolean(el.obvMaToggle.checked);
+    state.obvParams.maType = el.obvMaTypeSelect.value === 'EMA' ? 'EMA' : 'SMA';
+    const p = Math.max(2, Math.min(200, Math.round(Number(el.obvMaPeriodInput.value) || 30)));
+    state.obvParams.maPeriod = p;
+    if (!state.showObv) {
+      state.showObv = true;
+      el.obvToggle.checked = true;
+    }
+    recalcSubIndicators();
     persistPrefs();
     render();
-  });
+  };
+  if (el.obvMaToggle) el.obvMaToggle.addEventListener('change', onObvParamChange);
+  if (el.obvMaTypeSelect) el.obvMaTypeSelect.addEventListener('change', onObvParamChange);
+  if (el.obvMaPeriodInput) el.obvMaPeriodInput.addEventListener('input', onObvParamChange);
+  if (el.obvResetBtn) {
+    el.obvResetBtn.addEventListener('click', () => {
+      state.obvParams = { showMa: true, maType: 'SMA', maPeriod: 30 };
+      syncInputsFromState();
+      recalcSubIndicators();
+      persistPrefs();
+      render();
+      showToast('OBV 参数已重置为默认 (SMA 30)');
+    });
+  }
+
+  // RSI Toggle & Live Parameter Controls
+  if (el.rsiToggle) {
+    el.rsiToggle.addEventListener('change', () => {
+      state.showRsi = el.rsiToggle.checked;
+      if (state.showRsi) recalcSubIndicators();
+      persistPrefs();
+      render();
+    });
+  }
+  const onRsiParamChange = () => {
+    state.rsiParams.lines[0].enabled = Boolean(el.rsi1Toggle.checked);
+    state.rsiParams.lines[0].period = Math.max(2, Math.min(100, Math.round(Number(el.rsi1PeriodInput.value) || 14)));
+    state.rsiParams.lines[1].enabled = Boolean(el.rsi2Toggle.checked);
+    state.rsiParams.lines[1].period = Math.max(2, Math.min(100, Math.round(Number(el.rsi2PeriodInput.value) || 6)));
+    state.rsiParams.lines[2].enabled = Boolean(el.rsi3Toggle.checked);
+    state.rsiParams.lines[2].period = Math.max(2, Math.min(100, Math.round(Number(el.rsi3PeriodInput.value) || 24)));
+    state.rsiParams.ob = Math.max(50, Math.min(95, Math.round(Number(el.rsiObInput.value) || 70)));
+    state.rsiParams.os = Math.max(5, Math.min(50, Math.round(Number(el.rsiOsInput.value) || 30)));
+    if (!state.showRsi) {
+      state.showRsi = true;
+      el.rsiToggle.checked = true;
+    }
+    recalcSubIndicators();
+    persistPrefs();
+    render();
+  };
+  [el.rsi1Toggle, el.rsi2Toggle, el.rsi3Toggle].forEach((c) => c && c.addEventListener('change', onRsiParamChange));
+  [el.rsi1PeriodInput, el.rsi2PeriodInput, el.rsi3PeriodInput, el.rsiObInput, el.rsiOsInput].forEach(
+    (inp) => inp && inp.addEventListener('input', onRsiParamChange)
+  );
+  if (el.rsiResetBtn) {
+    el.rsiResetBtn.addEventListener('click', () => {
+      state.rsiParams = {
+        lines: [
+          { enabled: true, period: 14, color: '#a855f7' },
+          { enabled: false, period: 6, color: '#f59e0b' },
+          { enabled: false, period: 24, color: '#06b6d4' },
+        ],
+        ob: 70,
+        os: 30,
+      };
+      syncInputsFromState();
+      recalcSubIndicators();
+      persistPrefs();
+      render();
+      showToast('RSI 参数已重置为默认 (RSI 14 · 70/30)');
+    });
+  }
 
   el.td9Toggle.addEventListener('change', () => {
     state.showTd9 = el.td9Toggle.checked;

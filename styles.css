@@ -381,63 +381,119 @@ body[data-theme="light"] .seg-btn.active {
   font-weight: 700;
 }
 
-/* Inline Indicator Toggle Strip on Topbar */
+/* Inline Indicator Toggle Strip on Topbar (Compact, 1-Row Fit) */
 .ind-strip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
 }
 
-.ind-chip {
+.ind-chip,
+.ind-split-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4.5px;
-  padding: 4px 8px;
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--text-muted);
   background: transparent;
   border: 1px solid transparent;
-  cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  transition: background 0.14s, color 0.14s, border-color 0.14s, opacity 0.14s;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
 
-.ind-chip input {
+.ind-chip {
+  gap: 3.5px;
+  padding: 3.5px 6px;
+  cursor: pointer;
+}
+
+.ind-split-pill {
+  padding: 0;
+}
+
+.ind-split-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  padding: 3.5px 4px 3.5px 6px;
+  cursor: pointer;
+}
+
+.ind-gear-btn {
+  background: transparent;
+  border: none;
+  color: inherit;
+  opacity: 0.65;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3.5px 5px 3.5px 2px;
+  border-radius: 0 5px 5px 0;
+  cursor: pointer;
+  transition: opacity 0.12s, background 0.12s;
+}
+
+.ind-gear-btn:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ind-chip input,
+.ind-split-main input {
   display: none;
 }
 
-.ind-chip .ind-dot {
-  width: 6px;
-  height: 6px;
+.ind-dot {
+  width: 5.5px;
+  height: 5.5px;
   border-radius: 50%;
   background: currentColor;
-  opacity: 0.45;
+  opacity: 0.42;
   flex-shrink: 0;
 }
 
-.ind-chip:hover {
+.ind-chip:hover,
+.ind-split-pill:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.ind-chip:has(input:checked) {
+.ind-chip:has(input:checked),
+.ind-split-pill:has(input:checked) {
   font-weight: 600;
 }
 
-.ind-chip:has(input:checked) .ind-dot {
+.ind-chip:has(input:checked) .ind-dot,
+.ind-split-pill:has(input:checked) .ind-dot {
   opacity: 1;
 }
 
-.sig-chip:has(input:checked) {
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.12);
+.ema21-chip:has(input:checked) {
+  color: #e69f00;
+  background: rgba(230, 159, 0, 0.12);
 }
-body[data-theme="light"] .sig-chip:has(input:checked) {
-  color: #0284c7;
-  background: rgba(2, 132, 199, 0.1);
+body[data-theme="light"] .ema21-chip:has(input:checked) {
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.11);
+}
+
+.ema55-chip:has(input:checked) {
+  color: #c084fc;
+  background: rgba(192, 132, 252, 0.12);
+}
+body[data-theme="light"] .ema55-chip:has(input:checked) {
+  color: #7e22ce;
+  background: rgba(126, 34, 206, 0.1);
+}
+
+.ema200-chip:has(input:checked) {
+  color: #3b82f6;
+  background: rgba(59, 130, 246, 0.13);
+}
+body[data-theme="light"] .ema200-chip:has(input:checked) {
+  color: #1d4ed8;
+  background: rgba(29, 78, 216, 0.1);
 }
 
 .td9-chip:has(input:checked) {
@@ -465,6 +521,160 @@ body[data-theme="light"] .pdh-chip:has(input:checked) {
 body[data-theme="light"] .boll-chip:has(input:checked) {
   color: #0e7490;
   background: rgba(14, 116, 144, 0.1);
+}
+
+.obv-chip:has(input:checked) {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.13);
+}
+body[data-theme="light"] .obv-chip:has(input:checked) {
+  color: #0284c7;
+  background: rgba(2, 132, 199, 0.1);
+}
+
+.rsi-chip:has(input:checked) {
+  color: #c084fc;
+  background: rgba(168, 85, 247, 0.14);
+}
+body[data-theme="light"] .rsi-chip:has(input:checked) {
+  color: #7c3aed;
+  background: rgba(124, 58, 237, 0.1);
+}
+
+/* OBV / RSI Parameter Popovers */
+.ind-param-wrap {
+  position: relative;
+}
+
+.param-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 224px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  padding: 10px 11px;
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 65;
+}
+
+.param-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.param-reset-btn {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  border-radius: 4px;
+  padding: 1.5px 6px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.param-reset-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-light);
+}
+
+.param-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.param-check-row input {
+  accent-color: var(--accent);
+}
+
+.dot-sm {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.param-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.param-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.param-field span {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.param-field input,
+.param-field select {
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4.5px 6px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.param-field input:focus,
+.param-field select:focus {
+  border-color: var(--accent);
+}
+
+.param-rsi-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.param-rsi-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.param-num-sm {
+  width: 64px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 3.5px 6px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-align: right;
+  outline: none;
+}
+
+.param-num-sm:focus {
+  border-color: var(--accent);
+}
+
+.param-sep {
+  height: 1px;
+  background: var(--border);
 }
 
 /* FastBull Right Panel Toggle Button */
@@ -640,14 +850,11 @@ body[data-theme="light"] .boll-chip:has(input:checked) {
 
 .ohlc-ema { font-size: 10.5px; opacity: 0.92; }
 
-/* Interactive Clickable EMA Legend Chips on Chart Top-Left */
 .ema-legend-chip {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1.5px 5px;
-  margin-left: -4px;
+  padding: 1px 4px;
   border-radius: 4px;
   font-size: 10.5px;
   font-weight: 600;
@@ -656,25 +863,12 @@ body[data-theme="light"] .boll-chip:has(input:checked) {
   transition: background 0.12s, opacity 0.14s;
 }
 
-.ema-legend-chip input {
-  display: none;
-}
-
-.ema-legend-chip .ema-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  flex-shrink: 0;
-}
-
 .ema-legend-chip:hover {
   background: var(--bg-hover);
 }
 
-.ema-legend-chip:not(:has(input:checked)) {
-  opacity: 0.36;
-  text-decoration: line-through;
+.ema-legend-chip:empty {
+  display: none;
 }
 
 .ema21-text { color: #e69f00; }

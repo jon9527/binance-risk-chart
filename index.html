@@ -65,14 +65,24 @@
 
         <div class="divider"></div>
 
-        <!-- Direct Inline Indicator Toggle Pills (FastBull Clean Ghost Style) -->
+        <!-- Direct Inline Indicator Toggle Pills (Exact User Order: EMA21/55/200, TD9, 昨高低, BOLL, OBV, RSI) -->
         <div class="ind-strip" id="indicatorStrip">
-          <label class="ind-chip sig-chip" title="EMA21/200 金死叉(▲多/▼空) + 收盘连续3根站稳/跌破EMA200先行预警圆点">
-            <input type="checkbox" id="macroSigToggle" checked />
+          <label class="ind-chip ema21-chip" title="EMA 21 短期均线">
+            <input type="checkbox" id="ema21Toggle" checked />
             <span class="ind-dot"></span>
-            <span>趋势信号</span>
+            <span>EMA21</span>
           </label>
-          <label class="ind-chip td9-chip" title="极简 TD 神奇九转（仅标注第 9 / 13 根，不遮挡盘面）">
+          <label class="ind-chip ema55-chip" title="EMA 55 中期均线">
+            <input type="checkbox" id="ema55Toggle" checked />
+            <span class="ind-dot"></span>
+            <span>EMA55</span>
+          </label>
+          <label class="ind-chip ema200-chip" title="EMA 200 牛熊分界线（与 EMA21 联动自动显示 ▲多/▼空 趋势信号）">
+            <input type="checkbox" id="ema200Toggle" checked />
+            <span class="ind-dot"></span>
+            <span>EMA200</span>
+          </label>
+          <label class="ind-chip td9-chip" title="极简 TD 神奇九转（仅标注第 9 / 13 根）">
             <input type="checkbox" id="td9Toggle" checked />
             <span class="ind-dot"></span>
             <span>TD9</span>
@@ -82,11 +92,101 @@
             <span class="ind-dot"></span>
             <span>昨高低</span>
           </label>
-          <label class="ind-chip boll-chip" title="显示 BOLL 布林带">
+          <label class="ind-chip boll-chip" title="显示 BOLL 布林带 (20, 2)">
             <input type="checkbox" id="bollToggle" />
             <span class="ind-dot"></span>
             <span>BOLL</span>
           </label>
+
+          <!-- OBV with clickable parameter popover -->
+          <div class="ind-param-wrap" id="obvWrap">
+            <div class="ind-split-pill obv-chip" id="obvPill">
+              <label class="ind-split-main" title="开关 OBV 能量潮副图">
+                <input type="checkbox" id="obvToggle" />
+                <span class="ind-dot"></span>
+                <span>OBV</span>
+              </label>
+              <button class="ind-gear-btn" id="obvCfgBtn" type="button" title="调节 OBV 参数">⚙</button>
+            </div>
+            <div class="param-popover hidden" id="obvParamMenu">
+              <div class="param-pop-head">
+                <span>OBV 能量潮参数</span>
+                <button class="param-reset-btn" id="obvResetBtn" type="button">重置</button>
+              </div>
+              <label class="param-check-row">
+                <input type="checkbox" id="obvMaToggle" checked />
+                <span>显示 OBV 均线 (MAOBV)</span>
+              </label>
+              <div class="param-grid-2">
+                <label class="param-field">
+                  <span>均线类型</span>
+                  <select id="obvMaTypeSelect">
+                    <option value="SMA">SMA</option>
+                    <option value="EMA">EMA</option>
+                  </select>
+                </label>
+                <label class="param-field">
+                  <span>均线周期</span>
+                  <input type="number" id="obvMaPeriodInput" value="30" min="2" max="200" step="1" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- RSI with clickable parameter popover -->
+          <div class="ind-param-wrap" id="rsiWrap">
+            <div class="ind-split-pill rsi-chip" id="rsiPill">
+              <label class="ind-split-main" title="开关 RSI 相对强弱副图">
+                <input type="checkbox" id="rsiToggle" />
+                <span class="ind-dot"></span>
+                <span>RSI</span>
+              </label>
+              <button class="ind-gear-btn" id="rsiCfgBtn" type="button" title="调节 RSI 周期与超买超卖参数">⚙</button>
+            </div>
+            <div class="param-popover hidden" id="rsiParamMenu">
+              <div class="param-pop-head">
+                <span>RSI 相对强弱参数</span>
+                <button class="param-reset-btn" id="rsiResetBtn" type="button">重置</button>
+              </div>
+              <div class="param-rsi-rows">
+                <div class="param-rsi-row">
+                  <label class="param-check-row">
+                    <input type="checkbox" id="rsi1Toggle" checked />
+                    <span class="dot-sm" style="background:#a855f7"></span>
+                    <span>RSI 1</span>
+                  </label>
+                  <input class="param-num-sm" type="number" id="rsi1PeriodInput" value="14" min="2" max="100" step="1" />
+                </div>
+                <div class="param-rsi-row">
+                  <label class="param-check-row">
+                    <input type="checkbox" id="rsi2Toggle" />
+                    <span class="dot-sm" style="background:#f59e0b"></span>
+                    <span>RSI 2</span>
+                  </label>
+                  <input class="param-num-sm" type="number" id="rsi2PeriodInput" value="6" min="2" max="100" step="1" />
+                </div>
+                <div class="param-rsi-row">
+                  <label class="param-check-row">
+                    <input type="checkbox" id="rsi3Toggle" />
+                    <span class="dot-sm" style="background:#06b6d4"></span>
+                    <span>RSI 3</span>
+                  </label>
+                  <input class="param-num-sm" type="number" id="rsi3PeriodInput" value="24" min="2" max="100" step="1" />
+                </div>
+              </div>
+              <div class="param-sep"></div>
+              <div class="param-grid-2">
+                <label class="param-field">
+                  <span>超买线 (OB)</span>
+                  <input type="number" id="rsiObInput" value="70" min="50" max="95" step="1" />
+                </label>
+                <label class="param-field">
+                  <span>超卖线 (OS)</span>
+                  <input type="number" id="rsiOsInput" value="30" min="5" max="50" step="1" />
+                </label>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="divider"></div>
@@ -188,21 +288,9 @@
               <span class="ohlc-hist-badge" id="historySpanBadge"></span>
             </div>
             <div class="ohlc-subrow">
-              <label class="ema-legend-chip ema21-text" title="点击显示 / 隐藏 EMA 21 短期均线">
-                <input type="checkbox" id="ema21Toggle" checked />
-                <span class="ema-dot"></span>
-                <span id="legendEma21">EMA21</span>
-              </label>
-              <label class="ema-legend-chip ema55-text" title="点击显示 / 隐藏 EMA 55 中期均线">
-                <input type="checkbox" id="ema55Toggle" checked />
-                <span class="ema-dot"></span>
-                <span id="legendEma55">EMA55</span>
-              </label>
-              <label class="ema-legend-chip ema200-text" title="点击显示 / 隐藏 EMA 200 牛熊分界">
-                <input type="checkbox" id="ema200Toggle" checked />
-                <span class="ema-dot"></span>
-                <span id="legendEma200">EMA200</span>
-              </label>
+              <span class="ema-legend-chip ema21-text" id="legendEma21" data-ema="21" title="点击显示 / 隐藏 EMA 21"></span>
+              <span class="ema-legend-chip ema55-text" id="legendEma55" data-ema="55" title="点击显示 / 隐藏 EMA 55"></span>
+              <span class="ema-legend-chip ema200-text" id="legendEma200" data-ema="200" title="点击显示 / 隐藏 EMA 200"></span>
               <span class="ohlc-ema boll-text" id="legendBoll"></span>
             </div>
           </div>
