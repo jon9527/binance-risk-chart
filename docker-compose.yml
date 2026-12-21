@@ -1,0 +1,15 @@
+services:
+  riskchart:
+    build: .
+    image: binance-risk-chart:latest
+    container_name: binance-risk-chart
+    restart: unless-stopped
+    ports:
+      # 默认绑定在 Tailscale 网卡 IP（由 .env 控制）；新 VPS 可在 .env 修改 BIND_HOST
+      - "${BIND_HOST:-0.0.0.0}:${PORT:-3100}:3100"
+    volumes:
+      # 持久化交易日志 (journal.json) 与历史K线缓存 (cache/)
+      - ./data:/data
+    environment:
+      - DATA_DIR=/data
+      - TZ=Asia/Shanghai

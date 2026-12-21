@@ -1,0 +1,24 @@
+# 1Panel 一键编排专用配置（直接复制粘贴到 1Panel -> 容器 -> 编排 -> 创建编排）
+# 说明：
+#   1. 镜像支持 linux/amd64（普通 x86 VPS）与 linux/arm64（甲骨文 ARM VPS）双架构自动匹配
+#   2. 如仅限 Tailscale 内网访问，把端口改为 "<Tailscale_IP>:3100:3100"（例如 "100.105.213.16:3100:3100"）
+#   3. 交易日志 (journal.json) 与历史 K 线缓存 (cache/) 持久化在同目录 ./data 下
+
+services:
+  riskchart:
+    image: ghcr.io/jon9527/binance-risk-chart:latest
+    container_name: binance-risk-chart
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./data:/data
+    environment:
+      - DATA_DIR=/data
+      - TZ=Asia/Shanghai
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3100/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

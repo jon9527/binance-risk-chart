@@ -1,0 +1,456 @@
+/**
+ * Binance Public Market Data Client v2 (Zero API Key required)
+ * - Auto-uses same-origin /api/binance proxy when hosted on RiskChart server (eliminates CORS & regional blocks)
+ * - Automatically falls back to direct Binance public endpoints when opened via file://
+ * - Supports full Binance USDT-M Futures & Spot symbol catalogs, 24h tickers, funding rate,
+ *   infinite historical kline pagination (endTime), live WebSocket stream + REST polling fallback.
+ */
+(function (global) {
+  const IS_HTTP_ORIGIN =
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'http:' || window.location.protocol === 'https:');
+
+  function getRestBases(market) {
+    const bases = [];
+    if (IS_HTTP_ORIGIN) {
+      bases.push(market === 'futures' ? '/api/binance/futures' : '/api/binance/spot');
+    }
+    if (market === 'futures') {
+      bases.push('https://fapi.binance.com');
+    } else {
+      bases.push('https://api.binance.com', 'https://data-api.binance.vision');
+    }
+    return bases;
+  }
+
+  function getCombinedWsUrl(market, symbol, interval) {
+    const sym = symbol.toLowerCase();
+    const streams = `${sym}@kline_${interval}/${sym}@aggTrade`;
+    if (market === 'futures') {
+      // Binance Futures 2026 live market stream path (/market/stream pushes ~45ms aggTrade + kline!)
+      return `wss://fstream.binance.com/market/stream?streams=${streams}`;
+    }
+    return `wss://stream.binance.com:9443/stream?streams=${streams}`;
+  }
+
+  function intervalToMs(interval) {
+    const map = {
+      '1m': 60_000,
+      '3m': 180_000,
+      '5m': 300_000,
+      '15m': 900_000,
+      '30m': 1_800_000,
+      '1h': 3_600_000,
+      '2h': 7_200_000,
+      '4h': 14_400_000,
+      '6h': 21_600_000,
+      '12h': 43_200_000,
+      '1d': 86_400_000,
+      '3d': 259_200_000,
+      '1w': 604_800_000,
+      '1M': 2_592_000_000,
+    };
+    return map[interval] || 3_600_000;
+  }
+
+  async function fetchJsonWithTimeout(url, timeoutMs = 8000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function fetchMarketEndpoint(market, pathWithQuery, timeoutMs = 8000) {
+    const bases = getRestBases(market);
+    let lastErr = null;
+    for (const base of bases) {
+      try {
+        return await fetchJsonWithTimeout(`${base}/${pathWithQuery}`, timeoutMs);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error('All endpoints failed');
+  }
+
+  function parseKlines(raw) {
+    return raw.map((k) => ({
+      time: Number(k[0]),
+      open: Number(k[1]),
+      high: Number(k[2]),
+      low: Number(k[3]),
+      close: Number(k[4]),
+      volume: Number(k[5]),
+    }));
+  }
+
+  function generateDemoCandles(symbol, interval, count = 320) {
+    const basePrices = {
+      BTCUSDT: 86500,
+      ETHUSDT: 3120,
+      SOLUSDT: 185,
+      BNBUSDT: 640,
+      XRPUSDT: 2.18,
+      DOGEUSDT: 0.315,
+      SUIUSDT: 3.45,
+    };
+    const startPrice = basePrices[symbol] || 100;
+    const stepMs = intervalToMs(interval);
+    const now = Math.floor(Date.now() / stepMs) * stepMs;
+    const candles = [];
+    let price = startPrice * 0.94;
+    let drift = 0.0002;
+    let seed = symbol.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0) + stepMs;
+
+    function rand() {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    }
+
+    for (let i = count - 1; i >= 0; i--) {
+      const time = now - i * stepMs;
+      if (i % 28 === 0) drift = (rand() - 0.48) * 0.0022;
+      const vol = 0.0085 + rand() * 0.014;
+      const open = price;
+      const change = (rand() - 0.495 + drift * 5) * vol;
+      const close = Math.max(open * 0.5, open * (1 + change));
+      const high = Math.max(open, close) * (1 + rand() * vol * 0.65);
+      const low = Math.min(open, close) * (1 - rand() * vol * 0.65);
+      const volume = (0.4 + rand() * 2.2) * (1000000 / Math.max(1, startPrice));
+      candles.push({ time, open, high, low, close, volume });
+      price = close;
+    }
+    return candles;
+  }
+
+  class BinanceFeed {
+    constructor() {
+      this.ws = null;
+      this.pollTimer = null;
+      this.tickerTimer = null;
+      this.currentReqId = 0;
+      this.catalogCache = {
+        futures: { ts: 0, list: [] },
+        spot: { ts: 0, list: [] },
+      };
+    }
+
+    disconnect() {
+      if (this.ws) {
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.onmessage = null;
+        try {
+          this.ws.close();
+        } catch (_) {}
+        this.ws = null;
+      }
+      if (this.pollTimer) {
+        clearInterval(this.pollTimer);
+        this.pollTimer = null;
+      }
+      if (this.tickerTimer) {
+        clearInterval(this.tickerTimer);
+        this.tickerTimer = null;
+      }
+    }
+
+    /**
+     * Fetches the FULL list of Binance USDT trading pairs + 24h ticker stats sorted by volume.
+     */
+    async fetchAllSymbols(market, forceRefresh = false) {
+      const cached = this.catalogCache[market];
+      if (!forceRefresh && cached && cached.list.length > 0 && Date.now() - cached.ts < 20_000) {
+        return cached.list;
+      }
+
+      const infoPath = market === 'futures' ? 'fapi/v1/exchangeInfo' : 'api/v3/exchangeInfo';
+      const tickerPath = market === 'futures' ? 'fapi/v1/ticker/24hr' : 'api/v3/ticker/24hr';
+
+      const [infoRes, tickerRes] = await Promise.all([
+        fetchMarketEndpoint(market, infoPath, 10000),
+        fetchMarketEndpoint(market, tickerPath, 10000),
+      ]);
+
+      const tickerMap = new Map();
+      if (Array.isArray(tickerRes)) {
+        for (const t of tickerRes) {
+          tickerMap.set(t.symbol, t);
+        }
+      }
+
+      const symbols = [];
+      const rawSymbols = Array.isArray(infoRes?.symbols) ? infoRes.symbols : [];
+      for (const s of rawSymbols) {
+        const isActive = s.status === 'TRADING';
+        const isUsdt = s.quoteAsset === 'USDT';
+        const isPerpOk =
+          market !== 'futures' ||
+          s.contractType === 'PERPETUAL' ||
+          s.contractType === 'TRADIFI_PERPETUAL';
+        if (!isActive || !isUsdt || !isPerpOk) continue;
+
+        const t = tickerMap.get(s.symbol);
+        if (!t) continue;
+        const lastPrice = Number(t.lastPrice) || 0;
+        const priceChangePct = Number(t.priceChangePercent) || 0;
+        const quoteVolume = Number(t.quoteVolume) || 0;
+        const highPrice = Number(t.highPrice) || 0;
+        const lowPrice = Number(t.lowPrice) || 0;
+
+        let tickSize = null;
+        if (Array.isArray(s.filters)) {
+          const pf = s.filters.find((f) => f.filterType === 'PRICE_FILTER');
+          if (pf && pf.tickSize) tickSize = Number(pf.tickSize);
+        }
+
+        symbols.push({
+          symbol: s.symbol,
+          baseAsset: s.baseAsset,
+          quoteAsset: s.quoteAsset,
+          contractType: s.contractType || 'SPOT',
+          isTradFi: s.contractType === 'TRADIFI_PERPETUAL' || s.symbol === 'XAUTUSDT' || s.symbol === 'PAXGUSDT',
+          lastPrice,
+          priceChangePct,
+          quoteVolume,
+          highPrice,
+          lowPrice,
+          tickSize,
+        });
+      }
+
+      symbols.sort((a, b) => b.quoteVolume - a.quoteVolume);
+      this.catalogCache[market] = { ts: Date.now(), list: symbols };
+      return symbols;
+    }
+
+    async fetchTickerMeta(market, symbol) {
+      const tickerPath =
+        market === 'futures'
+          ? `fapi/v1/ticker/24hr?symbol=${encodeURIComponent(symbol)}`
+          : `api/v3/ticker/24hr?symbol=${encodeURIComponent(symbol)}`;
+
+      const promises = [fetchMarketEndpoint(market, tickerPath, 6000)];
+      if (market === 'futures') {
+        promises.push(
+          fetchMarketEndpoint(market, `fapi/v1/premiumIndex?symbol=${encodeURIComponent(symbol)}`, 6000).catch(
+            () => null
+          )
+        );
+      }
+
+      const [t, prem] = await Promise.all(promises);
+      return {
+        lastPrice: Number(t?.lastPrice) || 0,
+        priceChangePct: Number(t?.priceChangePercent) || 0,
+        highPrice: Number(t?.highPrice) || 0,
+        lowPrice: Number(t?.lowPrice) || 0,
+        quoteVolume: Number(t?.quoteVolume) || 0,
+        fundingRate: prem ? Number(prem.lastFundingRate) : null,
+        nextFundingTime: prem ? Number(prem.nextFundingTime) : null,
+        markPrice: prem ? Number(prem.markPrice) : null,
+      };
+    }
+
+    async fetchOlderKlines(market, symbol, interval, endTimeMs, limit = 400) {
+      const ep = market === 'futures' ? 'fapi/v1/klines' : 'api/v3/klines';
+      const query = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&endTime=${Math.floor(endTimeMs)}&limit=${limit}`;
+      const raw = await fetchMarketEndpoint(market, query, 8000);
+      if (Array.isArray(raw) && raw.length > 0) {
+        return parseKlines(raw);
+      }
+      // If futures hit its listing date, seamlessly continue loading older candles from Binance Spot
+      if (market === 'futures') {
+        const spotSym = symbol === 'XAUUSDT' || symbol === 'XAUTUSDT' ? 'PAXGUSDT' : symbol;
+        const spotQuery = `api/v3/klines?symbol=${encodeURIComponent(spotSym)}&interval=${encodeURIComponent(interval)}&endTime=${Math.floor(endTimeMs)}&limit=${limit}`;
+        try {
+          const spotRaw = await fetchMarketEndpoint('spot', spotQuery, 8000);
+          if (Array.isArray(spotRaw) && spotRaw.length > 0) {
+            return parseKlines(spotRaw);
+          }
+        } catch (_) {}
+      }
+      return [];
+    }
+
+    async load({ market, symbol, interval, limit = 500, onStatus, onCandleUpdate, onTradeTick, onTickerMeta }) {
+      this.disconnect();
+      const reqId = ++this.currentReqId;
+
+      if (onStatus) onStatus('connecting', '加载历史K线...');
+
+      let candles = null;
+      let historySources = [];
+
+      // Prefer our server-side Full-History Stitcher (/api/history) when hosted on RiskChart server
+      if (IS_HTTP_ORIGIN) {
+        try {
+          const histUrl = `/api/history?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}`;
+          const data = await fetchJsonWithTimeout(histUrl, 15000);
+          if (reqId !== this.currentReqId) return null;
+          if (data && Array.isArray(data.candles) && data.candles.length > 0) {
+            candles = parseKlines(data.candles);
+            historySources = data.sources || [];
+          }
+        } catch (err) {
+          console.warn('[BinanceFeed] /api/history fallback to direct klines:', err.message);
+        }
+      }
+
+      if (!candles) {
+        const ep = market === 'futures' ? 'fapi/v1/klines' : 'api/v3/klines';
+        const query = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
+        try {
+          const raw = await fetchMarketEndpoint(market, query, 8000);
+          if (reqId !== this.currentReqId) return null;
+          if (Array.isArray(raw) && raw.length > 0) {
+            candles = parseKlines(raw);
+          }
+        } catch (err) {
+          console.warn('[BinanceFeed] klines fetch failed:', err.message);
+        }
+      }
+
+      if (reqId !== this.currentReqId) return null;
+
+      if (!candles) {
+        candles = generateDemoCandles(symbol, interval, 360);
+        if (onStatus) onStatus('demo', '离线模拟行情（点击重连）');
+        this.startDemoTicker(candles, onCandleUpdate, reqId);
+        return { candles, isLive: false, sources: ['Demo'] };
+      }
+
+      const refreshMeta = async () => {
+        if (reqId !== this.currentReqId) return;
+        try {
+          const meta = await this.fetchTickerMeta(market, symbol);
+          if (reqId === this.currentReqId && onTickerMeta) onTickerMeta(meta);
+        } catch (_) {}
+      };
+      refreshMeta();
+      this.tickerTimer = setInterval(refreshMeta, 10_000);
+
+      if (onStatus) {
+        onStatus('live', market === 'futures' ? '币安合约 · 连接WS...' : '币安现货 · 连接WS...');
+      }
+
+      this.connectWsOrPoll(market, symbol, interval, onCandleUpdate, onTradeTick, onStatus, reqId);
+      return { candles, isLive: true, sources: historySources };
+    }
+
+    connectWsOrPoll(market, symbol, interval, onCandleUpdate, onTradeTick, onStatus, reqId) {
+      let receivedFirstMsg = false;
+
+      // Silent-WS watchdog: if no actual data frame arrives within 3.5s, fall back to VPS proxy polling
+      const wsFallbackTimer = setTimeout(() => {
+        if (!receivedFirstMsg && reqId === this.currentReqId) {
+          this.startRestPoller(market, symbol, interval, onCandleUpdate, onStatus, reqId);
+        }
+      }, 3500);
+
+      try {
+        const ws = new WebSocket(getCombinedWsUrl(market, symbol, interval));
+        this.ws = ws;
+        ws.onopen = () => {
+          if (reqId !== this.currentReqId) return;
+          if (onStatus && !receivedFirstMsg) {
+            onStatus('live', market === 'futures' ? 'WS 已连 · 等待推送...' : '现货 WS 已连...');
+          }
+        };
+        ws.onmessage = (evt) => {
+          if (reqId !== this.currentReqId) return;
+          if (!receivedFirstMsg) {
+            receivedFirstMsg = true;
+            clearTimeout(wsFallbackTimer);
+            if (this.pollTimer) {
+              clearInterval(this.pollTimer);
+              this.pollTimer = null;
+            }
+            if (onStatus) onStatus('live', market === 'futures' ? 'WS 毫秒实时' : '现货 WS 实时');
+          }
+          try {
+            const envelope = JSON.parse(evt.data);
+            const msg = envelope.data || envelope;
+            if (msg.e === 'aggTrade' && msg.p) {
+              if (onTradeTick) {
+                onTradeTick(Number(msg.p), Number(msg.q) || 0, Number(msg.T) || Date.now());
+              }
+              return;
+            }
+            const k = msg.k;
+            if (!k) return;
+            onCandleUpdate({
+              time: Number(k.t),
+              open: Number(k.o),
+              high: Number(k.h),
+              low: Number(k.l),
+              close: Number(k.c),
+              volume: Number(k.v),
+            });
+          } catch (_) {}
+        };
+        ws.onerror = () => {
+          if (reqId !== this.currentReqId) return;
+          if (!receivedFirstMsg) {
+            this.startRestPoller(market, symbol, interval, onCandleUpdate, onStatus, reqId);
+          }
+        };
+        ws.onclose = () => {
+          if (reqId !== this.currentReqId) return;
+          if (!this.pollTimer) {
+            this.startRestPoller(market, symbol, interval, onCandleUpdate, onStatus, reqId);
+          }
+        };
+      } catch (_) {
+        this.startRestPoller(market, symbol, interval, onCandleUpdate, onStatus, reqId);
+      }
+    }
+
+    startRestPoller(market, symbol, interval, onCandleUpdate, onStatus, reqId) {
+      if (this.pollTimer || reqId !== this.currentReqId) return;
+      const ep = market === 'futures' ? 'fapi/v1/klines' : 'api/v3/klines';
+      const query = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=2`;
+      if (onStatus) onStatus('live', market === 'futures' ? '代理高速实时' : '现货代理实时');
+      let inFlight = false;
+      this.pollTimer = setInterval(async () => {
+        if (reqId !== this.currentReqId || inFlight) return;
+        inFlight = true;
+        try {
+          const raw = await fetchMarketEndpoint(market, query, 3500);
+          if (reqId !== this.currentReqId || !Array.isArray(raw)) return;
+          for (const k of parseKlines(raw)) {
+            onCandleUpdate(k);
+          }
+        } catch (_) {
+        } finally {
+          inFlight = false;
+        }
+      }, 800);
+    }
+
+    startDemoTicker(candles, onCandleUpdate, reqId) {
+      this.pollTimer = setInterval(() => {
+        if (reqId !== this.currentReqId || !candles.length) return;
+        const last = candles[candles.length - 1];
+        const jitter = (Math.random() - 0.498) * last.close * 0.0014;
+        const nextClose = Math.max(0.000001, last.close + jitter);
+        onCandleUpdate({
+          time: last.time,
+          open: last.open,
+          high: Math.max(last.high, nextClose),
+          low: Math.min(last.low, nextClose),
+          close: nextClose,
+          volume: last.volume + Math.random() * 2,
+        });
+      }, 1500);
+    }
+  }
+
+  global.BinanceFeed = BinanceFeed;
+  global.BinanceIntervalMs = intervalToMs;
+})(window);
