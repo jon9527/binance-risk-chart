@@ -431,21 +431,24 @@ def extract_us_meta(result, daily_bars=None):
     }
 
 
-def fetch_us_history(symbol, interval):
+def fetch_us_history(symbol, interval, prepost=False):
     """
     Fetch complete US Stock / ETF / Index K-lines from Yahoo Finance (Zero API Key):
     - 1d / 3d / 1w / 1M: FULL IPO-to-present daily history (e.g. AAPL 1980+, NVDA 1999+, TSLA 2010+)
     - 1h / 2h / 4h / 6h / 12h: 2 full years (730d) of hourly bars + clean resampling
     - 5m / 15m / 30m: 60 full trading days
     - 1m / 3m: 7 full trading days
+    - prepost=True adds Yahoo includePrePost=true for extended-hours intraday K-lines
     """
     sym = symbol.upper().strip()
     now = int(time.time())
     safe_sym = sym.replace('^', 'IDX_').replace('/', '_').replace('.', '_')
+    pp_flag = 'true' if prepost else 'false'
+    pp_tag = '_pp' if prepost else ''
 
     if interval in ('1d', '3d', '1w', '1M'):
         cache_key = f'us_1d_full_{safe_sym}'
-        cached = load_disk_cache(cache_key, 90)  # 90s freshness for daily + instant switches
+        cached = load_disk_cache(cache_key, 120)
         if cached and cached.get('bars'):
             daily_bars = cached['bars']
             meta = cached.get('meta') or {}
@@ -463,15 +466,15 @@ def fetch_us_history(symbol, interval):
         bars = resample_bars(daily_bars, interval)
         src = 'Yahoo 美股全历史(IPO至今)'
     elif interval in ('1h', '2h', '4h', '6h', '12h'):
-        cache_key = f'us_1h_730d_{safe_sym}'
-        cached = load_disk_cache(cache_key, 30)
+        cache_key = f'us_1h_730d_{safe_sym}{pp_tag}'
+        cached = load_disk_cache(cache_key, 45)
         if cached and cached.get('bars'):
             h_bars = cached['bars']
             meta = cached.get('meta') or {}
         else:
             url = (
                 f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
-                f'?interval=60m&range=730d'
+                f'?interval=60m&range=730d&includePrePost={pp_flag}'
             )
             data = fetch_json(url, timeout=14)
             res = data['chart']['result'][0]
@@ -480,33 +483,41 @@ def fetch_us_history(symbol, interval):
             if h_bars:
                 save_disk_cache(cache_key, {'bars': h_bars, 'meta': meta})
         bars = h_bars if interval == '1h' else resample_intraday(h_bars, INTERVAL_MS[interval])
-        src = 'Yahoo 美股(2年完整小时线)'
+        src = f'Yahoo 美股(2年小时线{"·含盘前盘后" if prepost else ""})'
     elif interval in ('5m', '15m', '30m'):
-        url = (
-            f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
-            f'?interval={interval}&range=60d'
-        )
-        data = fetch_json(url, timeout=12)
-        res = data['chart']['result'][0]
-        bars = parse_yahoo_chart_result(res, normalize_day=False)
-        meta = extract_us_meta(res, None)
-        src = 'Yahoo 美股(60日分钟线)'
+        cache_key = f'us_{interval}_60d_{safe_sym}{pp_tag}'
+        cached = load_disk_cache(cache_key, 20)
+        if cached and cached.get('bars'):
+            bars = cached['bars']
+            meta = cached.get('meta') or {}
+        else:
+            url = (
+                f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
+                f'?interval={interval}&range=60d&includePrePost={pp_flag}'
+            )
+            data = fetch_json(url, timeout=12)
+            res = data['chart']['result'][0]
+            bars = parse_yahoo_chart_result(res, normalize_day=False)
+            meta = extract_us_meta(res, None)
+            if bars:
+                save_disk_cache(cache_key, {'bars': bars, 'meta': meta})
+        src = f'Yahoo 美股(60日分钟线{"·含盘前盘后" if prepost else ""})'
     else:  # 1m / 3m
         url = (
             f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
-            f'?interval=1m&range=7d'
+            f'?interval=1m&range=7d&includePrePost={pp_flag}'
         )
         data = fetch_json(url, timeout=12)
         res = data['chart']['result'][0]
         m_bars = parse_yahoo_chart_result(res, normalize_day=False)
         meta = extract_us_meta(res, None)
         bars = m_bars if interval == '1m' else resample_intraday(m_bars, 180_000)
-        src = 'Yahoo 美股(7日1分钟线)'
+        src = f'Yahoo 美股(7日1分钟线{"·含盘前盘后" if prepost else ""})'
 
     # Ensure accurate daily % change when intraday meta lacks previousClose
     if (meta.get('priceChangePct') == 0 or not meta.get('prevClose')) and interval not in ('1d', '3d', '1w', '1M'):
         try:
-            q_meta = fetch_us_quote(sym)
+            q_meta = fetch_us_quote(sym, prepost=prepost)
             if q_meta:
                 meta = q_meta
         except Exception:
@@ -516,6 +527,7 @@ def fetch_us_history(symbol, interval):
         'symbol': sym,
         'market': 'us',
         'interval': interval,
+        'prepost': prepost,
         'sources': [src],
         'count': len(bars),
         'candles': bars,
@@ -523,81 +535,142 @@ def fetch_us_history(symbol, interval):
     }
 
 
-def fetch_us_quote(symbol):
+def fetch_us_quote(symbol, prepost=False):
     sym = symbol.upper().strip()
-    cache_key = f'us_quote_{sym}'
+    cache_key = f'us_quote_{sym}_{"pp" if prepost else "reg"}'
     with _cache_lock:
         cached = _mem_cache.get(cache_key)
         if cached and (time.time() - cached[0]) < 5:
             return cached[1]
-    url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=5d'
-    data = fetch_json(url, timeout=8)
-    res = data['chart']['result'][0]
-    bars = parse_yahoo_chart_result(res, normalize_day=True)
-    meta = extract_us_meta(res, bars)
+    if prepost:
+        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1m&range=1d&includePrePost=true'
+        data = fetch_json(url, timeout=8)
+        res = data['chart']['result'][0]
+        bars = parse_yahoo_chart_result(res, normalize_day=False)
+        meta = extract_us_meta(res, None)
+        if bars:
+            ext_last = bars[-1][4]
+            if ext_last > 0:
+                meta['lastPrice'] = ext_last
+                if meta.get('prevClose') and meta['prevClose'] > 0:
+                    meta['priceChangePct'] = (ext_last - meta['prevClose']) / meta['prevClose'] * 100.0
+    else:
+        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=5d'
+        data = fetch_json(url, timeout=8)
+        res = data['chart']['result'][0]
+        bars = parse_yahoo_chart_result(res, normalize_day=True)
+        meta = extract_us_meta(res, bars)
     with _cache_lock:
         _mem_cache[cache_key] = (time.time(), meta)
     return meta
 
 
+_us_catalog_refreshing = False
+
+
+def _refresh_us_catalog_sync():
+    global _us_catalog_refreshing
+    try:
+        items_map = {}
+
+        def load_one(sym, cn, cat):
+            try:
+                m = fetch_us_quote(sym, prepost=False)
+                items_map[sym] = {
+                    'symbol': sym,
+                    'baseAsset': sym,
+                    'quoteAsset': 'USD',
+                    'cnName': cn,
+                    'category': cat,
+                    'contractType': 'US_STOCK',
+                    'isTradFi': True,
+                    'lastPrice': m['lastPrice'],
+                    'priceChangePct': m['priceChangePct'],
+                    'quoteVolume': m['quoteVolume'],
+                    'highPrice': m['highPrice'],
+                    'lowPrice': m['lowPrice'],
+                    'tickSize': 0.01,
+                }
+            except Exception:
+                items_map[sym] = {
+                    'symbol': sym,
+                    'baseAsset': sym,
+                    'quoteAsset': 'USD',
+                    'cnName': cn,
+                    'category': cat,
+                    'contractType': 'US_STOCK',
+                    'isTradFi': True,
+                    'lastPrice': 0,
+                    'priceChangePct': 0,
+                    'quoteVolume': 0,
+                    'highPrice': 0,
+                    'lowPrice': 0,
+                    'tickSize': 0.01,
+                }
+
+        batch_size = 15
+        for i in range(0, len(US_CURATED), batch_size):
+            chunk = US_CURATED[i:i + batch_size]
+            threads = [threading.Thread(target=load_one, args=(s, cn, cat)) for s, cn, cat in chunk]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=5)
+
+        result = [items_map[sym] for sym, _, _ in US_CURATED if sym in items_map]
+        with _cache_lock:
+            _mem_cache['us_catalog_v1'] = (time.time(), result)
+        save_disk_cache('us_catalog_v1', result)
+        return result
+    finally:
+        _us_catalog_refreshing = False
+
+
 def build_us_catalog():
-    cache_key = 'us_catalog_v1'
+    global _us_catalog_refreshing
     with _cache_lock:
-        cached = _mem_cache.get(cache_key)
-        if cached and (time.time() - cached[0]) < 45:
+        cached = _mem_cache.get('us_catalog_v1')
+        if cached:
+            age = time.time() - cached[0]
+            if age < 60:
+                return cached[1]
+            # Stale-while-revalidate: return immediately in <1ms and refresh in background!
+            if not _us_catalog_refreshing:
+                _us_catalog_refreshing = True
+                threading.Thread(target=_refresh_us_catalog_sync, daemon=True).start()
             return cached[1]
 
-    items_map = {}
+    disk = load_disk_cache('us_catalog_v1', 86400)
+    if disk:
+        with _cache_lock:
+            _mem_cache['us_catalog_v1'] = (time.time() - 61, disk)
+        if not _us_catalog_refreshing:
+            _us_catalog_refreshing = True
+            threading.Thread(target=_refresh_us_catalog_sync, daemon=True).start()
+        return disk
 
-    def load_one(sym, cn, cat):
-        try:
-            m = fetch_us_quote(sym)
-            items_map[sym] = {
-                'symbol': sym,
-                'baseAsset': sym,
-                'quoteAsset': 'USD',
-                'cnName': cn,
-                'category': cat,
-                'contractType': 'US_STOCK',
-                'isTradFi': True,
-                'lastPrice': m['lastPrice'],
-                'priceChangePct': m['priceChangePct'],
-                'quoteVolume': m['quoteVolume'],
-                'highPrice': m['highPrice'],
-                'lowPrice': m['lowPrice'],
-                'tickSize': 0.01,
-            }
-        except Exception:
-            items_map[sym] = {
-                'symbol': sym,
-                'baseAsset': sym,
-                'quoteAsset': 'USD',
-                'cnName': cn,
-                'category': cat,
-                'contractType': 'US_STOCK',
-                'isTradFi': True,
-                'lastPrice': 0,
-                'priceChangePct': 0,
-                'quoteVolume': 0,
-                'highPrice': 0,
-                'lowPrice': 0,
-                'tickSize': 0.01,
-            }
-
-    # Fetch curated stocks in small parallel batches
-    batch_size = 12
-    for i in range(0, len(US_CURATED), batch_size):
-        chunk = US_CURATED[i:i + batch_size]
-        threads = [threading.Thread(target=load_one, args=(s, cn, cat)) for s, cn, cat in chunk]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=6)
-
-    result = [items_map[sym] for sym, _, _ in US_CURATED if sym in items_map]
-    with _cache_lock:
-        _mem_cache[cache_key] = (time.time(), result)
-    return result
+    # Cold start fallback: return instant static skeleton while populating prices in background
+    if not _us_catalog_refreshing:
+        _us_catalog_refreshing = True
+        threading.Thread(target=_refresh_us_catalog_sync, daemon=True).start()
+    return [
+        {
+            'symbol': sym,
+            'baseAsset': sym,
+            'quoteAsset': 'USD',
+            'cnName': cn,
+            'category': cat,
+            'contractType': 'US_STOCK',
+            'isTradFi': True,
+            'lastPrice': 0,
+            'priceChangePct': 0,
+            'quoteVolume': 0,
+            'highPrice': 0,
+            'lowPrice': 0,
+            'tickSize': 0.01,
+        }
+        for sym, cn, cat in US_CURATED
+    ]
 
 
 def search_us_symbols(query):
@@ -885,15 +958,22 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         pass
 
     def _send_bytes(self, status, data, content_type, cache_control='no-cache'):
+        use_gzip = (
+            len(data) > 1024
+            and 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
+        )
+        body = gzip.compress(data, compresslevel=5) if use_gzip else data
         self.send_response(status)
         self.send_header('Content-Type', content_type)
-        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Content-Length', str(len(body)))
+        if use_gzip:
+            self.send_header('Content-Encoding', 'gzip')
         self.send_header('Cache-Control', cache_control)
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
         self.end_headers()
-        self.wfile.write(data)
+        self.wfile.write(body)
 
     def _read_json_body(self):
         length = int(self.headers.get('Content-Length', '0') or '0')
@@ -1023,25 +1103,35 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         if path == '/api/us/quote':
             qs = urllib.parse.parse_qs(parsed.query)
             symbol = (qs.get('symbol', ['NVDA'])[0] or 'NVDA').upper()
+            prepost = (qs.get('prepost', ['0'])[0] or '0') in ('1', 'true', 'yes')
             try:
-                meta = fetch_us_quote(symbol)
+                meta = fetch_us_quote(symbol, prepost=prepost)
                 self._send_bytes(200, json.dumps(meta, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
             except Exception as e:
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
             return
 
-        # Full stitched history endpoint
+        # Full stitched history endpoint (with short 10s RAM cache + gzip for instant switching)
         if path == '/api/history':
             qs = urllib.parse.parse_qs(parsed.query)
             market = (qs.get('market', ['futures'])[0] or 'futures').lower()
             symbol = (qs.get('symbol', ['BTCUSDT'])[0] or 'BTCUSDT').upper()
             interval = qs.get('interval', ['1h'])[0] or '1h'
+            prepost = (qs.get('prepost', ['0'])[0] or '0') in ('1', 'true', 'yes')
             if market not in ('futures', 'spot', 'us') or interval not in INTERVAL_MS:
                 self._send_bytes(400, b'{"error":"invalid parameters"}', 'application/json')
                 return
+            hist_ram_key = f'hist_ram_{market}_{symbol}_{interval}_{int(prepost)}'
+            with _cache_lock:
+                cached = _mem_cache.get(hist_ram_key)
+                if cached and (time.time() - cached[0]) < 12:
+                    self._send_bytes(200, cached[1], 'application/json; charset=utf-8')
+                    return
             try:
-                res = fetch_us_history(symbol, interval) if market == 'us' else build_full_history(market, symbol, interval)
+                res = fetch_us_history(symbol, interval, prepost=prepost) if market == 'us' else build_full_history(market, symbol, interval)
                 payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                with _cache_lock:
+                    _mem_cache[hist_ram_key] = (time.time(), payload)
                 self._send_bytes(200, payload, 'application/json; charset=utf-8')
             except Exception as e:
                 err = json.dumps({'error': str(e)}).encode('utf-8')
@@ -1104,6 +1194,8 @@ def main():
 
     server = ThreadingHTTPServer((args.host, args.port), RiskChartHandler)
     print(f'RiskChart Pro v3 listening on http://{args.host}:{args.port}/', flush=True)
+    # Warm US catalog cache asynchronously on startup so search is instant
+    threading.Thread(target=build_us_catalog, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

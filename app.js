@@ -79,6 +79,8 @@
     showTd9: saved.showTd9 !== undefined ? saved.showTd9 : true,
     showPdh: Boolean(saved.showPdh),
     showBoll: Boolean(saved.showBoll),
+    bollParams: saved.bollParams || { period: 20, mult: 2 },
+    usPrePost: Boolean(saved.usPrePost),
     showObv: Boolean(saved.showObv),
     showRsi: Boolean(saved.showRsi),
     obvParams: saved.obvParams || { showMa: true, maType: 'SMA', maPeriod: 30 },
@@ -162,6 +164,8 @@
           showTd9: state.showTd9,
           showPdh: state.showPdh,
           showBoll: state.showBoll,
+          bollParams: state.bollParams,
+          usPrePost: state.usPrePost,
           showObv: state.showObv,
           showRsi: state.showRsi,
           obvParams: state.obvParams,
@@ -216,6 +220,13 @@
     td9Toggle: document.getElementById('td9Toggle'),
     pdhToggle: document.getElementById('pdhToggle'),
     bollToggle: document.getElementById('bollToggle'),
+    bollCfgBtn: document.getElementById('bollCfgBtn'),
+    bollParamMenu: document.getElementById('bollParamMenu'),
+    bollPeriodInput: document.getElementById('bollPeriodInput'),
+    bollMultInput: document.getElementById('bollMultInput'),
+    bollResetBtn: document.getElementById('bollResetBtn'),
+    usPrePostWrap: document.getElementById('usPrePostWrap'),
+    usPrePostToggle: document.getElementById('usPrePostToggle'),
     obvToggle: document.getElementById('obvToggle'),
     rsiToggle: document.getElementById('rsiToggle'),
     obvCfgBtn: document.getElementById('obvCfgBtn'),
@@ -728,13 +739,16 @@
     state.ema21 = computeEMA(state.candles, 21);
     state.ema55 = computeEMA(state.candles, 55);
     state.ema200 = computeEMA(state.candles, 200);
-    state.boll = computeBOLL(state.candles, 20, 2);
-    recalcSubIndicators();
+    const bp = Math.max(2, Math.min(200, Math.round(Number(state.bollParams?.period) || 20)));
+    const bm = Math.max(0.5, Math.min(5, Number(state.bollParams?.mult) || 2));
+    state.boll = computeBOLL(state.candles, bp, bm);
+    if (state.showObv || state.showRsi) recalcSubIndicators();
     computeMacroSignals();
     computeTD9();
   }
 
   // O(1) incremental update of last bar indicators for zero-lag real-time ticks
+  let lastHeavyTickCalcAt = 0;
   function updateLastBarIndicators() {
     const n = state.candles.length;
     if (n < 2) return;
@@ -750,20 +764,25 @@
         arr[i] = close * k + arr[i - 1] * (1 - k);
       }
     });
-    if (n >= 20) {
+    const bp = Math.max(2, Math.min(200, Math.round(Number(state.bollParams?.period) || 20)));
+    const bm = Math.max(0.5, Math.min(5, Number(state.bollParams?.mult) || 2));
+    if (state.showBoll && n >= bp) {
       let sum = 0;
-      for (let j = n - 20; j < n; j++) sum += state.candles[j].close;
-      const mean = sum / 20;
+      for (let j = n - bp; j < n; j++) sum += state.candles[j].close;
+      const mean = sum / bp;
       let varSum = 0;
-      for (let j = n - 20; j < n; j++) {
+      for (let j = n - bp; j < n; j++) {
         const diff = state.candles[j].close - mean;
         varSum += diff * diff;
       }
-      const sd = Math.sqrt(varSum / 20);
+      const sd = Math.sqrt(varSum / bp);
       state.boll.mid[i] = mean;
-      state.boll.up[i] = mean + 2 * sd;
-      state.boll.dn[i] = Math.max(1e-9, mean - 2 * sd);
+      state.boll.up[i] = mean + bm * sd;
+      state.boll.dn[i] = Math.max(1e-9, mean - bm * sd);
     }
+    const nowTs = Date.now();
+    if (nowTs - lastHeavyTickCalcAt < 350) return;
+    lastHeavyTickCalcAt = nowTs;
     if (state.showObv || state.showRsi) {
       recalcSubIndicators();
     }
@@ -3808,7 +3827,9 @@
     el.legendEma21.textContent = state.showEma[21] && e21 ? `EMA21 ${fmtPrice(e21)}` : '';
     el.legendEma55.textContent = state.showEma[55] && e55 ? `EMA55 ${fmtPrice(e55)}` : '';
     el.legendEma200.textContent = state.showEma[200] && e200 ? `EMA200 ${fmtPrice(e200)}` : '';
-    el.legendBoll.textContent = state.showBoll && bUp && bDn ? `BOLL ${fmtPrice(bUp)} / ${fmtPrice(bDn)}` : '';
+    const bp = state.bollParams?.period || 20;
+    const bm = state.bollParams?.mult || 2;
+    el.legendBoll.textContent = state.showBoll && bUp && bDn ? `BOLL(${bp},${bm}) ${fmtPrice(bUp)} / ${fmtPrice(bDn)}` : '';
   }
 
   // ---------------- All-Binance Symbol Search Modal ----------------
@@ -4103,6 +4124,10 @@
     el.td9Toggle.checked = state.showTd9;
     el.pdhToggle.checked = state.showPdh;
     el.bollToggle.checked = state.showBoll;
+    if (el.bollPeriodInput) el.bollPeriodInput.value = state.bollParams?.period || 20;
+    if (el.bollMultInput) el.bollMultInput.value = state.bollParams?.mult || 2;
+    if (el.usPrePostToggle) el.usPrePostToggle.checked = Boolean(state.usPrePost);
+    if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', state.market !== 'us');
     if (el.obvToggle) el.obvToggle.checked = state.showObv;
     if (el.rsiToggle) el.rsiToggle.checked = state.showRsi;
     if (el.obvMaToggle) el.obvMaToggle.checked = Boolean(state.obvParams.showMa);
@@ -4766,11 +4791,12 @@
     state.symbolFilter = 'all';
     el.symbolFilterTabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
     el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
+    el.symbolCountBadge.textContent = state.market === 'us' ? '全美股' : '全部';
+    if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', state.market !== 'us');
     renderPinnedTabs();
     state.catalogLoadedMarket = null;
     persistPrefs();
     loadMarket();
-    ensureSymbolCatalog(true);
   });
 
   bindSegGroup(el.intervalGroup, 'interval', (val) => {
@@ -4831,8 +4857,8 @@
     if ((sym === 'XAUUSDT' || sym === 'XAUTUSDT') && state.market !== 'futures') {
       state.market = 'futures';
       el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === 'futures'));
+      if (el.usPrePostWrap) el.usPrePostWrap.classList.add('hidden');
       state.catalogLoadedMarket = null;
-      ensureSymbolCatalog(true);
     }
     const found = state.symbolCatalog.find((s) => s.symbol === sym);
     selectSymbol(sym, found ? found.tickSize : null);
@@ -4860,15 +4886,25 @@
   if (el.openMoreSymBtn) el.openMoreSymBtn.addEventListener('click', () => openSymbolModal(true));
 
   function openParamPopover(which) {
+    if (el.bollParamMenu) el.bollParamMenu.classList.toggle('hidden', which !== 'boll');
     if (el.obvParamMenu) el.obvParamMenu.classList.toggle('hidden', which !== 'obv');
     if (el.rsiParamMenu) el.rsiParamMenu.classList.toggle('hidden', which !== 'rsi');
   }
 
   function closeParamPopovers() {
+    if (el.bollParamMenu) el.bollParamMenu.classList.add('hidden');
     if (el.obvParamMenu) el.obvParamMenu.classList.add('hidden');
     if (el.rsiParamMenu) el.rsiParamMenu.classList.add('hidden');
   }
 
+  if (el.bollCfgBtn && el.bollParamMenu) {
+    el.bollCfgBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = el.bollParamMenu.classList.contains('hidden');
+      openParamPopover(willOpen ? 'boll' : null);
+    });
+    el.bollParamMenu.addEventListener('click', (e) => e.stopPropagation());
+  }
   if (el.obvCfgBtn && el.obvParamMenu) {
     el.obvCfgBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -4988,7 +5024,7 @@
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeSymbolModal();
-      el.journalModalBackdrop.classList.add('hidden');
+      if (el.journalModalBackdrop) el.journalModalBackdrop.classList.add('hidden');
       el.alertsModalBackdrop.classList.add('hidden');
       closeParamPopovers();
       state.pendingDraw = null;
@@ -5149,11 +5185,54 @@
 
   el.bollToggle.addEventListener('change', () => {
     state.showBoll = el.bollToggle.checked;
-    updateIndicatorCountBadge();
+    if (state.showBoll) {
+      const bp = Math.max(2, Math.min(200, Math.round(Number(state.bollParams?.period) || 20)));
+      const bm = Math.max(0.5, Math.min(5, Number(state.bollParams?.mult) || 2));
+      state.boll = computeBOLL(state.candles, bp, bm);
+    }
     persistPrefs();
     updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
     render();
   });
+
+  const onBollParamChange = () => {
+    const bp = Math.max(2, Math.min(200, Math.round(Number(el.bollPeriodInput.value) || 20)));
+    const bm = Math.max(0.5, Math.min(5, parseFloat(el.bollMultInput.value) || 2));
+    state.bollParams = { period: bp, mult: Number(bm.toFixed(2)) };
+    if (!state.showBoll) {
+      state.showBoll = true;
+      el.bollToggle.checked = true;
+    }
+    state.boll = computeBOLL(state.candles, bp, bm);
+    persistPrefs();
+    updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
+    render();
+  };
+  if (el.bollPeriodInput) el.bollPeriodInput.addEventListener('input', onBollParamChange);
+  if (el.bollMultInput) el.bollMultInput.addEventListener('input', onBollParamChange);
+  if (el.bollResetBtn) {
+    el.bollResetBtn.addEventListener('click', () => {
+      state.bollParams = { period: 20, mult: 2 };
+      syncInputsFromState();
+      state.boll = computeBOLL(state.candles, 20, 2);
+      persistPrefs();
+      updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
+      render();
+      showToast('BOLL 参数已重置为默认 (20, 2)');
+    });
+  }
+
+  // US Pre-Market / After-Hours Extended K-lines Toggle
+  if (el.usPrePostToggle) {
+    el.usPrePostToggle.addEventListener('change', () => {
+      state.usPrePost = el.usPrePostToggle.checked;
+      persistPrefs();
+      if (state.market === 'us') {
+        showToast(state.usPrePost ? '已开启美股盘前盘后延长时段 K 线' : '已切换为美股常规交易时段 K 线');
+        loadMarket();
+      }
+    });
+  }
 
   // Top & Rail Tool Actions
   el.createLongBtn.addEventListener('click', () => createPositionTool('long'));
@@ -5231,13 +5310,6 @@
     addPriceAlert(m.pyramid.s2.price, '+2R 加仓解锁');
   });
 
-  // Trading Journal Modal Events
-  el.journalBtn.addEventListener('click', openJournalModal);
-  el.journalModalClose.addEventListener('click', () => el.journalModalBackdrop.classList.add('hidden'));
-  el.journalModalBackdrop.addEventListener('click', (e) => {
-    if (e.target === el.journalModalBackdrop) el.journalModalBackdrop.classList.add('hidden');
-  });
-  el.saveJournalBtn.addEventListener('click', saveCurrentPlanToJournal);
   if (el.magnetBtn) el.magnetBtn.addEventListener('click', toggleMagnet);
   el.railMagnetBtn.addEventListener('click', toggleMagnet);
   if (el.fitViewBtn) el.fitViewBtn.addEventListener('click', () => fitView(true));
@@ -5373,26 +5445,6 @@
     render();
   });
 
-  el.copyRollPlanBtn.addEventListener('click', async () => {
-    const m = computeMetrics();
-    if (!m || !m.pyramid) return;
-    const p = m.pyramid;
-    const text = [
-      `【${state.symbol} ${m.side === 'long' ? '做多 Long' : '做空 Short'} · 金字塔滚仓计划 (${p.ratioText})】`,
-      `1R 风险基准: ${fmtUsdt(m.unitR)} U | 初始止损 SL: ${fmtPrice(m.sl)} (-${m.slInR.toFixed(2)}R / -${fmtUsdt(m.slLossNet)} U)`,
-      `① 底仓 (${p.s1.share}份): @ ${fmtPrice(p.s1.price)} | 仓位 ${fmtUsdt(p.s1.addUsdt)} U`,
-      `② +${p.s2.k}R 加仓 (${p.s2.share}份): @ ${fmtPrice(p.s2.price)} | 加仓 +${fmtUsdt(p.s2.addUsdt)} U → 总仓 ${fmtUsdt(p.s2.totalUsdt)} U | 保本均价 ${fmtPrice(p.s2.avgPrice)}`,
-      `③ +${p.s3.k}R 加仓 (${p.s3.share}份): @ ${fmtPrice(p.s3.price)} | 加仓 +${fmtUsdt(p.s3.addUsdt)} U → 总仓 ${fmtUsdt(p.s3.totalUsdt)} U | 保本均价 ${fmtPrice(p.s3.avgPrice)}`,
-      `目标止盈 TP: ${fmtPrice(m.tp)} | 滚仓预期总盈利: ${fmtUsdt(p.combinedTpPnl, true)} U (+${p.combinedTpR.toFixed(2)}R)`,
-    ].join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(`✅ ${p.ratioText} 金字塔滚仓计划已复制`);
-    } catch (_) {
-      showToast('复制失败，请检查剪贴板权限', true);
-    }
-  });
-
   function onPriceBoxChange(inputEl, field) {
     inputEl.addEventListener('change', () => {
       if (!state.tool) return;
@@ -5429,48 +5481,43 @@
     render();
   });
 
-  el.copyPlanBtn.addEventListener('click', async () => {
-    const m = computeMetrics();
-    if (!m) {
-      showToast('请先点击「做多」或「做空」生成计划', true);
-      return;
-    }
-    const text = [
-      `【${state.symbol} ${state.market === 'futures' ? 'U本位永续' : '现货'} · ${m.side === 'long' ? '做多 Long' : '做空 Short'}】`,
-      `1R 风险基准: ${fmtUsdt(m.unitR)} U (本金 ${m.riskLimitPct}%)`,
-      `开仓价 Entry: ${fmtPrice(m.entry)} | 仓位 Qty: ${fmtQty(m.qty)} (${fmtUsdt(m.notional)} U)`,
-      `止盈价 TP: ${fmtPrice(m.tp)} (${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R / ${fmtUsdt(m.tpNet, true)} U)`,
-      `止损价 SL: ${fmtPrice(m.sl)} (-${m.slInR.toFixed(2)}R / -${fmtUsdt(m.slLossNet)} U)`,
-      `+2R 二枪解锁价: ${fmtPrice(m.price2R)} (+2.00R / +${fmtUsdt(m.unitR * 2)} U)`,
-    ].join('\n');
-
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('✅ 交易计划参数已复制到剪贴板');
-    } catch (_) {
-      showToast('复制失败，请检查剪贴板权限', true);
-    }
-  });
-
   // ---------------- Market Loading ----------------
   function setConnectionStatus(status, label) {
     el.connectionStatus.className = `status-pill ${status}`;
     el.connectionStatus.querySelector('.status-text').textContent = label;
   }
 
+  let mtfDelayTimer = null;
   async function loadMarket() {
     state.noMoreHistory = false;
     state.loadingOlder = false;
     state.tickerMeta = null;
-    el.tickerChangePct.textContent = '--';
-    el.tickerHigh24.textContent = '--';
-    el.tickerLow24.textContent = '--';
-    el.tickerVol24.textContent = '--';
-    el.tickerFunding.textContent = '--';
+    clearTimeout(mtfDelayTimer);
+
+    // Instant optimistic paint from client memory cache (<5ms switching!)
+    const cached = feed.getCachedChart(state.market, state.symbol, state.interval, state.usPrePost);
+    if (cached && cached.candles && cached.candles.length) {
+      state.candles = cached.candles.map((c) => ({ ...c }));
+      if (cached.meta) state.tickerMeta = cached.meta;
+      recalcIndicators();
+      createPositionTool(state.tool ? state.tool.side : 'long');
+      fitView(true);
+      updateTickerStrip();
+      updateOhlcBar(state.candles.length - 1);
+      render();
+    } else {
+      el.tickerChangePct.textContent = '--';
+      el.tickerHigh24.textContent = '--';
+      el.tickerLow24.textContent = '--';
+      el.tickerVol24.textContent = '--';
+      el.tickerFunding.textContent = '--';
+    }
+
     const result = await feed.load({
       market: state.market,
       symbol: state.symbol,
       interval: state.interval,
+      prepost: state.usPrePost,
       limit: 500,
       onStatus: setConnectionStatus,
       onTickerMeta: (meta) => {
@@ -5516,7 +5563,9 @@
     updateTickerStrip();
     updateOhlcBar(state.candles.length - 1);
     updateAlertBadge();
-    loadMtfStatus();
+
+    // Defer MTF strip slightly so primary chart paint & interaction stay zero-lag
+    mtfDelayTimer = setTimeout(() => loadMtfStatus(), 120);
 
     // Show loaded history span badge & exact API source tooltip in OHLC legend
     if (state.candles.length) {
@@ -5525,18 +5574,18 @@
       el.historySpanBadge.textContent = `历史 ${startLabel} 至今 · ${state.candles.length}根`;
       el.historySpanBadge.title = result.sources && result.sources.length
         ? `历史拼接来源：${result.sources.join(' → ')}`
-        : '币安公开行情';
+        : '公开行情';
     } else {
       el.historySpanBadge.textContent = '';
       el.historySpanBadge.title = '';
     }
   }
 
-  // Tick countdown timer every second (for live bar countdown, funding countdown & footer clock)
+  // Tick countdown timer every second (footer clock + crypto live bar countdown only)
   updateLiveClock();
   setInterval(() => {
     updateLiveClock();
-    if (state.isLive && state.candles.length) {
+    if (state.isLive && state.candles.length && state.market !== 'us') {
       updateTickerStrip();
       render();
     }
@@ -5563,5 +5612,4 @@
   resizeCanvas();
   syncInputsFromState();
   loadMarket();
-  ensureSymbolCatalog(false);
 })();

@@ -139,6 +139,8 @@
         spot: { ts: 0, list: [] },
         us: { ts: 0, list: [] },
       };
+      // Instant client-side chart cache (key -> { ts, candles, sources, meta })
+      this.historyCache = new Map();
     }
 
     disconnect() {
@@ -166,7 +168,7 @@
      */
     async fetchAllSymbols(market, forceRefresh = false) {
       const cached = this.catalogCache[market];
-      if (!forceRefresh && cached && cached.list.length > 0 && Date.now() - cached.ts < 30_000) {
+      if (!forceRefresh && cached && cached.list.length > 0 && Date.now() - cached.ts < 180_000) {
         return cached.list;
       }
 
@@ -243,9 +245,9 @@
       return Array.isArray(res?.items) ? res.items : [];
     }
 
-    async fetchTickerMeta(market, symbol) {
+    async fetchTickerMeta(market, symbol, prepost = false) {
       if (market === 'us') {
-        const m = await fetchJsonWithTimeout(`/api/us/quote?symbol=${encodeURIComponent(symbol)}`, 8000);
+        const m = await fetchJsonWithTimeout(`/api/us/quote?symbol=${encodeURIComponent(symbol)}&prepost=${prepost ? '1' : '0'}`, 8000);
         return {
           lastPrice: Number(m?.lastPrice) || 0,
           priceChangePct: Number(m?.priceChangePct) || 0,
@@ -311,43 +313,58 @@
       return [];
     }
 
-    async load({ market, symbol, interval, limit = 500, onStatus, onCandleUpdate, onTradeTick, onTickerMeta }) {
+    getCachedChart(market, symbol, interval, prepost = false) {
+      const key = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
+      const hit = this.historyCache.get(key);
+      if (hit && Date.now() - hit.ts < 180_000) return hit;
+      return null;
+    }
+
+    async load({ market, symbol, interval, prepost = false, limit = 500, onStatus, onCandleUpdate, onTradeTick, onTickerMeta }) {
       this.disconnect();
       const reqId = ++this.currentReqId;
+      const cacheKey = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
 
-      if (onStatus) onStatus('connecting', '加载历史K线...');
-
+      // Fast path: if freshly cached within 15s, return immediately without blocking on HTTP
+      const freshHit = this.historyCache.get(cacheKey);
       let candles = null;
       let historySources = [];
-
-      // Prefer our server-side Full-History Stitcher (/api/history) when hosted on RiskChart server
       let usMeta = null;
-      if (IS_HTTP_ORIGIN) {
-        try {
-          const histUrl = `/api/history?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}`;
-          const data = await fetchJsonWithTimeout(histUrl, 18000);
-          if (reqId !== this.currentReqId) return null;
-          if (data && Array.isArray(data.candles) && data.candles.length > 0) {
-            candles = parseKlines(data.candles);
-            historySources = data.sources || [];
-            if (data.meta) usMeta = data.meta;
-          }
-        } catch (err) {
-          console.warn('[BinanceFeed] /api/history fallback to direct klines:', err.message);
-        }
-      }
 
-      if (!candles && market !== 'us') {
-        const ep = market === 'futures' ? 'fapi/v1/klines' : 'api/v3/klines';
-        const query = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
-        try {
-          const raw = await fetchMarketEndpoint(market, query, 8000);
-          if (reqId !== this.currentReqId) return null;
-          if (Array.isArray(raw) && raw.length > 0) {
-            candles = parseKlines(raw);
+      if (freshHit && Date.now() - freshHit.ts < 15_000) {
+        candles = freshHit.candles.map((c) => ({ ...c }));
+        historySources = freshHit.sources || [];
+        usMeta = freshHit.meta || null;
+      } else {
+        if (onStatus) onStatus('connecting', '加载K线...');
+
+        if (IS_HTTP_ORIGIN) {
+          try {
+            const histUrl = `/api/history?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}${market === 'us' ? `&prepost=${prepost ? '1' : '0'}` : ''}`;
+            const data = await fetchJsonWithTimeout(histUrl, 18000);
+            if (reqId !== this.currentReqId) return null;
+            if (data && Array.isArray(data.candles) && data.candles.length > 0) {
+              candles = parseKlines(data.candles);
+              historySources = data.sources || [];
+              if (data.meta) usMeta = data.meta;
+            }
+          } catch (err) {
+            console.warn('[BinanceFeed] /api/history fallback to direct klines:', err.message);
           }
-        } catch (err) {
-          console.warn('[BinanceFeed] klines fetch failed:', err.message);
+        }
+
+        if (!candles && market !== 'us') {
+          const ep = market === 'futures' ? 'fapi/v1/klines' : 'api/v3/klines';
+          const query = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
+          try {
+            const raw = await fetchMarketEndpoint(market, query, 8000);
+            if (reqId !== this.currentReqId) return null;
+            if (Array.isArray(raw) && raw.length > 0) {
+              candles = parseKlines(raw);
+            }
+          } catch (err) {
+            console.warn('[BinanceFeed] klines fetch failed:', err.message);
+          }
         }
       }
 
@@ -360,15 +377,35 @@
         return { candles, isLive: false, sources: ['Demo'] };
       }
 
+      // Save to client memory cache (keep last 24 charts max)
+      this.historyCache.set(cacheKey, {
+        ts: Date.now(),
+        candles: candles.map((c) => ({ ...c })),
+        sources: historySources,
+        meta: usMeta,
+      });
+      if (this.historyCache.size > 24) {
+        const firstKey = this.historyCache.keys().next().value;
+        this.historyCache.delete(firstKey);
+      }
+
       if (market === 'us') {
         if (usMeta && onTickerMeta) onTickerMeta(usMeta);
-        const stateText = usMeta?.marketState === 'REGULAR' ? '美股盘中实时' : usMeta?.marketState === 'PRE' ? '美股盘前实时' : usMeta?.marketState === 'POST' ? '美股盘后实时' : '美股 Yahoo 行情';
+        const stateText = prepost
+          ? '美股含盘前盘后'
+          : usMeta?.marketState === 'REGULAR'
+            ? '美股盘中实时'
+            : usMeta?.marketState === 'PRE'
+              ? '美股盘前'
+              : usMeta?.marketState === 'POST'
+                ? '美股盘后'
+                : '美股 Yahoo 行情';
         if (onStatus) onStatus('live', stateText);
-        // Poll live US quote every 6s (keeps live bar & price fresh during US trading hours)
+        // Poll live US quote every 6s
         this.pollTimer = setInterval(async () => {
           if (reqId !== this.currentReqId) return;
           try {
-            const m = await this.fetchTickerMeta('us', symbol);
+            const m = await this.fetchTickerMeta('us', symbol, prepost);
             if (reqId !== this.currentReqId || !m || !m.lastPrice) return;
             if (onTickerMeta) onTickerMeta(m);
             if (onTradeTick) onTradeTick(m.lastPrice, 0, Date.now());

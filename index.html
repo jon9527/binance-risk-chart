@@ -93,11 +93,33 @@
             <span class="ind-dot"></span>
             <span>昨高低</span>
           </label>
-          <label class="ind-chip boll-chip" title="显示 BOLL 布林带 (20, 2)">
-            <input type="checkbox" id="bollToggle" />
-            <span class="ind-dot"></span>
-            <span>BOLL</span>
-          </label>
+          <!-- BOLL with clickable parameter popover -->
+          <div class="ind-param-wrap" id="bollWrap">
+            <div class="ind-split-pill boll-chip" id="bollPill">
+              <label class="ind-split-main" title="开关 BOLL 布林带">
+                <input type="checkbox" id="bollToggle" />
+                <span class="ind-dot"></span>
+                <span>BOLL</span>
+              </label>
+              <button class="ind-gear-btn" id="bollCfgBtn" type="button" title="调节 BOLL 布林带周期与标准差倍数">⚙</button>
+            </div>
+            <div class="param-popover hidden" id="bollParamMenu">
+              <div class="param-pop-head">
+                <span>BOLL 布林带参数</span>
+                <button class="param-reset-btn" id="bollResetBtn" type="button">重置</button>
+              </div>
+              <div class="param-grid-2">
+                <label class="param-field">
+                  <span>周期 (N)</span>
+                  <input type="number" id="bollPeriodInput" value="20" min="2" max="200" step="1" />
+                </label>
+                <label class="param-field">
+                  <span>标准差倍数 (K)</span>
+                  <input type="number" id="bollMultInput" value="2" min="0.5" max="5" step="0.1" />
+                </label>
+              </div>
+            </div>
+          </div>
 
           <!-- OBV with clickable parameter popover -->
           <div class="ind-param-wrap" id="obvWrap">
@@ -197,13 +219,6 @@
             <path d="M8 2a4 4 0 00-4 4v2.6L2.7 11h10.6L12 8.6V6a4 4 0 00-4-4zM6.5 13a1.5 1.5 0 003 0" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <span class="badge-num" id="alertCountBadge">0</span>
-        </button>
-
-        <button class="ghost-btn icon-only-btn" id="journalBtn" title="交易计划日志与复盘统计（VPS多设备同步）">
-          <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
-            <rect x="3" y="2" width="10" height="12" rx="1.6" stroke="currentColor" stroke-width="1.35"/>
-            <path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
-          </svg>
         </button>
 
         <button class="ghost-btn icon-only-btn" id="themeToggleBtn" title="切换全站浅色 / 暗色主题">🌙</button>
@@ -364,6 +379,11 @@
           <div class="bottom-bar-spacer"></div>
 
           <div class="quick-trade-actions">
+            <label class="prepost-pill hidden" id="usPrePostWrap" title="开启美股盘前盘后延长时段 K 线（仅分钟/小时级有效）">
+              <input type="checkbox" id="usPrePostToggle" />
+              <span class="ind-dot"></span>
+              <span>盘前盘后</span>
+            </label>
             <button class="ghost-btn compact-bar-btn" id="candleStyleBtn" title="切换 K 线样式（空心绿涨红跌 / 实心红绿 / 极简黑白）">空心K</button>
             <button class="action-btn btn-long" id="createLongBtn" title="在当前价格放置做多风控框">+ 做多 Long</button>
             <button class="action-btn btn-short" id="createShortBtn" title="在当前价格放置做空风控框">+ 做空 Short</button>
@@ -461,11 +481,6 @@
                     <span>止损波动比</span>
                     <strong class="muted-val" id="atrStopBadge" title="当前止损距离与 ATR(14) 比值">ATR: --</strong>
                   </div>
-                </div>
-
-                <div class="btn-row-2">
-                  <button class="copy-plan-btn" id="copyPlanBtn">📋 复制参数</button>
-                  <button class="copy-plan-btn save-plan-btn" id="saveJournalBtn" title="保存当前计划到 VPS 交易日志">📌 记录计划</button>
                 </div>
               </div>
 
@@ -662,8 +677,6 @@
                     <strong class="text-green" id="pyrCombinedTp">--</strong>
                   </div>
                 </div>
-
-                <button class="copy-plan-btn" id="copyRollPlanBtn">📋 复制金字塔滚仓挂单计划</button>
               </div>
             </div>
           </div>
@@ -717,27 +730,6 @@
 
       <div class="symbol-list" id="symbolListContainer">
         <div class="symbol-list-empty">正在加载币安全量交易对...</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Trading Journal & Review Stats Modal (Persisted on VPS) -->
-  <div class="modal-backdrop hidden" id="journalModalBackdrop">
-    <div class="journal-modal" role="dialog" aria-label="交易计划日志与复盘统计">
-      <div class="modal-header">
-        <div class="card-title-row">
-          <span class="modal-title">📓 交易计划日志 &amp; 复盘统计（VPS 多设备同步）</span>
-          <button class="modal-close-btn" id="journalModalClose" title="关闭 (ESC)">✕</button>
-        </div>
-        <div class="journal-stats-grid" id="journalStatsGrid">
-          <div class="j-stat"><span>已结案</span><b id="jStatClosed">0 笔</b></div>
-          <div class="j-stat"><span>胜率</span><b id="jStatWinRate">--</b></div>
-          <div class="j-stat"><span>累计净 R</span><b id="jStatNetR">0.00R</b></div>
-          <div class="j-stat"><span>累计净盈亏</span><b id="jStatNetU">0.00 U</b></div>
-        </div>
-      </div>
-      <div class="journal-list" id="journalListContainer">
-        <div class="symbol-list-empty">暂无记录，可在右侧面板点击「📌 记录计划」保存交易计划</div>
       </div>
     </div>
   </div>
