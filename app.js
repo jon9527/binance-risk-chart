@@ -3534,7 +3534,7 @@
     const styleLabels = { hollow: '空心K', classic: '红绿K', mono: '黑白K' };
     el.candleStyleBtn.textContent = styleLabels[state.candleStyle] || '空心K';
     document.body.dataset.theme = state.chartTheme;
-    el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️ 浅色' : '🌙 暗色';
+    el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️' : '🌙';
     updateIndicatorCountBadge();
     applyPanelState(state.panelState, false);
     applyPanelTab(state.panelTab, false);
@@ -4593,7 +4593,7 @@
   el.themeToggleBtn.addEventListener('click', () => {
     state.chartTheme = state.chartTheme === 'dark' ? 'light' : 'dark';
     document.body.dataset.theme = state.chartTheme;
-    el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️ 浅色' : '🌙 暗色';
+    el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️' : '🌙';
     persistPrefs();
     render();
   });

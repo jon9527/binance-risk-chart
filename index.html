@@ -188,31 +188,24 @@
             </div>
           </div>
         </div>
-
-        <div class="divider"></div>
-
-        <!-- Candlestick Style Cycle -->
-        <button class="ghost-btn" id="candleStyleBtn" title="切换 K 线样式（空心绿涨红跌 / 实心红绿 / 极简黑白）">空心K</button>
       </div>
 
       <div class="topbar-right">
-        <button class="ghost-btn" id="alertListBtn" title="查看/管理当前币种到价预警">
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+        <button class="ghost-btn icon-only-btn" id="alertListBtn" title="到价预警管理">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
             <path d="M8 2a4 4 0 00-4 4v2.6L2.7 11h10.6L12 8.6V6a4 4 0 00-4-4zM6.5 13a1.5 1.5 0 003 0" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-          <span>预警</span>
           <span class="badge-num" id="alertCountBadge">0</span>
         </button>
 
-        <button class="ghost-btn" id="journalBtn" title="打开交易计划快照与复盘统计（VPS多设备同步）">
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+        <button class="ghost-btn icon-only-btn" id="journalBtn" title="交易计划日志与复盘统计（VPS多设备同步）">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
             <rect x="3" y="2" width="10" height="12" rx="1.6" stroke="currentColor" stroke-width="1.35"/>
             <path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
           </svg>
-          <span>日志</span>
         </button>
 
-        <button class="ghost-btn" id="themeToggleBtn" title="切换全站浅色 / 暗色主题">🌙 暗色</button>
+        <button class="ghost-btn icon-only-btn" id="themeToggleBtn" title="切换全站浅色 / 暗色主题">🌙</button>
 
         <div class="divider"></div>
 
@@ -332,6 +325,7 @@
           <div class="bottom-bar-spacer"></div>
 
           <div class="quick-trade-actions">
+            <button class="ghost-btn compact-bar-btn" id="candleStyleBtn" title="切换 K 线样式（空心绿涨红跌 / 实心红绿 / 极简黑白）">空心K</button>
             <button class="action-btn btn-long" id="createLongBtn" title="在当前价格放置做多风控框">+ 做多 Long</button>
             <button class="action-btn btn-short" id="createShortBtn" title="在当前价格放置做空风控框">+ 做空 Short</button>
           </div>
