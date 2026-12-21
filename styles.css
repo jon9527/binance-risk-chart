@@ -220,9 +220,9 @@ html, body {
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
-  padding: 3.5px 7px;
+  padding: 3.5px 6px;
   border-radius: 4px;
   cursor: pointer;
   white-space: nowrap;
@@ -743,14 +743,21 @@ body[data-theme="light"] .rsi-chip:has(input:checked) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 0;
-  gap: 5px;
+  padding: 7px 0;
+  gap: 3.5px;
+  overflow-y: auto;
+  scrollbar-width: none;
   z-index: 10;
+}
+
+.draw-rail::-webkit-scrollbar {
+  display: none;
 }
 
 .rail-btn {
   width: 32px;
-  height: 32px;
+  height: 30px;
+  flex-shrink: 0;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;

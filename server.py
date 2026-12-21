@@ -76,6 +76,64 @@ INTERVAL_MS = {
 GOLD_SYMBOLS = {'XAUUSDT', 'XAUTUSDT', 'PAXGUSDT'}
 SILVER_SYMBOLS = {'XAGUSDT'}
 
+US_CURATED = [
+    # Tech & AI Giants
+    ('NVDA', '英伟达', 'AI芯片'),
+    ('AAPL', '苹果', '科技'),
+    ('MSFT', '微软', '科技'),
+    ('TSLA', '特斯拉', '新能源'),
+    ('AMZN', '亚马逊', '科技'),
+    ('GOOGL', '谷歌', '科技'),
+    ('META', 'Meta', '科技'),
+    ('AMD', '超威半导体', 'AI芯片'),
+    ('AVGO', '博通', 'AI芯片'),
+    ('TSM', '台积电', 'AI芯片'),
+    ('PLTR', 'Palantir', 'AI软件'),
+    ('NFLX', '奈飞', '科技'),
+    ('ARM', 'ARM', 'AI芯片'),
+    ('ORCL', '甲骨文', '科技'),
+    ('MU', '美光', 'AI芯片'),
+    ('INTC', '英特尔', 'AI芯片'),
+    ('QCOM', '高通', 'AI芯片'),
+    ('SMCI', '超微电脑', 'AI芯片'),
+    ('ASML', '阿斯麦', 'AI芯片'),
+    ('CRWD', 'CrowdStrike', 'AI软件'),
+    ('UBER', '优步', '科技'),
+    # Crypto Proxy Stocks
+    ('COIN', 'Coinbase', '加密概念'),
+    ('MSTR', 'MicroStrategy', '加密概念'),
+    ('HOOD', 'Robinhood', '加密概念'),
+    ('MARA', 'MARA', '加密概念'),
+    ('IBIT', '贝莱德BTC ETF', '加密ETF'),
+    # Core Indices & ETFs
+    ('SPY', '标普500 ETF', '大盘ETF'),
+    ('QQQ', '纳斯达克100 ETF', '大盘ETF'),
+    ('IWM', '罗素2000 ETF', '大盘ETF'),
+    ('DIA', '道琼斯 ETF', '大盘ETF'),
+    ('TQQQ', '3倍做多纳指', '杠杆ETF'),
+    ('SQQQ', '3倍做空纳指', '杠杆ETF'),
+    ('SOXL', '3倍做多半导体', '杠杆ETF'),
+    ('GLD', '黄金 ETF', '大宗ETF'),
+    ('SLV', '白银 ETF', '大宗ETF'),
+    ('TLT', '20年美债 ETF', '大盘ETF'),
+    ('^IXIC', '纳斯达克综合', '指数'),
+    ('^GSPC', '标普500指数', '指数'),
+    ('^DJI', '道琼斯指数', '指数'),
+    # China ADR & Blue Chips
+    ('BABA', '阿里巴巴', '中概股'),
+    ('PDD', '拼多多', '中概股'),
+    ('JD', '京东', '中概股'),
+    ('NIO', '蔚来', '中概股'),
+    ('BRK-B', '伯克希尔', '蓝筹'),
+    ('JPM', '摩根大通', '蓝筹'),
+    ('LLY', '礼来', '蓝筹'),
+    ('WMT', '沃尔玛', '蓝筹'),
+    ('COST', '好市多', '蓝筹'),
+    ('XOM', '埃克森美孚', '蓝筹'),
+    ('BA', '波音', '蓝筹'),
+]
+US_NAME_MAP = {sym: (cn, cat) for sym, cn, cat in US_CURATED}
+
 _mem_cache = {}
 _cache_lock = threading.Lock()
 
@@ -251,10 +309,26 @@ def fetch_bitstamp_btc_early():
 
 
 def resample_bars(daily_bars, target_interval):
-    """Resample daily OHLC bars into 1w (Monday UTC) or 1M (1st of month UTC)."""
-    if target_interval not in ('1w', '1M'):
+    """Resample daily OHLC bars into 3d / 1w (Monday UTC) / 1M (1st of month UTC)."""
+    if target_interval not in ('3d', '1w', '1M'):
         return daily_bars
     import datetime
+
+    if target_interval == '3d':
+        out = []
+        for i in range(0, len(daily_bars), 3):
+            chunk = daily_bars[i:i + 3]
+            if not chunk:
+                continue
+            out.append([
+                chunk[0][0],
+                chunk[0][1],
+                max(b[2] for b in chunk),
+                min(b[3] for b in chunk),
+                chunk[-1][4],
+                sum(b[5] for b in chunk),
+            ])
+        return out
 
     buckets = {}
     order = []
@@ -276,6 +350,290 @@ def resample_bars(daily_bars, target_interval):
             cur[4] = b[4]
             cur[5] += b[5]
     return [buckets[k] for k in order]
+
+
+def resample_intraday(bars, step_ms):
+    """Resample intraday OHLC bars (e.g., 1m->3m, 1h->2h/4h/6h/12h)."""
+    if not bars or step_ms <= 0:
+        return bars
+    buckets = {}
+    order = []
+    for b in bars:
+        key_ms = (b[0] // step_ms) * step_ms
+        if key_ms not in buckets:
+            buckets[key_ms] = [key_ms, b[1], b[2], b[3], b[4], b[5]]
+            order.append(key_ms)
+        else:
+            cur = buckets[key_ms]
+            cur[2] = max(cur[2], b[2])
+            cur[3] = min(cur[3], b[3])
+            cur[4] = b[4]
+            cur[5] += b[5]
+    return [buckets[k] for k in order]
+
+
+def parse_yahoo_chart_result(result, normalize_day=False):
+    timestamps = result.get('timestamp') or []
+    quote = (result.get('indicators', {}).get('quote') or [{}])[0]
+    opens = quote.get('open') or []
+    highs = quote.get('high') or []
+    lows = quote.get('low') or []
+    closes = quote.get('close') or []
+    vols = quote.get('volume') or []
+
+    bars = []
+    for i, ts in enumerate(timestamps):
+        o = opens[i] if i < len(opens) else None
+        h = highs[i] if i < len(highs) else None
+        l = lows[i] if i < len(lows) else None
+        c = closes[i] if i < len(closes) else None
+        v = vols[i] if i < len(vols) else 0
+        if o is None or h is None or l is None or c is None:
+            continue
+        if o <= 0 or h <= 0 or l <= 0 or c <= 0:
+            continue
+        t_ms = int(ts) * 1000
+        if normalize_day:
+            t_ms = (t_ms // 86_400_000) * 86_400_000
+        bars.append([t_ms, float(o), float(h), float(l), float(c), float(v or 0)])
+    return bars
+
+
+def extract_us_meta(result, daily_bars=None):
+    meta = result.get('meta') or {}
+    last_price = float(meta.get('regularMarketPrice') or 0)
+    prev_close = meta.get('previousClose')
+    if prev_close is None:
+        prev_close = meta.get('regularMarketPreviousClose')
+    if (prev_close is None or prev_close <= 0) and daily_bars and len(daily_bars) >= 2:
+        prev_close = daily_bars[-2][4]
+    if (prev_close is None or prev_close <= 0) and meta.get('chartPreviousClose'):
+        prev_close = meta.get('chartPreviousClose')
+    prev_close = float(prev_close or last_price or 1)
+    if last_price <= 0 and daily_bars:
+        last_price = daily_bars[-1][4]
+    chg_pct = ((last_price - prev_close) / prev_close * 100.0) if prev_close > 0 else 0.0
+    high_day = float(meta.get('regularMarketDayHigh') or (daily_bars[-1][2] if daily_bars else last_price))
+    low_day = float(meta.get('regularMarketDayLow') or (daily_bars[-1][3] if daily_bars else last_price))
+    vol_day = float(meta.get('regularMarketVolume') or (daily_bars[-1][5] if daily_bars else 0))
+    return {
+        'lastPrice': last_price,
+        'prevClose': prev_close,
+        'priceChangePct': chg_pct,
+        'highPrice': high_day,
+        'lowPrice': low_day,
+        'quoteVolume': vol_day * last_price,
+        'shareVolume': vol_day,
+        'shortName': meta.get('shortName') or meta.get('longName') or meta.get('symbol') or '',
+        'exchangeName': meta.get('exchangeName') or 'US',
+        'marketState': meta.get('marketState') or '',
+        'currency': meta.get('currency') or 'USD',
+    }
+
+
+def fetch_us_history(symbol, interval):
+    """
+    Fetch complete US Stock / ETF / Index K-lines from Yahoo Finance (Zero API Key):
+    - 1d / 3d / 1w / 1M: FULL IPO-to-present daily history (e.g. AAPL 1980+, NVDA 1999+, TSLA 2010+)
+    - 1h / 2h / 4h / 6h / 12h: 2 full years (730d) of hourly bars + clean resampling
+    - 5m / 15m / 30m: 60 full trading days
+    - 1m / 3m: 7 full trading days
+    """
+    sym = symbol.upper().strip()
+    now = int(time.time())
+    safe_sym = sym.replace('^', 'IDX_').replace('/', '_').replace('.', '_')
+
+    if interval in ('1d', '3d', '1w', '1M'):
+        cache_key = f'us_1d_full_{safe_sym}'
+        cached = load_disk_cache(cache_key, 90)  # 90s freshness for daily + instant switches
+        if cached and cached.get('bars'):
+            daily_bars = cached['bars']
+            meta = cached.get('meta') or {}
+        else:
+            url = (
+                f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
+                f'?interval=1d&period1=0&period2={now}'
+            )
+            data = fetch_json(url, timeout=14)
+            res = data['chart']['result'][0]
+            daily_bars = parse_yahoo_chart_result(res, normalize_day=True)
+            meta = extract_us_meta(res, daily_bars)
+            if daily_bars:
+                save_disk_cache(cache_key, {'bars': daily_bars, 'meta': meta})
+        bars = resample_bars(daily_bars, interval)
+        src = 'Yahoo 美股全历史(IPO至今)'
+    elif interval in ('1h', '2h', '4h', '6h', '12h'):
+        cache_key = f'us_1h_730d_{safe_sym}'
+        cached = load_disk_cache(cache_key, 30)
+        if cached and cached.get('bars'):
+            h_bars = cached['bars']
+            meta = cached.get('meta') or {}
+        else:
+            url = (
+                f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
+                f'?interval=60m&range=730d'
+            )
+            data = fetch_json(url, timeout=14)
+            res = data['chart']['result'][0]
+            h_bars = parse_yahoo_chart_result(res, normalize_day=False)
+            meta = extract_us_meta(res, None)
+            if h_bars:
+                save_disk_cache(cache_key, {'bars': h_bars, 'meta': meta})
+        bars = h_bars if interval == '1h' else resample_intraday(h_bars, INTERVAL_MS[interval])
+        src = 'Yahoo 美股(2年完整小时线)'
+    elif interval in ('5m', '15m', '30m'):
+        url = (
+            f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
+            f'?interval={interval}&range=60d'
+        )
+        data = fetch_json(url, timeout=12)
+        res = data['chart']['result'][0]
+        bars = parse_yahoo_chart_result(res, normalize_day=False)
+        meta = extract_us_meta(res, None)
+        src = 'Yahoo 美股(60日分钟线)'
+    else:  # 1m / 3m
+        url = (
+            f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
+            f'?interval=1m&range=7d'
+        )
+        data = fetch_json(url, timeout=12)
+        res = data['chart']['result'][0]
+        m_bars = parse_yahoo_chart_result(res, normalize_day=False)
+        meta = extract_us_meta(res, None)
+        bars = m_bars if interval == '1m' else resample_intraday(m_bars, 180_000)
+        src = 'Yahoo 美股(7日1分钟线)'
+
+    # Ensure accurate daily % change when intraday meta lacks previousClose
+    if (meta.get('priceChangePct') == 0 or not meta.get('prevClose')) and interval not in ('1d', '3d', '1w', '1M'):
+        try:
+            q_meta = fetch_us_quote(sym)
+            if q_meta:
+                meta = q_meta
+        except Exception:
+            pass
+
+    return {
+        'symbol': sym,
+        'market': 'us',
+        'interval': interval,
+        'sources': [src],
+        'count': len(bars),
+        'candles': bars,
+        'meta': meta,
+    }
+
+
+def fetch_us_quote(symbol):
+    sym = symbol.upper().strip()
+    cache_key = f'us_quote_{sym}'
+    with _cache_lock:
+        cached = _mem_cache.get(cache_key)
+        if cached and (time.time() - cached[0]) < 5:
+            return cached[1]
+    url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1d&range=5d'
+    data = fetch_json(url, timeout=8)
+    res = data['chart']['result'][0]
+    bars = parse_yahoo_chart_result(res, normalize_day=True)
+    meta = extract_us_meta(res, bars)
+    with _cache_lock:
+        _mem_cache[cache_key] = (time.time(), meta)
+    return meta
+
+
+def build_us_catalog():
+    cache_key = 'us_catalog_v1'
+    with _cache_lock:
+        cached = _mem_cache.get(cache_key)
+        if cached and (time.time() - cached[0]) < 45:
+            return cached[1]
+
+    items_map = {}
+
+    def load_one(sym, cn, cat):
+        try:
+            m = fetch_us_quote(sym)
+            items_map[sym] = {
+                'symbol': sym,
+                'baseAsset': sym,
+                'quoteAsset': 'USD',
+                'cnName': cn,
+                'category': cat,
+                'contractType': 'US_STOCK',
+                'isTradFi': True,
+                'lastPrice': m['lastPrice'],
+                'priceChangePct': m['priceChangePct'],
+                'quoteVolume': m['quoteVolume'],
+                'highPrice': m['highPrice'],
+                'lowPrice': m['lowPrice'],
+                'tickSize': 0.01,
+            }
+        except Exception:
+            items_map[sym] = {
+                'symbol': sym,
+                'baseAsset': sym,
+                'quoteAsset': 'USD',
+                'cnName': cn,
+                'category': cat,
+                'contractType': 'US_STOCK',
+                'isTradFi': True,
+                'lastPrice': 0,
+                'priceChangePct': 0,
+                'quoteVolume': 0,
+                'highPrice': 0,
+                'lowPrice': 0,
+                'tickSize': 0.01,
+            }
+
+    # Fetch curated stocks in small parallel batches
+    batch_size = 12
+    for i in range(0, len(US_CURATED), batch_size):
+        chunk = US_CURATED[i:i + batch_size]
+        threads = [threading.Thread(target=load_one, args=(s, cn, cat)) for s, cn, cat in chunk]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=6)
+
+    result = [items_map[sym] for sym, _, _ in US_CURATED if sym in items_map]
+    with _cache_lock:
+        _mem_cache[cache_key] = (time.time(), result)
+    return result
+
+
+def search_us_symbols(query):
+    q = (query or '').strip()
+    if not q:
+        return []
+    url = f'https://query1.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(q)}&quotesCount=15&newsCount=0'
+    data = fetch_json(url, timeout=8)
+    out = []
+    seen = set()
+    for item in data.get('quotes') or []:
+        sym = (item.get('symbol') or '').upper()
+        qtype = (item.get('quoteType') or '').upper()
+        if not sym or sym in seen or qtype not in ('EQUITY', 'ETF', 'INDEX'):
+            continue
+        # Prefer US / major listings (avoid noisy foreign suffixes unless explicitly typed)
+        if '.' in sym and '.' not in q:
+            continue
+        seen.add(sym)
+        cn, cat = US_NAME_MAP.get(sym, (item.get('shortname') or item.get('longname') or '', qtype))
+        out.append({
+            'symbol': sym,
+            'baseAsset': sym,
+            'quoteAsset': 'USD',
+            'cnName': cn,
+            'category': cat,
+            'contractType': 'US_STOCK',
+            'isTradFi': True,
+            'lastPrice': 0,
+            'priceChangePct': 0,
+            'quoteVolume': 0,
+            'highPrice': 0,
+            'lowPrice': 0,
+            'tickSize': 0.01,
+        })
+    return out
 
 
 def stitch_bars(older_bars, primary_bars):
@@ -436,63 +794,76 @@ def build_mtf_status(market, symbol):
             return cached[1]
 
     tfs = ['15m', '1h', '4h', '1d']
-    ep = 'fapi/v1/klines' if market == 'futures' else 'api/v3/klines'
-    bases = (
-        ['https://fapi.binance.com/']
-        if market == 'futures'
-        else ['https://api.binance.com/', 'https://data-api.binance.vision/']
-    )
-
     results = {}
     pdh_pdl = {'pdh': None, 'pdl': None, 'dayTime': None}
 
-    def fetch_one(tf):
-        q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval={tf}&limit=240'
-        try:
-            raw = fetch_json([b + q for b in bases], timeout=7)
-            if not isinstance(raw, list) or len(raw) < 25:
-                return
-            closes = [float(k[4]) for k in raw]
-            last_c = closes[-1]
-            e21 = calc_ema_last(closes, 21)
-            e55 = calc_ema_last(closes, 55)
-            e200 = calc_ema_last(closes, 200)
-
-            # Determine clean directional bias
-            if e200 is not None:
-                if last_c > e200 and (e21 is None or e21 > e200):
-                    trend = 'up'
-                elif last_c < e200 and (e21 is None or e21 < e200):
-                    trend = 'down'
-                else:
-                    trend = 'neutral'
-            elif e55 is not None:
-                trend = 'up' if last_c > e55 else 'down'
+    def summarize_bars(tf, bars):
+        if not bars or len(bars) < 25:
+            return
+        closes = [float(k[4]) for k in bars]
+        last_c = closes[-1]
+        e21 = calc_ema_last(closes, 21)
+        e55 = calc_ema_last(closes, 55)
+        e200 = calc_ema_last(closes, 200)
+        if e200 is not None:
+            if last_c > e200 and (e21 is None or e21 > e200):
+                trend = 'up'
+            elif last_c < e200 and (e21 is None or e21 < e200):
+                trend = 'down'
             else:
                 trend = 'neutral'
+        elif e55 is not None:
+            trend = 'up' if last_c > e55 else 'down'
+        else:
+            trend = 'neutral'
+        results[tf] = {
+            'tf': tf,
+            'close': last_c,
+            'ema21': e21,
+            'ema55': e55,
+            'ema200': e200,
+            'trend': trend,
+        }
+        if tf == '1d' and len(bars) >= 2:
+            prev_day = bars[-2]
+            pdh_pdl['pdh'] = float(prev_day[2])
+            pdh_pdl['pdl'] = float(prev_day[3])
+            pdh_pdl['dayTime'] = int(prev_day[0])
 
-            results[tf] = {
-                'tf': tf,
-                'close': last_c,
-                'ema21': e21,
-                'ema55': e55,
-                'ema200': e200,
-                'trend': trend,
-            }
-            # Extract Previous Day High / Low from 1d candles (second-to-last completed UTC day)
-            if tf == '1d' and len(raw) >= 2:
-                prev_day = raw[-2]
-                pdh_pdl['pdh'] = float(prev_day[2])
-                pdh_pdl['pdl'] = float(prev_day[3])
-                pdh_pdl['dayTime'] = int(prev_day[0])
-        except Exception:
-            pass
+    if market == 'us':
+        def fetch_us_tf(tf):
+            try:
+                res = fetch_us_history(symbol, tf)
+                summarize_bars(tf, res.get('candles') or [])
+            except Exception:
+                pass
+        threads = [threading.Thread(target=fetch_us_tf, args=(tf,)) for tf in tfs]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+    else:
+        ep = 'fapi/v1/klines' if market == 'futures' else 'api/v3/klines'
+        bases = (
+            ['https://fapi.binance.com/']
+            if market == 'futures'
+            else ['https://api.binance.com/', 'https://data-api.binance.vision/']
+        )
 
-    threads = [threading.Thread(target=fetch_one, args=(tf,)) for tf in tfs]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=8)
+        def fetch_one(tf):
+            q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval={tf}&limit=240'
+            try:
+                raw = fetch_json([b + q for b in bases], timeout=7)
+                if isinstance(raw, list):
+                    summarize_bars(tf, raw)
+            except Exception:
+                pass
+
+        threads = [threading.Thread(target=fetch_one, args=(tf,)) for tf in tfs]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=8)
 
     payload = {
         'symbol': symbol,
@@ -631,18 +1002,46 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
             return
 
+        if path == '/api/us/catalog':
+            try:
+                items = build_us_catalog()
+                self._send_bytes(200, json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
+        if path == '/api/us/search':
+            qs = urllib.parse.parse_qs(parsed.query)
+            q = (qs.get('q', [''])[0] or '').strip()
+            try:
+                items = search_us_symbols(q)
+                self._send_bytes(200, json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
+        if path == '/api/us/quote':
+            qs = urllib.parse.parse_qs(parsed.query)
+            symbol = (qs.get('symbol', ['NVDA'])[0] or 'NVDA').upper()
+            try:
+                meta = fetch_us_quote(symbol)
+                self._send_bytes(200, json.dumps(meta, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
         # Full stitched history endpoint
         if path == '/api/history':
             qs = urllib.parse.parse_qs(parsed.query)
             market = (qs.get('market', ['futures'])[0] or 'futures').lower()
             symbol = (qs.get('symbol', ['BTCUSDT'])[0] or 'BTCUSDT').upper()
             interval = qs.get('interval', ['1h'])[0] or '1h'
-            if market not in ('futures', 'spot') or interval not in INTERVAL_MS:
+            if market not in ('futures', 'spot', 'us') or interval not in INTERVAL_MS:
                 self._send_bytes(400, b'{"error":"invalid parameters"}', 'application/json')
                 return
             try:
-                res = build_full_history(market, symbol, interval)
-                payload = json.dumps(res, separators=(',', ':')).encode('utf-8')
+                res = fetch_us_history(symbol, interval) if market == 'us' else build_full_history(market, symbol, interval)
+                payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                 self._send_bytes(200, payload, 'application/json; charset=utf-8')
             except Exception as e:
                 err = json.dumps({'error': str(e)}).encode('utf-8')

@@ -29,6 +29,8 @@
   const state = {
     market: saved.market || 'futures',
     symbol: saved.symbol || 'BTCUSDT',
+    lastCryptoSymbol: saved.lastCryptoSymbol || (saved.market === 'us' ? 'BTCUSDT' : saved.symbol || 'BTCUSDT'),
+    lastUsSymbol: saved.lastUsSymbol || 'NVDA',
     interval: saved.interval || '1h',
     candleStyle: saved.candleStyleV3 || 'hollow', // 'hollow' (绿空心涨/红实心跌) | 'classic' | 'mono'
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
@@ -47,6 +49,10 @@
     pinnedTabs: Array.isArray(saved.pinnedTabs) && saved.pinnedTabs.length
       ? saved.pinnedTabs
       : ['BTCUSDT', 'XAUUSDT', 'ETHUSDT', 'SOLUSDT'],
+    usPinnedTabs: Array.isArray(saved.usPinnedTabs) && saved.usPinnedTabs.length
+      ? saved.usPinnedTabs
+      : ['NVDA', 'AAPL', 'TSLA', 'SPY', 'QQQ', 'COIN'],
+    usRemoteSearch: [],
     symbolModalAddMode: false,
     tickerMeta: null,
     tickSize: null,
@@ -99,9 +105,12 @@
     mouseX: -1,
     mouseY: -1,
     hoverBarIdx: -1,
-    drawMode: 'pointer', // 'pointer' | 'hline' | 'alert'
+    drawMode: 'pointer', // 'pointer' | 'trendline' | 'hline' | 'fib' | 'rect' | 'measure' | 'text' | 'alert'
     magnet: Boolean(saved.magnet),
     hlines: [], // [{ id, price }]
+    drawings: [], // [{ id, type: 'trendline'|'fib'|'rect'|'text', ... }]
+    pendingDraw: null, // 2-point drawing in progress
+    measureBox: null, // { idx1, p1, idx2, p2, locked }
     alerts: Array.isArray(saved.alerts) ? saved.alerts : [], // [{ id, symbol, market, price, dir: 'above'|'below', triggered: false, note }]
     lastTickPrice: null,
 
@@ -136,6 +145,8 @@
         JSON.stringify({
           market: state.market,
           symbol: state.symbol,
+          lastCryptoSymbol: state.lastCryptoSymbol,
+          lastUsSymbol: state.lastUsSymbol,
           interval: state.interval,
           candleStyleV3: state.candleStyle,
           chartTheme: state.chartTheme,
@@ -143,6 +154,7 @@
           panelWidth: state.panelWidth,
           panelTab: state.panelTab,
           pinnedTabs: state.pinnedTabs,
+          usPinnedTabs: state.usPinnedTabs,
           ema21: state.showEma[21],
           ema55: state.showEma[55],
           ema200: state.showEma[200],
@@ -242,10 +254,16 @@
     railPointerBtn: document.getElementById('railPointerBtn'),
     railLongBtn: document.getElementById('railLongBtn'),
     railShortBtn: document.getElementById('railShortBtn'),
+    railTrendBtn: document.getElementById('railTrendBtn'),
     railHLineBtn: document.getElementById('railHLineBtn'),
+    railFibBtn: document.getElementById('railFibBtn'),
+    railRectBtn: document.getElementById('railRectBtn'),
+    railMeasureBtn: document.getElementById('railMeasureBtn'),
+    railTextBtn: document.getElementById('railTextBtn'),
     railAlertBtn: document.getElementById('railAlertBtn'),
     railMagnetBtn: document.getElementById('railMagnetBtn'),
     railFitBtn: document.getElementById('railFitBtn'),
+    railUndoBtn: document.getElementById('railUndoBtn'),
     railClearLinesBtn: document.getElementById('railClearLinesBtn'),
 
     autoScaleBtn: document.getElementById('autoScaleBtn'),
@@ -1579,6 +1597,7 @@
     if (state.showTd9) drawTD9(plotW, plotH);
     if (state.showEma[21] && state.showEma[200]) drawMacroSignals(plotW, plotH);
     drawHLines(plotW, plotH);
+    drawUserDrawings(plotW, plotH, pal);
     drawAlertLines(plotW, plotH);
     drawLastPriceLine(plotW, plotH);
 
@@ -2546,6 +2565,293 @@
     });
   }
 
+  // ---------------- TradingView Drawing Tools Renderer ----------------
+  const FIB_LEVELS = [
+    { r: 0, col: '#94a3b8' },
+    { r: 0.236, col: '#38bdf8' },
+    { r: 0.382, col: '#34d399' },
+    { r: 0.5, col: '#a855f7' },
+    { r: 0.618, col: '#f0b90b' },
+    { r: 0.786, col: '#fb923c' },
+    { r: 1, col: '#94a3b8' },
+  ];
+
+  function fmtBarSpan(barCount) {
+    const absBars = Math.max(0, Math.round(Math.abs(barCount)));
+    const totalMin = Math.round((absBars * window.BinanceIntervalMs(state.interval)) / 60000);
+    if (totalMin >= 1440) {
+      const d = Math.floor(totalMin / 1440);
+      const h = Math.floor((totalMin % 1440) / 60);
+      return h > 0 ? `${d}天${h}时` : `${d}天`;
+    }
+    if (totalMin >= 60) {
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      return m > 0 ? `${h}时${m}分` : `${h}小时`;
+    }
+    return `${totalMin}分钟`;
+  }
+
+  function drawSingleDrawing(d, plotW, plotH, pal, isPreview = false) {
+    const isLight = state.chartTheme === 'light';
+    if (d.type === 'trendline') {
+      const x1 = idxToX(d.idx1, plotW);
+      const y1 = priceToY(d.p1, plotH);
+      const x2 = idxToX(d.idx2, plotW);
+      const y2 = priceToY(d.p2, plotH);
+      ctx.strokeStyle = d.color || '#38bdf8';
+      ctx.lineWidth = isPreview ? 1.5 : 1.8;
+      if (isPreview) ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      [[x1, y1], [x2, y2]].forEach(([px, py]) => {
+        ctx.fillStyle = pal.bg;
+        ctx.strokeStyle = d.color || '#38bdf8';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+
+      if (isPreview) {
+        const pct = ((d.p2 - d.p1) / Math.max(1e-9, d.p1)) * 100;
+        const txt = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% · ${Math.abs(Math.round(d.idx2 - d.idx1))}根`;
+        ctx.font = '600 10.5px "SF Mono", Menlo, monospace';
+        const tw = ctx.measureText(txt).width + 12;
+        const bx = Math.min(plotW - tw - 6, Math.max(6, (x1 + x2) / 2 - tw / 2));
+        const by = Math.max(8, Math.min(plotH - 26, (y1 + y2) / 2 - 22));
+        drawRoundRect(ctx, bx, by, tw, 18, 4);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.fill();
+        ctx.fillStyle = '#38bdf8';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, bx + tw / 2, by + 9);
+      }
+      return;
+    }
+
+    if (d.type === 'rect') {
+      const x1 = idxToX(d.idx1, plotW);
+      const y1 = priceToY(d.p1, plotH);
+      const x2 = idxToX(d.idx2, plotW);
+      const y2 = priceToY(d.p2, plotH);
+      const rx = Math.min(x1, x2);
+      const ry = Math.min(y1, y2);
+      const rw = Math.max(2, Math.abs(x2 - x1));
+      const rh = Math.max(2, Math.abs(y2 - y1));
+
+      ctx.fillStyle = isLight ? 'rgba(139, 92, 246, 0.11)' : 'rgba(168, 85, 247, 0.14)';
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = isLight ? 'rgba(124, 58, 237, 0.85)' : 'rgba(192, 132, 252, 0.88)';
+      ctx.lineWidth = 1.35;
+      ctx.strokeRect(rx, ry, rw, rh);
+
+      ctx.strokeStyle = isLight ? 'rgba(124, 58, 237, 0.35)' : 'rgba(192, 132, 252, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(rx, ry + rh / 2);
+      ctx.lineTo(rx + rw, ry + rh / 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      [[x1, y1], [x2, y2]].forEach(([px, py]) => {
+        ctx.fillStyle = pal.bg;
+        ctx.strokeStyle = '#c084fc';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+      return;
+    }
+
+    if (d.type === 'fib') {
+      const x1 = idxToX(d.idx1, plotW);
+      const y1 = priceToY(d.p1, plotH);
+      const x2 = idxToX(d.idx2, plotW);
+      const y2 = priceToY(d.p2, plotH);
+      const lx = Math.min(x1, x2);
+      const rx = Math.max(x1, x2);
+      const spanW = Math.max(40, rx - lx);
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const p50 = d.p2 + (d.p1 - d.p2) * 0.5;
+      const p618 = d.p2 + (d.p1 - d.p2) * 0.618;
+      const y50 = priceToY(p50, plotH);
+      const y618 = priceToY(p618, plotH);
+      ctx.fillStyle = 'rgba(240, 185, 11, 0.09)';
+      ctx.fillRect(lx, Math.min(y50, y618), spanW, Math.abs(y618 - y50));
+
+      ctx.font = '600 10px "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      FIB_LEVELS.forEach(({ r, col }) => {
+        const lvPrice = d.p2 + (d.p1 - d.p2) * r;
+        const ly = Math.round(priceToY(lvPrice, plotH)) + 0.5;
+        if (ly < 2 || ly > plotH - 2) return;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = r === 0.618 || r === 0.5 ? 1.45 : 1.05;
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx + spanW, ly);
+        ctx.stroke();
+
+        ctx.fillStyle = col;
+        ctx.fillText(`${r} (${fmtPrice(lvPrice)})`, lx + 4, ly - 2);
+      });
+
+      [[x1, y1], [x2, y2]].forEach(([px, py]) => {
+        ctx.fillStyle = pal.bg;
+        ctx.strokeStyle = '#f0b90b';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+      return;
+    }
+
+    if (d.type === 'text') {
+      const x = idxToX(d.idx, plotW);
+      const y = priceToY(d.price, plotH);
+      if (y < 6 || y > plotH - 6) return;
+      ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      const label = d.text || '标注';
+      const tw = ctx.measureText(label).width + 14;
+      const th = 22;
+      drawRoundRect(ctx, x - tw / 2, y - th / 2, tw, th, 5);
+      ctx.fillStyle = isLight ? 'rgba(255, 251, 235, 0.96)' : 'rgba(24, 30, 42, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = d.color || '#f0b90b';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.fillStyle = isLight ? '#92400e' : '#fde047';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x, y + 0.5);
+    }
+  }
+
+  function drawMeasureBox(m, plotW, plotH) {
+    const x1 = idxToX(m.idx1, plotW);
+    const y1 = priceToY(m.p1, plotH);
+    const x2 = idxToX(m.idx2, plotW);
+    const y2 = priceToY(m.p2, plotH);
+    const rx = Math.min(x1, x2);
+    const ry = Math.min(y1, y2);
+    const rw = Math.max(2, Math.abs(x2 - x1));
+    const rh = Math.max(2, Math.abs(y2 - y1));
+    const isUp = m.p2 >= m.p1;
+    const fillCol = isUp ? 'rgba(59, 130, 246, 0.16)' : 'rgba(246, 70, 93, 0.16)';
+    const strokeCol = isUp ? '#3b82f6' : '#f6465d';
+
+    ctx.fillStyle = fillCol;
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(rx, ry, rw, rh);
+
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x1, (y1 + y2) / 2);
+    ctx.lineTo(x2, (y1 + y2) / 2);
+    ctx.moveTo((x1 + x2) / 2, y1);
+    ctx.lineTo((x1 + x2) / 2, y2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const diff = m.p2 - m.p1;
+    const pct = (diff / Math.max(1e-9, m.p1)) * 100;
+    const bars = Math.round(Math.abs(m.idx2 - m.idx1));
+    const line1 = `${diff >= 0 ? '+' : '-'}${fmtPrice(Math.abs(diff))} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
+    const line2 = `${bars} 根 K 线 · ${fmtBarSpan(bars)}`;
+
+    ctx.font = '600 11px "SF Mono", Menlo, monospace';
+    const tw = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + 18;
+    const th = 36;
+    const bx = Math.max(6, Math.min(plotW - tw - 6, (x1 + x2) / 2 - tw / 2));
+    const by = isUp ? Math.max(8, ry - th - 6) : Math.min(plotH - th - 8, ry + rh + 6);
+
+    drawRoundRect(ctx, bx, by, tw, th, 6);
+    ctx.fillStyle = isUp ? 'rgba(29, 78, 216, 0.94)' : 'rgba(190, 18, 60, 0.94)';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(line1, bx + tw / 2, by + 11);
+    ctx.font = '500 10px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.fillText(line2, bx + tw / 2, by + 26);
+  }
+
+  function drawUserDrawings(plotW, plotH, pal) {
+    state.drawings.forEach((d) => drawSingleDrawing(d, plotW, plotH, pal, false));
+    if (state.pendingDraw) drawSingleDrawing(state.pendingDraw, plotW, plotH, pal, true);
+    if (state.measureBox) drawMeasureBox(state.measureBox, plotW, plotH);
+  }
+
+  function distPointToSeg(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len2 = dx * dx + dy * dy;
+    if (len2 <= 1e-6) return Math.hypot(px - x1, py - y1);
+    let t = ((px - x1) * dx + (py - y1) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function hitTestDrawing(mx, my, plotW, plotH) {
+    for (let i = state.drawings.length - 1; i >= 0; i--) {
+      const d = state.drawings[i];
+      if (d.type === 'text') {
+        const x = idxToX(d.idx, plotW);
+        const y = priceToY(d.price, plotH);
+        if (Math.abs(mx - x) <= 44 && Math.abs(my - y) <= 13) {
+          return { drawing: d, part: 'move' };
+        }
+        continue;
+      }
+      const x1 = idxToX(d.idx1, plotW);
+      const y1 = priceToY(d.p1, plotH);
+      const x2 = idxToX(d.idx2, plotW);
+      const y2 = priceToY(d.p2, plotH);
+      if (Math.hypot(mx - x1, my - y1) <= 8) return { drawing: d, part: 'p1' };
+      if (Math.hypot(mx - x2, my - y2) <= 8) return { drawing: d, part: 'p2' };
+      if (d.type === 'trendline') {
+        if (distPointToSeg(mx, my, x1, y1, x2, y2) <= 7) return { drawing: d, part: 'move' };
+      } else if (d.type === 'rect' || d.type === 'fib') {
+        const minX = Math.min(x1, x2);
+        const maxX = Math.max(x1, x2);
+        const minY = Math.min(y1, y2);
+        const maxY = Math.max(y1, y2);
+        const nearBorder =
+          (mx >= minX - 6 && mx <= maxX + 6 && (Math.abs(my - minY) <= 7 || Math.abs(my - maxY) <= 7)) ||
+          (my >= minY - 6 && my <= maxY + 6 && (Math.abs(mx - minX) <= 7 || Math.abs(mx - maxX) <= 7));
+        if (nearBorder) return { drawing: d, part: 'move' };
+      }
+    }
+    return null;
+  }
+
   function drawLastPriceLine(plotW, plotH) {
     if (!state.candles.length) return;
     const last = state.candles[state.candles.length - 1];
@@ -3006,6 +3312,68 @@
       return;
     }
 
+    // 2-Point TradingView Drawing Modes (Trendline / Fib / Rect / Measure)
+    if (['trendline', 'fib', 'rect', 'measure'].includes(state.drawMode) && y <= plotH) {
+      const idx = xToIdx(x, plotW);
+      const price = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
+      if (state.drawMode === 'measure') {
+        if (!state.measureBox || state.measureBox.locked) {
+          state.measureBox = { idx1: idx, p1: price, idx2: idx, p2: price, locked: false };
+        } else {
+          state.measureBox.idx2 = idx;
+          state.measureBox.p2 = price;
+          state.measureBox.locked = true;
+          setDrawMode('pointer');
+        }
+        render();
+        return;
+      }
+      if (!state.pendingDraw) {
+        state.pendingDraw = {
+          id: Date.now() + Math.random(),
+          type: state.drawMode,
+          idx1: idx,
+          p1: price,
+          idx2: idx,
+          p2: price,
+        };
+      } else {
+        state.pendingDraw.idx2 = idx;
+        state.pendingDraw.p2 = price;
+        state.drawings.push(state.pendingDraw);
+        state.pendingDraw = null;
+        setDrawMode('pointer');
+        showToast('画线已固定（拖动端点可调整，右键可删除）');
+      }
+      render();
+      return;
+    }
+
+    // Text Note Placement Mode
+    if (state.drawMode === 'text' && y <= plotH) {
+      const idx = xToIdx(x, plotW);
+      const price = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
+      setDrawMode('pointer');
+      const note = window.prompt('输入图表文字标注（如：假突破 / 日线支撑）：', '');
+      if (note && note.trim()) {
+        state.drawings.push({
+          id: Date.now() + Math.random(),
+          type: 'text',
+          idx,
+          price,
+          text: note.trim().slice(0, 48),
+        });
+        render();
+      }
+      return;
+    }
+
+    // Dismiss frozen measure box when clicking in pointer mode
+    if (state.measureBox && state.measureBox.locked && state.drawMode === 'pointer') {
+      state.measureBox = null;
+      render();
+    }
+
     // H-Line placement mode (main chart only)
     if (state.drawMode === 'hline' && y <= plotH) {
       const price = snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH);
@@ -3025,6 +3393,19 @@
     }
 
     if (y <= plotH) {
+      const hitDraw = hitTestDrawing(x, y, plotW, plotH);
+      if (hitDraw) {
+        state.drag = {
+          type: 'drawing',
+          drawing: hitDraw.drawing,
+          part: hitDraw.part,
+          startX: x,
+          startY: y,
+          orig: { ...hitDraw.drawing },
+        };
+        return;
+      }
+
       const hit = hitTestTool(x, y);
       if (hit && state.tool) {
         state.drag = {
@@ -3077,8 +3458,16 @@
   });
 
   canvas.addEventListener('contextmenu', (e) => {
-    const { y } = getMousePos(e);
-    const { plotH } = getChartDims();
+    const { x, y } = getMousePos(e);
+    const { plotW, plotH } = getChartDims();
+    const hitDraw = hitTestDrawing(x, y, plotW, plotH);
+    if (hitDraw) {
+      e.preventDefault();
+      state.drawings = state.drawings.filter((item) => item.id !== hitDraw.drawing.id);
+      showToast('已删除该画线');
+      render();
+      return;
+    }
     const al = hitTestAlert(y, plotH);
     if (al) {
       e.preventDefault();
@@ -3105,6 +3494,16 @@
     state.mouseY = y;
 
     if (!state.drag) {
+      // Live preview for 2-point TradingView drawings & measure ruler
+      if (state.pendingDraw && y <= plotH) {
+        state.pendingDraw.idx2 = xToIdx(x, plotW);
+        state.pendingDraw.p2 = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
+      }
+      if (state.measureBox && !state.measureBox.locked && y <= plotH) {
+        state.measureBox.idx2 = xToIdx(x, plotW);
+        state.measureBox.p2 = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
+      }
+
       const overSubTitle = subPanes.some((p) => y >= p.top && y <= p.top + 22 && x >= 6 && x <= 260);
       if (overSubTitle) {
         canvas.style.cursor = 'pointer';
@@ -3112,11 +3511,13 @@
         canvas.style.cursor = 'ns-resize';
       } else if (y >= totalPlotH && x <= plotW) {
         canvas.style.cursor = 'ew-resize';
-      } else if (state.drawMode === 'hline' && y <= plotH) {
-        canvas.style.cursor = 'copy';
+      } else if (state.drawMode !== 'pointer' && y <= plotH) {
+        canvas.style.cursor = 'crosshair';
       } else if (y <= plotH) {
+        const hitDraw = hitTestDrawing(x, y, plotW, plotH);
         const hit = hitTestTool(x, y);
-        if (['tp', 'sl', 'entry', 's2_be', 's2_entry', 's2_sl'].includes(hit)) canvas.style.cursor = 'ns-resize';
+        if (hitDraw) canvas.style.cursor = hitDraw.part === 'move' ? 'grab' : 'pointer';
+        else if (['tp', 'sl', 'entry', 's2_be', 's2_entry', 's2_sl'].includes(hit)) canvas.style.cursor = 'ns-resize';
         else if (hit === 'right') canvas.style.cursor = 'ew-resize';
         else if (hit === 'move') canvas.style.cursor = 'grab';
         else if (hitTestHLine(y, plotH)) canvas.style.cursor = 'ns-resize';
@@ -3168,6 +3569,35 @@
       const dx = x - d.startX;
       const factor = Math.exp(dx * 0.005);
       state.barSpacing = Math.max(0.35, Math.min(60, d.origSpacing * factor));
+      render();
+      return;
+    }
+
+    if (d.type === 'drawing') {
+      const dr = d.drawing;
+      if (dr.type === 'text') {
+        dr.idx = xToIdx(x, plotW);
+        dr.price = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
+      } else if (d.part === 'p1') {
+        dr.idx1 = xToIdx(x, plotW);
+        dr.p1 = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
+      } else if (d.part === 'p2') {
+        dr.idx2 = xToIdx(x, plotW);
+        dr.p2 = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
+      } else if (d.part === 'move') {
+        const dxBars = (x - d.startX) / state.barSpacing;
+        dr.idx1 = d.orig.idx1 + dxBars;
+        dr.idx2 = d.orig.idx2 + dxBars;
+        if (state.scaleMode === 'log') {
+          const ratio = yToPrice(y, plotH) / Math.max(MIN_LOG_PRICE, yToPrice(d.startY, plotH));
+          dr.p1 = Math.max(MIN_LOG_PRICE, d.orig.p1 * ratio);
+          dr.p2 = Math.max(MIN_LOG_PRICE, d.orig.p2 * ratio);
+        } else {
+          const dyPrice = yToPrice(y, plotH) - yToPrice(d.startY, plotH);
+          dr.p1 = Math.max(MIN_LOG_PRICE, d.orig.p1 + dyPrice);
+          dr.p2 = Math.max(MIN_LOG_PRICE, d.orig.p2 + dyPrice);
+        }
+      }
       render();
       return;
     }
@@ -3356,7 +3786,8 @@
   }
 
   function updateOhlcBar(idx) {
-    el.ohlcSymbol.textContent = `${state.symbol} · ${state.interval} (${state.market === 'futures' ? '永续' : '现货'})`;
+    const mktLabel = state.market === 'futures' ? '永续' : state.market === 'us' ? '美股' : '现货';
+    el.ohlcSymbol.textContent = `${state.symbol} · ${state.interval} (${mktLabel})`;
     const c = state.candles[idx];
     if (!c) return;
     el.ohlcO.textContent = fmtPrice(c.open);
@@ -3385,12 +3816,12 @@
     if (!forceRefresh && state.catalogLoadedMarket === state.market && state.symbolCatalog.length > 0) {
       return;
     }
-    el.symbolListContainer.innerHTML = '<div class="symbol-list-empty">正在拉取币安全量交易对...</div>';
+    el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${state.market === 'us' ? '正在拉取热门美股 / ETF 实时行情...' : '正在拉取币安全量交易对...'}</div>`;
     try {
       const list = await feed.fetchAllSymbols(state.market, forceRefresh);
       state.symbolCatalog = list;
       state.catalogLoadedMarket = state.market;
-      el.symbolCountBadge.textContent = `${list.length} 对`;
+      el.symbolCountBadge.textContent = state.market === 'us' ? '全美股' : `${list.length} 对`;
 
       // Update active tick size if found
       const cur = list.find((s) => s.symbol === state.symbol);
@@ -3402,17 +3833,30 @@
     }
   }
 
+  function getActivePinnedTabs() {
+    return state.market === 'us' ? state.usPinnedTabs : state.pinnedTabs;
+  }
+
+  function setActivePinnedTabs(nextArr) {
+    if (state.market === 'us') state.usPinnedTabs = nextArr;
+    else state.pinnedTabs = nextArr;
+  }
+
   function getTabDisplayLabel(sym) {
     if (sym === 'XAUUSDT') return '黄金 XAU';
     if (sym === 'XAGUSDT') return '白银 XAG';
+    if (sym === '^IXIC') return '纳指';
+    if (sym === '^GSPC') return '标普500';
+    if (sym === '^DJI') return '道琼斯';
     return sym.endsWith('USDT') ? sym.slice(0, -4) : sym;
   }
 
   let dragTabSym = null;
   function renderPinnedTabs() {
     if (!el.coreWatchlist) return;
+    const tabs = getActivePinnedTabs();
     const frag = document.createDocumentFragment();
-    state.pinnedTabs.forEach((sym) => {
+    tabs.forEach((sym) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `core-tab${sym === state.symbol ? ' active' : ''}${sym === 'XAUUSDT' ? ' gold-tab' : ''}`;
@@ -3424,7 +3868,7 @@
       lbl.textContent = getTabDisplayLabel(sym);
       btn.appendChild(lbl);
 
-      if (state.pinnedTabs.length > 1) {
+      if (tabs.length > 1) {
         const closeEl = document.createElement('span');
         closeEl.className = 'tab-close';
         closeEl.dataset.removeSym = sym;
@@ -3452,11 +3896,12 @@
         e.preventDefault();
         btn.classList.remove('drag-over');
         if (!dragTabSym || dragTabSym === sym) return;
-        const fromIdx = state.pinnedTabs.indexOf(dragTabSym);
-        const toIdx = state.pinnedTabs.indexOf(sym);
+        const arr = getActivePinnedTabs();
+        const fromIdx = arr.indexOf(dragTabSym);
+        const toIdx = arr.indexOf(sym);
         if (fromIdx < 0 || toIdx < 0) return;
-        state.pinnedTabs.splice(fromIdx, 1);
-        state.pinnedTabs.splice(toIdx, 0, dragTabSym);
+        arr.splice(fromIdx, 1);
+        arr.splice(toIdx, 0, dragTabSym);
         persistPrefs();
         renderPinnedTabs();
       });
@@ -3472,8 +3917,9 @@
   }
 
   function addPinnedTab(sym) {
-    if (!state.pinnedTabs.includes(sym)) {
-      state.pinnedTabs.push(sym);
+    const arr = getActivePinnedTabs();
+    if (!arr.includes(sym)) {
+      arr.push(sym);
       persistPrefs();
       renderPinnedTabs();
       return true;
@@ -3482,15 +3928,17 @@
   }
 
   function removePinnedTab(sym) {
-    if (state.pinnedTabs.length <= 1) {
+    const arr = getActivePinnedTabs();
+    if (arr.length <= 1) {
       showToast('至少保留 1 个快捷标签', true);
       return;
     }
-    state.pinnedTabs = state.pinnedTabs.filter((s) => s !== sym);
+    const nextArr = arr.filter((s) => s !== sym);
+    setActivePinnedTabs(nextArr);
     persistPrefs();
     renderPinnedTabs();
-    if (state.symbol === sym && state.pinnedTabs.length) {
-      const next = state.pinnedTabs[0];
+    if (state.symbol === sym && nextArr.length) {
+      const next = nextArr[0];
       const found = state.symbolCatalog.find((s) => s.symbol === next);
       selectSymbol(next, found ? found.tickSize : null);
     }
@@ -3499,6 +3947,16 @@
   function renderSymbolList() {
     const query = el.symbolSearchInput.value.trim().toUpperCase();
     let items = state.symbolCatalog.slice();
+
+    if (state.market === 'us' && query && state.usRemoteSearch.length) {
+      const seen = new Set(items.map((x) => x.symbol));
+      state.usRemoteSearch.forEach((r) => {
+        if (!seen.has(r.symbol)) {
+          items.push(r);
+          seen.add(r.symbol);
+        }
+      });
+    }
 
     if (state.symbolFilter === 'tradfi') {
       items = items.filter((s) => s.isTradFi);
@@ -3510,40 +3968,52 @@
 
     if (query) {
       items = items.filter(
-        (s) => s.symbol.includes(query) || s.baseAsset.includes(query)
+        (s) =>
+          s.symbol.includes(query) ||
+          s.baseAsset.includes(query) ||
+          (s.cnName && s.cnName.toUpperCase().includes(query))
       );
-      // Prioritize exact / prefix match
       items.sort((a, b) => {
         const aExact = a.baseAsset === query || a.symbol === query ? 2 : a.baseAsset.startsWith(query) ? 1 : 0;
         const bExact = b.baseAsset === query || b.symbol === query ? 2 : b.baseAsset.startsWith(query) ? 1 : 0;
         if (aExact !== bExact) return bExact - aExact;
-        return b.quoteVolume - a.quoteVolume;
+        return (b.quoteVolume || 0) - (a.quoteVolume || 0);
       });
     }
 
     if (!items.length) {
-      el.symbolListContainer.innerHTML = '<div class="symbol-list-empty">未找到匹配的币安交易对</div>';
+      el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${state.market === 'us' ? '正在全网搜索美股代码，请稍候或输入准确美股代码（如 NVDA / AAPL / SPY）...' : '未找到匹配的币安交易对'}</div>`;
       return;
     }
 
+    const activeTabs = getActivePinnedTabs();
     const fragment = document.createDocumentFragment();
     const slice = items.slice(0, 150);
     for (const s of slice) {
       const row = document.createElement('div');
       row.className = `symbol-row ${s.symbol === state.symbol ? 'selected' : ''}`;
-      const isPinned = state.pinnedTabs.includes(s.symbol);
+      const isPinned = activeTabs.includes(s.symbol);
       const chgClass = s.priceChangePct >= 0 ? 'up' : 'down';
-      const priceStr = s.lastPrice >= 100 ? s.lastPrice.toFixed(2) : s.lastPrice >= 1 ? s.lastPrice.toFixed(4) : s.lastPrice.toFixed(6);
+      const priceStr = !s.lastPrice
+        ? '--'
+        : s.lastPrice >= 100
+          ? s.lastPrice.toFixed(2)
+          : s.lastPrice >= 1
+            ? s.lastPrice.toFixed(4)
+            : s.lastPrice.toFixed(6);
+      const subQuote = state.market === 'us' ? (s.cnName || 'USD') : '/USDT';
+      const chgTxt = s.lastPrice ? `${s.priceChangePct >= 0 ? '+' : ''}${s.priceChangePct.toFixed(2)}%` : '--';
+      const volTxt = s.quoteVolume ? `$${fmtCompact(s.quoteVolume)}` : (s.category || 'US');
 
       row.innerHTML = `
         <div class="sym-name-cell">
           <button class="pin-tab-btn ${isPinned ? 'pinned' : ''}" data-pin="${s.symbol}" title="${isPinned ? '从底部标签栏移除' : '添加到下方快捷标签栏'}">${isPinned ? '✓' : '＋'}</button>
           <span class="sym-base">${s.baseAsset}</span>
-          <span class="sym-quote">/USDT</span>
+          <span class="sym-quote">${subQuote}</span>
         </div>
         <div class="right">${priceStr}</div>
-        <div class="right sym-chg ${chgClass}">${s.priceChangePct >= 0 ? '+' : ''}${s.priceChangePct.toFixed(2)}%</div>
-        <div class="right sym-vol">$${fmtCompact(s.quoteVolume)}</div>
+        <div class="right sym-chg ${chgClass}">${chgTxt}</div>
+        <div class="right sym-vol">${volTxt}</div>
       `;
 
       row.addEventListener('click', (e) => {
@@ -3551,7 +4021,7 @@
         if (pinBtn) {
           e.stopPropagation();
           const sym = pinBtn.dataset.pin;
-          if (state.pinnedTabs.includes(sym)) {
+          if (getActivePinnedTabs().includes(sym)) {
             removePinnedTab(sym);
           } else {
             addPinnedTab(sym);
@@ -3576,9 +4046,10 @@
 
   function openSymbolModal(addToTab = false) {
     state.symbolModalAddMode = Boolean(addToTab);
-    el.symbolSearchInput.placeholder = state.symbolModalAddMode
-      ? '搜索并点击交易对，直接添加到下方快捷标签栏...'
-      : '搜索全部币安交易对，如 BTC / XAU / ETH / SOL / PEPE...';
+    state.usRemoteSearch = [];
+    el.symbolSearchInput.placeholder = state.market === 'us'
+      ? (state.symbolModalAddMode ? '搜索任意美股/ETF 添加到下方标签（如 NVDA / AAPL / 英伟达 / SPY）...' : '搜索全部美股/ETF/指数，如 NVDA / AAPL / TSLA / SPY / 英伟达...')
+      : (state.symbolModalAddMode ? '搜索并点击交易对，直接添加到下方快捷标签栏...' : '搜索全部币安交易对，如 BTC / XAU / ETH / SOL / PEPE...');
     el.symbolModalBackdrop.classList.remove('hidden');
     el.symbolSearchInput.value = '';
     el.symbolSearchInput.focus();
@@ -3591,11 +4062,21 @@
     el.symbolModalBackdrop.classList.add('hidden');
   }
 
+  function formatDisplaySymbol(sym) {
+    if (state.market === 'us') return sym;
+    return sym.endsWith('USDT') ? `${sym.slice(0, -4)}/USDT` : sym;
+  }
+
   function selectSymbol(symbol, tickSize = null) {
     state.symbol = symbol;
+    if (state.market === 'us') state.lastUsSymbol = symbol;
+    else state.lastCryptoSymbol = symbol;
     state.tickSize = tickSize;
     state.hlines = [];
-    el.activeSymbolName.textContent = symbol.endsWith('USDT') ? `${symbol.slice(0, -4)}/USDT` : symbol;
+    state.drawings = [];
+    state.pendingDraw = null;
+    state.measureBox = null;
+    el.activeSymbolName.textContent = formatDisplaySymbol(symbol);
     renderPinnedTabs();
     persistPrefs();
     loadMarket();
@@ -3644,7 +4125,7 @@
     updateIndicatorCountBadge();
     applyPanelState(state.panelState, false);
     applyPanelTab(state.panelTab, false);
-    el.activeSymbolName.textContent = state.symbol.endsWith('USDT') ? `${state.symbol.slice(0, -4)}/USDT` : state.symbol;
+    el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
 
     // Sync active buttons from saved prefs
     el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === state.market));
@@ -3830,9 +4311,36 @@
 
   function setDrawMode(mode) {
     state.drawMode = mode;
+    if (mode !== 'trendline' && mode !== 'fib' && mode !== 'rect') state.pendingDraw = null;
+    if (mode !== 'measure' && state.measureBox && !state.measureBox.locked) state.measureBox = null;
     el.railPointerBtn.classList.toggle('active', mode === 'pointer');
+    if (el.railTrendBtn) el.railTrendBtn.classList.toggle('active', mode === 'trendline');
     el.railHLineBtn.classList.toggle('active', mode === 'hline');
+    if (el.railFibBtn) el.railFibBtn.classList.toggle('active', mode === 'fib');
+    if (el.railRectBtn) el.railRectBtn.classList.toggle('active', mode === 'rect');
+    if (el.railMeasureBtn) el.railMeasureBtn.classList.toggle('active', mode === 'measure');
+    if (el.railTextBtn) el.railTextBtn.classList.toggle('active', mode === 'text');
     el.railAlertBtn.classList.toggle('active', mode === 'alert');
+  }
+
+  function undoLastDrawing() {
+    if (state.pendingDraw) {
+      state.pendingDraw = null;
+      setDrawMode('pointer');
+      render();
+      return;
+    }
+    if (state.drawings.length) {
+      state.drawings.pop();
+      showToast('已撤销上一笔画线');
+      render();
+    } else if (state.hlines.length) {
+      state.hlines.pop();
+      showToast('已撤销上一条水平线');
+      render();
+    } else {
+      showToast('没有可撤销的画线');
+    }
   }
 
   // ---------------- Price Alerts (Sound + Desktop Notification) ----------------
@@ -4242,7 +4750,23 @@
   }
 
   bindSegGroup(el.marketTypeGroup, 'market', (val) => {
+    const prevMarket = state.market;
     state.market = val;
+    if (val === 'us' && prevMarket !== 'us') {
+      state.lastCryptoSymbol = state.symbol;
+      state.symbol = state.lastUsSymbol || 'NVDA';
+    } else if (val !== 'us' && prevMarket === 'us') {
+      state.lastUsSymbol = state.symbol;
+      state.symbol = state.lastCryptoSymbol || 'BTCUSDT';
+    }
+    state.hlines = [];
+    state.drawings = [];
+    state.pendingDraw = null;
+    state.measureBox = null;
+    state.symbolFilter = 'all';
+    el.symbolFilterTabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
+    el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
+    renderPinnedTabs();
     state.catalogLoadedMarket = null;
     persistPrefs();
     loadMarket();
@@ -4431,7 +4955,28 @@
   el.symbolModalBackdrop.addEventListener('click', (e) => {
     if (e.target === el.symbolModalBackdrop) closeSymbolModal();
   });
-  el.symbolSearchInput.addEventListener('input', renderSymbolList);
+  let usSearchTimer = null;
+  el.symbolSearchInput.addEventListener('input', () => {
+    renderSymbolList();
+    if (state.market === 'us') {
+      const q = el.symbolSearchInput.value.trim();
+      clearTimeout(usSearchTimer);
+      if (!q) {
+        state.usRemoteSearch = [];
+        renderSymbolList();
+        return;
+      }
+      usSearchTimer = setTimeout(async () => {
+        try {
+          const found = await feed.searchUsSymbols(q);
+          if (state.market === 'us' && el.symbolSearchInput.value.trim() === q) {
+            state.usRemoteSearch = found;
+            renderSymbolList();
+          }
+        } catch (_) {}
+      }, 280);
+    }
+  });
   el.symbolFilterTabs.addEventListener('click', (e) => {
     const tab = e.target.closest('button');
     if (!tab || !tab.dataset.filter) return;
@@ -4446,14 +4991,25 @@
       el.journalModalBackdrop.classList.add('hidden');
       el.alertsModalBackdrop.classList.add('hidden');
       closeParamPopovers();
+      state.pendingDraw = null;
+      state.measureBox = null;
       setDrawMode('pointer');
+      render();
+    } else if (
+      (e.ctrlKey || e.metaKey) &&
+      e.key.toLowerCase() === 'z' &&
+      document.activeElement.tagName !== 'INPUT' &&
+      document.activeElement.tagName !== 'TEXTAREA'
+    ) {
+      e.preventDefault();
+      undoLastDrawing();
     } else if (
       e.key === '/' &&
       document.activeElement.tagName !== 'INPUT' &&
       document.activeElement.tagName !== 'TEXTAREA'
     ) {
       e.preventDefault();
-      openSymbolModal();
+      openSymbolModal(false);
     } else if (
       e.key === ']' &&
       document.activeElement.tagName !== 'INPUT' &&
@@ -4605,10 +5161,46 @@
   el.railLongBtn.addEventListener('click', () => createPositionTool('long'));
   el.railShortBtn.addEventListener('click', () => createPositionTool('short'));
   el.railPointerBtn.addEventListener('click', () => setDrawMode('pointer'));
+  if (el.railTrendBtn) {
+    el.railTrendBtn.addEventListener('click', () => {
+      const next = state.drawMode === 'trendline' ? 'pointer' : 'trendline';
+      setDrawMode(next);
+      if (next === 'trendline') showToast('趋势线：点击起点 → 点击终点（右键可删除）');
+    });
+  }
   el.railHLineBtn.addEventListener('click', () => {
     setDrawMode(state.drawMode === 'hline' ? 'pointer' : 'hline');
     if (state.drawMode === 'hline') showToast('点击图表任意位置放置水平支撑/阻力线');
   });
+  if (el.railFibBtn) {
+    el.railFibBtn.addEventListener('click', () => {
+      const next = state.drawMode === 'fib' ? 'pointer' : 'fib';
+      setDrawMode(next);
+      if (next === 'fib') showToast('斐波那契回撤：点击波段起点 → 点击终点（自动画黄金分割）');
+    });
+  }
+  if (el.railRectBtn) {
+    el.railRectBtn.addEventListener('click', () => {
+      const next = state.drawMode === 'rect' ? 'pointer' : 'rect';
+      setDrawMode(next);
+      if (next === 'rect') showToast('矩形箱体：点击对角起点 → 点击终点画供需区间');
+    });
+  }
+  if (el.railMeasureBtn) {
+    el.railMeasureBtn.addEventListener('click', () => {
+      const next = state.drawMode === 'measure' ? 'pointer' : 'measure';
+      setDrawMode(next);
+      if (next === 'measure') showToast('标尺测量：点击起点 → 点击终点测涨跌幅与K线根数');
+    });
+  }
+  if (el.railTextBtn) {
+    el.railTextBtn.addEventListener('click', () => {
+      const next = state.drawMode === 'text' ? 'pointer' : 'text';
+      setDrawMode(next);
+      if (next === 'text') showToast('文字标注：点击图表任意位置添加便签注释');
+    });
+  }
+  if (el.railUndoBtn) el.railUndoBtn.addEventListener('click', undoLastDrawing);
   el.railAlertBtn.addEventListener('click', () => {
     setDrawMode(state.drawMode === 'alert' ? 'pointer' : 'alert');
     if (state.drawMode === 'alert') showToast('🔔 点击图表任意价位放置到价预警线（到价自动响铃+弹窗）');
@@ -4657,7 +5249,10 @@
   });
   el.railClearLinesBtn.addEventListener('click', () => {
     state.hlines = [];
-    showToast('已清空全部水平价位线');
+    state.drawings = [];
+    state.pendingDraw = null;
+    state.measureBox = null;
+    showToast('已清空全部画线');
     render();
   });
 
