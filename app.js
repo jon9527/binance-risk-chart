@@ -32,7 +32,7 @@
     interval: saved.interval || '1h',
     candleStyle: saved.candleStyleV3 || 'hollow', // 'hollow' (绿空心涨/红实心跌) | 'classic' | 'mono'
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
-    panelState: saved.panelState || 'expanded', // 'expanded' | 'minimized' | 'hidden'
+    panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // simple 2-state: 'expanded' | 'hidden'
     panelWidth: saved.panelWidth || 312,
     panelTab: saved.panelTab || 'risk', // 'risk' | 'pyramid'
     candles: [],
@@ -40,11 +40,14 @@
     loadingOlder: false,
     noMoreHistory: false,
 
-    // All Binance symbols catalog
+    // All Binance symbols catalog & dynamic bottom watchlist tabs
     symbolCatalog: [],
     catalogLoadedMarket: null,
     symbolFilter: 'all',
-    favorites: new Set(saved.favorites || ['BTCUSDT', 'XAUUSDT', 'ETHUSDT', 'SOLUSDT', 'XAGUSDT']),
+    pinnedTabs: Array.isArray(saved.pinnedTabs) && saved.pinnedTabs.length
+      ? saved.pinnedTabs
+      : ['BTCUSDT', 'XAUUSDT', 'ETHUSDT', 'SOLUSDT'],
+    symbolModalAddMode: false,
     tickerMeta: null,
     tickSize: null,
 
@@ -139,7 +142,7 @@
           panelState: state.panelState,
           panelWidth: state.panelWidth,
           panelTab: state.panelTab,
-          favorites: [...state.favorites],
+          pinnedTabs: state.pinnedTabs,
           ema21: state.showEma[21],
           ema55: state.showEma[55],
           ema200: state.showEma[200],
@@ -3399,14 +3402,106 @@
     }
   }
 
+  function getTabDisplayLabel(sym) {
+    if (sym === 'XAUUSDT') return '黄金 XAU';
+    if (sym === 'XAGUSDT') return '白银 XAG';
+    return sym.endsWith('USDT') ? sym.slice(0, -4) : sym;
+  }
+
+  let dragTabSym = null;
+  function renderPinnedTabs() {
+    if (!el.coreWatchlist) return;
+    const frag = document.createDocumentFragment();
+    state.pinnedTabs.forEach((sym) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `core-tab${sym === state.symbol ? ' active' : ''}${sym === 'XAUUSDT' ? ' gold-tab' : ''}`;
+      btn.dataset.sym = sym;
+      btn.draggable = true;
+      btn.title = `${sym}（拖动可排序，点 × 可移除）`;
+
+      const lbl = document.createElement('span');
+      lbl.textContent = getTabDisplayLabel(sym);
+      btn.appendChild(lbl);
+
+      if (state.pinnedTabs.length > 1) {
+        const closeEl = document.createElement('span');
+        closeEl.className = 'tab-close';
+        closeEl.dataset.removeSym = sym;
+        closeEl.title = `从标签栏移除 ${sym}`;
+        closeEl.textContent = '×';
+        btn.appendChild(closeEl);
+      }
+
+      btn.addEventListener('dragstart', (e) => {
+        dragTabSym = sym;
+        btn.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', sym); } catch (_) {}
+      });
+      btn.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (dragTabSym && dragTabSym !== sym) {
+          btn.classList.add('drag-over');
+        }
+      });
+      btn.addEventListener('dragleave', () => {
+        btn.classList.remove('drag-over');
+      });
+      btn.addEventListener('drop', (e) => {
+        e.preventDefault();
+        btn.classList.remove('drag-over');
+        if (!dragTabSym || dragTabSym === sym) return;
+        const fromIdx = state.pinnedTabs.indexOf(dragTabSym);
+        const toIdx = state.pinnedTabs.indexOf(sym);
+        if (fromIdx < 0 || toIdx < 0) return;
+        state.pinnedTabs.splice(fromIdx, 1);
+        state.pinnedTabs.splice(toIdx, 0, dragTabSym);
+        persistPrefs();
+        renderPinnedTabs();
+      });
+      btn.addEventListener('dragend', () => {
+        dragTabSym = null;
+        el.coreWatchlist.querySelectorAll('.core-tab').forEach((b) => b.classList.remove('dragging', 'drag-over'));
+      });
+
+      frag.appendChild(btn);
+    });
+    el.coreWatchlist.innerHTML = '';
+    el.coreWatchlist.appendChild(frag);
+  }
+
+  function addPinnedTab(sym) {
+    if (!state.pinnedTabs.includes(sym)) {
+      state.pinnedTabs.push(sym);
+      persistPrefs();
+      renderPinnedTabs();
+      return true;
+    }
+    return false;
+  }
+
+  function removePinnedTab(sym) {
+    if (state.pinnedTabs.length <= 1) {
+      showToast('至少保留 1 个快捷标签', true);
+      return;
+    }
+    state.pinnedTabs = state.pinnedTabs.filter((s) => s !== sym);
+    persistPrefs();
+    renderPinnedTabs();
+    if (state.symbol === sym && state.pinnedTabs.length) {
+      const next = state.pinnedTabs[0];
+      const found = state.symbolCatalog.find((s) => s.symbol === next);
+      selectSymbol(next, found ? found.tickSize : null);
+    }
+  }
+
   function renderSymbolList() {
     const query = el.symbolSearchInput.value.trim().toUpperCase();
     let items = state.symbolCatalog.slice();
 
     if (state.symbolFilter === 'tradfi') {
       items = items.filter((s) => s.isTradFi);
-    } else if (state.symbolFilter === 'fav') {
-      items = items.filter((s) => state.favorites.has(s.symbol));
     } else if (state.symbolFilter === 'gainers') {
       items.sort((a, b) => b.priceChangePct - a.priceChangePct);
     } else if (state.symbolFilter === 'losers') {
@@ -3432,18 +3527,17 @@
     }
 
     const fragment = document.createDocumentFragment();
-    // Render up to 150 rows smoothly (instant DOM performance)
     const slice = items.slice(0, 150);
     for (const s of slice) {
       const row = document.createElement('div');
       row.className = `symbol-row ${s.symbol === state.symbol ? 'selected' : ''}`;
-      const isFav = state.favorites.has(s.symbol);
+      const isPinned = state.pinnedTabs.includes(s.symbol);
       const chgClass = s.priceChangePct >= 0 ? 'up' : 'down';
       const priceStr = s.lastPrice >= 100 ? s.lastPrice.toFixed(2) : s.lastPrice >= 1 ? s.lastPrice.toFixed(4) : s.lastPrice.toFixed(6);
 
       row.innerHTML = `
         <div class="sym-name-cell">
-          <button class="star-btn ${isFav ? 'fav' : ''}" data-star="${s.symbol}" title="收藏自选">${isFav ? '★' : '☆'}</button>
+          <button class="pin-tab-btn ${isPinned ? 'pinned' : ''}" data-pin="${s.symbol}" title="${isPinned ? '从底部标签栏移除' : '添加到下方快捷标签栏'}">${isPinned ? '✓' : '＋'}</button>
           <span class="sym-base">${s.baseAsset}</span>
           <span class="sym-quote">/USDT</span>
         </div>
@@ -3453,15 +3547,22 @@
       `;
 
       row.addEventListener('click', (e) => {
-        const star = e.target.closest('.star-btn');
-        if (star) {
+        const pinBtn = e.target.closest('.pin-tab-btn');
+        if (pinBtn) {
           e.stopPropagation();
-          const sym = star.dataset.star;
-          if (state.favorites.has(sym)) state.favorites.delete(sym);
-          else state.favorites.add(sym);
-          persistPrefs();
+          const sym = pinBtn.dataset.pin;
+          if (state.pinnedTabs.includes(sym)) {
+            removePinnedTab(sym);
+          } else {
+            addPinnedTab(sym);
+            showToast(`已将 ${getTabDisplayLabel(sym)} 添加到下方标签栏`);
+          }
           renderSymbolList();
           return;
+        }
+        if (state.symbolModalAddMode) {
+          const added = addPinnedTab(s.symbol);
+          if (added) showToast(`已添加 ${getTabDisplayLabel(s.symbol)} 到下方快捷标签`);
         }
         selectSymbol(s.symbol, s.tickSize);
         closeSymbolModal();
@@ -3473,7 +3574,11 @@
     el.symbolListContainer.appendChild(fragment);
   }
 
-  function openSymbolModal() {
+  function openSymbolModal(addToTab = false) {
+    state.symbolModalAddMode = Boolean(addToTab);
+    el.symbolSearchInput.placeholder = state.symbolModalAddMode
+      ? '搜索并点击交易对，直接添加到下方快捷标签栏...'
+      : '搜索全部币安交易对，如 BTC / XAU / ETH / SOL / PEPE...';
     el.symbolModalBackdrop.classList.remove('hidden');
     el.symbolSearchInput.value = '';
     el.symbolSearchInput.focus();
@@ -3482,6 +3587,7 @@
   }
 
   function closeSymbolModal() {
+    state.symbolModalAddMode = false;
     el.symbolModalBackdrop.classList.add('hidden');
   }
 
@@ -3490,7 +3596,7 @@
     state.tickSize = tickSize;
     state.hlines = [];
     el.activeSymbolName.textContent = symbol.endsWith('USDT') ? `${symbol.slice(0, -4)}/USDT` : symbol;
-    el.coreWatchlist.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.sym === symbol));
+    renderPinnedTabs();
     persistPrefs();
     loadMarket();
   }
@@ -3542,7 +3648,7 @@
 
     // Sync active buttons from saved prefs
     el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === state.market));
-    el.coreWatchlist.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.sym === state.symbol));
+    renderPinnedTabs();
     el.calcModeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.mode === state.calcMode));
     el.exceedModeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.exceed === state.exceedMode));
     el.sizingTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.sizing === state.sizingType));
@@ -4082,26 +4188,18 @@
   }
 
   function applyPanelState(nextState, save = true) {
-    state.panelState = nextState;
+    const normalized = nextState === 'hidden' ? 'hidden' : 'expanded';
+    state.panelState = normalized;
     if (!el.riskDock) return;
-    el.riskDock.dataset.state = nextState;
-    if (nextState === 'expanded') {
+    el.riskDock.dataset.state = normalized;
+    if (normalized === 'expanded') {
       el.riskDock.style.width = `${Math.max(276, Math.min(440, state.panelWidth || 312))}px`;
       el.riskPanel.classList.remove('hidden');
-      el.riskMiniBar.classList.add('hidden');
       el.panelResizer.classList.remove('hidden');
       el.panelRestoreFab.classList.add('hidden');
       el.panelToggleBtn.classList.remove('collapsed');
-    } else if (nextState === 'minimized') {
-      el.riskDock.style.width = '54px';
-      el.riskPanel.classList.add('hidden');
-      el.riskMiniBar.classList.remove('hidden');
-      el.panelResizer.classList.add('hidden');
-      el.panelRestoreFab.classList.add('hidden');
-      el.panelToggleBtn.classList.add('collapsed');
     } else {
       el.riskPanel.classList.add('hidden');
-      el.riskMiniBar.classList.add('hidden');
       el.panelResizer.classList.add('hidden');
       el.panelRestoreFab.classList.remove('hidden');
       el.panelToggleBtn.classList.add('collapsed');
@@ -4195,12 +4293,17 @@
     render();
   });
 
-  // Core 1-click Watchlist (BTC / Gold XAU / XAUT / ETH / SOL)
+  // Dynamic Bottom Watchlist Tabs (Click to Switch, × to Delete, Drag to Reorder)
   el.coreWatchlist.addEventListener('click', (e) => {
+    const closeEl = e.target.closest('.tab-close');
+    if (closeEl && closeEl.dataset.removeSym) {
+      e.stopPropagation();
+      removePinnedTab(closeEl.dataset.removeSym);
+      return;
+    }
     const btn = e.target.closest('button');
     if (!btn || !btn.dataset.sym) return;
     const sym = btn.dataset.sym;
-    // XAUUSDT / XAUTUSDT are Futures-only on Binance — auto switch to Futures if currently on Spot
     if ((sym === 'XAUUSDT' || sym === 'XAUTUSDT') && state.market !== 'futures') {
       state.market = 'futures';
       el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === 'futures'));
@@ -4229,8 +4332,8 @@
   });
 
   // Symbol Modal Events
-  el.symbolModalTrigger.addEventListener('click', openSymbolModal);
-  if (el.openMoreSymBtn) el.openMoreSymBtn.addEventListener('click', openSymbolModal);
+  el.symbolModalTrigger.addEventListener('click', () => openSymbolModal(false));
+  if (el.openMoreSymBtn) el.openMoreSymBtn.addEventListener('click', () => openSymbolModal(true));
 
   function openParamPopover(which) {
     if (el.obvParamMenu) el.obvParamMenu.classList.toggle('hidden', which !== 'obv');
@@ -4274,28 +4377,13 @@
     }
   });
 
-  // Right Panel Dock Controls (Expand / Minimize / Hide / Drag-Resize / Tabs / Accordions)
+  // Right Panel Simple Collapse/Expand Toggle
   if (el.panelToggleBtn) {
     el.panelToggleBtn.addEventListener('click', () => {
       applyPanelState(state.panelState === 'expanded' ? 'hidden' : 'expanded');
     });
   }
-  if (el.panelMinBtn) el.panelMinBtn.addEventListener('click', () => applyPanelState('minimized'));
-  if (el.panelHideBtn) el.panelHideBtn.addEventListener('click', () => applyPanelState('hidden'));
   if (el.panelRestoreFab) el.panelRestoreFab.addEventListener('click', () => applyPanelState('expanded'));
-  if (el.miniExpandBtn) el.miniExpandBtn.addEventListener('click', () => applyPanelState('expanded'));
-  if (el.miniHideBtn) el.miniHideBtn.addEventListener('click', () => applyPanelState('hidden'));
-  if (el.miniRiskBox) el.miniRiskBox.addEventListener('click', () => applyPanelState('expanded'));
-  if (el.miniRRBox) el.miniRRBox.addEventListener('click', () => applyPanelState('expanded'));
-  if (el.miniLongBtn) el.miniLongBtn.addEventListener('click', () => createPositionTool('long'));
-  if (el.miniShortBtn) el.miniShortBtn.addEventListener('click', () => createPositionTool('short'));
-  if (el.miniRollBtn) {
-    el.miniRollBtn.addEventListener('click', () => {
-      applyPanelTab('pyramid');
-      applyPanelState('expanded');
-    });
-  }
-  if (el.miniSaveBtn) el.miniSaveBtn.addEventListener('click', saveCurrentPlanToJournal);
 
   if (el.panelTabs) {
     el.panelTabs.addEventListener('click', (e) => {

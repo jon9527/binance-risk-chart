@@ -1103,18 +1103,29 @@ body[data-theme="light"] .mtf-chip.down {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: calc(100% - 260px);
+}
+
+.core-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .core-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
-  padding: 4px 10px;
+  padding: 4px 8px 4px 10px;
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
+  user-select: none;
   transition: all 0.14s;
 }
 
@@ -1137,6 +1148,39 @@ body[data-theme="light"] .mtf-chip.down {
 .core-tab.gold-tab.active {
   background: var(--amber-soft);
   border-color: rgba(240, 185, 11, 0.35);
+}
+
+.core-tab.dragging {
+  opacity: 0.45;
+}
+
+.core-tab.drag-over {
+  border-color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+
+.core-tab:hover .tab-close {
+  opacity: 0.85;
+}
+
+.tab-close:hover {
+  opacity: 1;
+  background: var(--red-soft);
+  color: var(--red);
 }
 
 .tab-add-btn {
@@ -1240,106 +1284,8 @@ body[data-theme="light"] .mtf-chip.down {
   transition: none;
 }
 
-.risk-dock[data-state="minimized"] {
-  width: 54px !important;
-  min-width: 54px !important;
-}
-
 .risk-dock[data-state="hidden"] {
   display: none !important;
-}
-
-/* Minimized Compact Vertical Strip (54px) */
-.risk-minibar {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 8px 5px;
-  gap: 6px;
-}
-
-.mini-ctrl-btn {
-  width: 36px;
-  height: 30px;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.14s, color 0.14s;
-}
-
-.mini-ctrl-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.mini-sep {
-  width: 28px;
-  height: 1px;
-  background: var(--border);
-  margin: 2px 0;
-}
-
-.mini-stat-box {
-  width: 42px;
-  padding: 6px 2px;
-  border-radius: 8px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  cursor: pointer;
-  transition: border-color 0.14s;
-}
-
-.mini-stat-box:hover {
-  border-color: var(--accent);
-}
-
-.mini-stat-box.safe .mini-stat-val { color: var(--green); }
-.mini-stat-box.warn .mini-stat-val { color: var(--amber); }
-.mini-stat-box.danger { border-color: rgba(246, 70, 93, 0.5); background: var(--red-soft); }
-.mini-stat-box.danger .mini-stat-val { color: var(--red); }
-
-.mini-stat-lbl {
-  font-size: 9.5px;
-  color: var(--text-muted);
-}
-
-.mini-stat-val {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.mini-side-btn {
-  width: 36px;
-  height: 30px;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.mini-side-btn.long {
-  background: var(--green-soft);
-  color: var(--green);
-}
-
-.mini-side-btn.short {
-  background: var(--red-soft);
-  color: var(--red);
 }
 
 /* Expanded Right Panel */
@@ -1352,21 +1298,14 @@ body[data-theme="light"] .mtf-chip.down {
 }
 
 .panel-header {
-  height: 40px;
-  min-height: 40px;
+  height: 38px;
+  min-height: 38px;
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-}
-
-.panel-header-left {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
 }
 
 .panel-title {
@@ -1386,31 +1325,6 @@ body[data-theme="light"] .mtf-chip.down {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.panel-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.panel-icon-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background 0.14s, color 0.14s;
-}
-
-.panel-icon-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
 }
 
 /* Pinned Risk Hero Block (FastBull Stock-Info Feel) */
@@ -1613,10 +1527,10 @@ body[data-theme="light"] .mtf-chip.down {
   font-size: 12px;
   font-weight: 700;
   color: var(--text-primary);
+  flex: 1;
 }
 
 .acc-meta {
-  margin-left: auto;
   font-size: 11px;
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -1628,6 +1542,7 @@ body[data-theme="light"] .mtf-chip.down {
   font-size: 12px;
   color: var(--text-muted);
   transition: transform 0.16s ease;
+  flex-shrink: 0;
 }
 
 .accordion:not(.open) .acc-chevron {
@@ -1643,10 +1558,6 @@ body[data-theme="light"] .mtf-chip.down {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.accordion-head > .acc-chevron:first-of-type {
-  margin-left: auto;
 }
 
 .pos-subbox {
@@ -2296,15 +2207,28 @@ body[data-theme="light"] .roll-badge.locked {
   font-family: -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
-.star-btn {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  font-size: 13px;
+.pin-tab-btn {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  border-radius: 4px;
+  padding: 1.5px 6px;
+  font-size: 10px;
+  font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
 }
 
-.star-btn.fav { color: var(--amber); }
+.pin-tab-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pin-tab-btn.pinned {
+  background: var(--accent-soft);
+  border-color: rgba(14, 203, 129, 0.4);
+  color: var(--accent);
+}
 .sym-base { font-weight: 700; color: var(--text-primary); }
 .sym-quote { font-size: 11px; color: var(--text-muted); }
 .sym-chg.up { color: var(--green); }

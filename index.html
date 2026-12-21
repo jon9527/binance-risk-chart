@@ -312,15 +312,10 @@
           <div class="chart-toast" id="chartToast"></div>
         </div>
 
-        <!-- FastBull-Style Bottom Chart Tabs & Quick Order Bar -->
+        <!-- FastBull-Style Bottom Chart Tabs (Dynamic: Add via +, Delete via ×, Drag to Reorder) -->
         <div class="chart-bottom-bar">
-          <div class="core-tabs" id="coreWatchlist">
-            <button class="core-tab active" data-sym="BTCUSDT" title="比特币 (2011至今全历史拼接)">BTC</button>
-            <button class="core-tab gold-tab" data-sym="XAUUSDT" title="币安国际现货黄金 TradFi 永续 (2000至今全历史拼接)">黄金 XAU</button>
-            <button class="core-tab" data-sym="ETHUSDT" title="以太坊">ETH</button>
-            <button class="core-tab" data-sym="SOLUSDT" title="Solana">SOL</button>
-          </div>
-          <button class="tab-add-btn" id="openMoreSymBtn" title="搜索并切换更多币安品种 (快捷键 /)">＋</button>
+          <div class="core-tabs" id="coreWatchlist"></div>
+          <button class="tab-add-btn" id="openMoreSymBtn" title="添加交易对到快捷标签栏">＋</button>
 
           <div class="bottom-bar-spacer"></div>
 
@@ -335,48 +330,13 @@
       <!-- Draggable Resize Splitter (FastBull .drag-line style) -->
       <div class="panel-resizer" id="panelResizer" title="左右拖动调整风控面板宽度"></div>
 
-      <!-- Right Risk & Position Dock (Expanded / Minimized / Hidden) -->
+      <!-- Right Risk & Position Dock (Simple Expand / Collapse) -->
       <aside class="risk-dock" id="riskDock" data-state="expanded">
-        <!-- Minimized Compact Vertical Strip (54px wide) -->
-        <div class="risk-minibar hidden" id="riskMiniBar">
-          <button class="mini-ctrl-btn" id="miniExpandBtn" title="展开完整风控面板">⇤</button>
-          <button class="mini-ctrl-btn" id="miniHideBtn" title="完全隐藏右侧面板">⇥</button>
-          <div class="mini-sep"></div>
-          <div class="mini-stat-box safe" id="miniRiskBox" title="当前止损风险占本金比例（点击展开）">
-            <span class="mini-stat-lbl">风险</span>
-            <b class="mini-stat-val" id="miniRiskPct">--</b>
-          </div>
-          <div class="mini-stat-box" id="miniRRBox" title="当前盈亏比 (TP:SL)（点击展开）">
-            <span class="mini-stat-lbl">R/R</span>
-            <b class="mini-stat-val" id="miniRRVal">--</b>
-          </div>
-          <div class="mini-sep"></div>
-          <button class="mini-side-btn long" id="miniLongBtn" title="新建做多风控框">多</button>
-          <button class="mini-side-btn short" id="miniShortBtn" title="新建做空风控框">空</button>
-          <button class="mini-ctrl-btn" id="miniRollBtn" title="打开金字塔滚仓计划">🔺</button>
-          <button class="mini-ctrl-btn" id="miniSaveBtn" title="记录当前交易计划到日志">📌</button>
-        </div>
-
-        <!-- Full Expanded Panel -->
         <div class="risk-panel" id="riskPanel">
-          <!-- Panel Header with Minimize & Hide Buttons -->
+          <!-- Clean Panel Header -->
           <div class="panel-header">
-            <div class="panel-header-left">
-              <span class="panel-title">风控终端</span>
-              <span class="mode-badge" id="modeBadge">仓位锁定 · 亏损可变</span>
-            </div>
-            <div class="panel-header-actions">
-              <button class="panel-icon-btn" id="panelMinBtn" title="最小化为迷你风控条">
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
-                  <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                </svg>
-              </button>
-              <button class="panel-icon-btn" id="panelHideBtn" title="隐藏右侧面板，全屏看盘 (快捷键 ])">
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
-                  <path d="M5.5 4l4 4-4 4M11.5 3.5v9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </button>
-            </div>
+            <span class="panel-title">风控终端</span>
+            <span class="mode-badge" id="modeBadge">仓位锁定 · 亏损可变</span>
           </div>
 
           <!-- Always-Visible Risk Hero Summary (FastBull Stock-Info Style) -->
@@ -699,7 +659,6 @@
         <div class="modal-tabs" id="symbolFilterTabs">
           <button class="modal-tab active" data-filter="all">全部成交额</button>
           <button class="modal-tab" data-filter="tradfi">🥇 黄金 / TradFi</button>
-          <button class="modal-tab" data-filter="fav">★ 自选</button>
           <button class="modal-tab" data-filter="gainers">涨幅榜</button>
           <button class="modal-tab" data-filter="losers">跌幅榜</button>
         </div>
