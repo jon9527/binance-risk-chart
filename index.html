@@ -65,28 +65,31 @@
 
         <div class="divider"></div>
 
-        <!-- Unified Indicators Popover (replaces 7 cluttered checkboxes) -->
-        <div class="popover-wrap" id="indicatorPopoverWrap">
-          <button class="ghost-btn" id="indicatorMenuBtn" title="配置图表技术指标">
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
-              <path d="M2 12l3.5-4.5 3 2.5L13.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            <span>指标</span>
-            <span class="micro-badge" id="indicatorCountBadge">5</span>
-            <span class="caret-sm">▾</span>
-          </button>
-          <div class="popover-menu hidden" id="indicatorMenuPanel">
-            <div class="popover-title">图表指标开关</div>
-            <label class="pop-check"><input type="checkbox" id="ema21Toggle" checked /><span class="dot" style="background:#e69f00"></span>EMA 21 短期均线</label>
-            <label class="pop-check"><input type="checkbox" id="ema55Toggle" checked /><span class="dot" style="background:#c084fc"></span>EMA 55 中期均线</label>
-            <label class="pop-check"><input type="checkbox" id="ema200Toggle" checked /><span class="dot" style="background:#3b82f6"></span>EMA 200 牛熊分界</label>
-            <div class="pop-sep"></div>
-            <label class="pop-check" title="EMA21/200 金死叉(▲多/▼空) + 收盘连续3根站稳/跌破EMA200先行预警圆点"><input type="checkbox" id="macroSigToggle" checked /><span class="dot" style="background:#38bdf8"></span>趋势信号 (▲多 / ▼空 / ●预警)</label>
-            <label class="pop-check" title="极简 TD 神奇九转（仅标注第 9 / 13 根，不遮挡盘面）"><input type="checkbox" id="td9Toggle" checked /><span class="dot" style="background:#34d399"></span>TD9 神奇九转</label>
-            <label class="pop-check" title="显示前一日最高/最低点虚线 (PDH / PDL)"><input type="checkbox" id="pdhToggle" /><span class="dot" style="background:#fbbf24"></span>昨高低 (PDH / PDL)</label>
-            <label class="pop-check"><input type="checkbox" id="bollToggle" /><span class="dot" style="background:#22d3ee"></span>BOLL 布林带</label>
-          </div>
+        <!-- Direct Inline Indicator Toggle Pills (FastBull Clean Ghost Style) -->
+        <div class="ind-strip" id="indicatorStrip">
+          <label class="ind-chip sig-chip" title="EMA21/200 金死叉(▲多/▼空) + 收盘连续3根站稳/跌破EMA200先行预警圆点">
+            <input type="checkbox" id="macroSigToggle" checked />
+            <span class="ind-dot"></span>
+            <span>趋势信号</span>
+          </label>
+          <label class="ind-chip td9-chip" title="极简 TD 神奇九转（仅标注第 9 / 13 根，不遮挡盘面）">
+            <input type="checkbox" id="td9Toggle" checked />
+            <span class="ind-dot"></span>
+            <span>TD9</span>
+          </label>
+          <label class="ind-chip pdh-chip" title="显示前一日最高/最低点虚线 (PDH / PDL)">
+            <input type="checkbox" id="pdhToggle" />
+            <span class="ind-dot"></span>
+            <span>昨高低</span>
+          </label>
+          <label class="ind-chip boll-chip" title="显示 BOLL 布林带">
+            <input type="checkbox" id="bollToggle" />
+            <span class="ind-dot"></span>
+            <span>BOLL</span>
+          </label>
         </div>
+
+        <div class="divider"></div>
 
         <!-- Candlestick Style Cycle -->
         <button class="ghost-btn" id="candleStyleBtn" title="切换 K 线样式（空心绿涨红跌 / 实心红绿 / 极简黑白）">空心K</button>
@@ -185,9 +188,21 @@
               <span class="ohlc-hist-badge" id="historySpanBadge"></span>
             </div>
             <div class="ohlc-subrow">
-              <span class="ohlc-ema ema21-text" id="legendEma21"></span>
-              <span class="ohlc-ema ema55-text" id="legendEma55"></span>
-              <span class="ohlc-ema ema200-text" id="legendEma200"></span>
+              <label class="ema-legend-chip ema21-text" title="点击显示 / 隐藏 EMA 21 短期均线">
+                <input type="checkbox" id="ema21Toggle" checked />
+                <span class="ema-dot"></span>
+                <span id="legendEma21">EMA21</span>
+              </label>
+              <label class="ema-legend-chip ema55-text" title="点击显示 / 隐藏 EMA 55 中期均线">
+                <input type="checkbox" id="ema55Toggle" checked />
+                <span class="ema-dot"></span>
+                <span id="legendEma55">EMA55</span>
+              </label>
+              <label class="ema-legend-chip ema200-text" title="点击显示 / 隐藏 EMA 200 牛熊分界">
+                <input type="checkbox" id="ema200Toggle" checked />
+                <span class="ema-dot"></span>
+                <span id="legendEma200">EMA200</span>
+              </label>
               <span class="ohlc-ema boll-text" id="legendBoll"></span>
             </div>
           </div>

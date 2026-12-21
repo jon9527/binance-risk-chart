@@ -2884,9 +2884,9 @@
     const e200 = state.ema200[idx];
     const bUp = state.boll.up[idx];
     const bDn = state.boll.dn[idx];
-    el.legendEma21.textContent = state.showEma[21] && e21 ? `EMA21 ${fmtPrice(e21)}` : '';
-    el.legendEma55.textContent = state.showEma[55] && e55 ? `EMA55 ${fmtPrice(e55)}` : '';
-    el.legendEma200.textContent = state.showEma[200] && e200 ? `EMA200 ${fmtPrice(e200)}` : '';
+    el.legendEma21.textContent = state.showEma[21] && e21 ? `EMA21 ${fmtPrice(e21)}` : 'EMA21';
+    el.legendEma55.textContent = state.showEma[55] && e55 ? `EMA55 ${fmtPrice(e55)}` : 'EMA55';
+    el.legendEma200.textContent = state.showEma[200] && e200 ? `EMA200 ${fmtPrice(e200)}` : 'EMA200';
     el.legendBoll.textContent = state.showBoll && bUp && bDn ? `BOLL ${fmtPrice(bUp)} / ${fmtPrice(bDn)}` : '';
   }
 
