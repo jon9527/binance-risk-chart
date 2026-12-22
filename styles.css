@@ -1772,6 +1772,30 @@ body[data-theme="light"] .mtf-chip.down {
   font-weight: 600;
 }
 
+.link-sync-btn {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 4px;
+  padding: 0.5px 4.5px;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.4;
+  transition: all 0.14s;
+}
+
+.link-sync-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-light);
+}
+
+.link-sync-btn.active {
+  background: var(--accent-soft);
+  border-color: rgba(14, 203, 129, 0.45);
+  color: var(--accent);
+}
+
 .field input {
   width: 100%;
   background: var(--bg-input);

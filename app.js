@@ -134,6 +134,7 @@
     exceedMode: saved.exceedMode || 'warn', // 'warn' | 'clamp'
     sizingType: saved.sizingType || 'margin', // 'margin' | 'notional' | 'qty'
     accountBalance: saved.accountBalance || 1000,
+    syncBalanceToPos: saved.syncBalanceToPos !== undefined ? Boolean(saved.syncBalanceToPos) : true,
     riskLimitPct: saved.riskLimitPct || 5,
     margin: saved.margin || 100,
     leverage: saved.leverage || 10,
@@ -161,6 +162,7 @@
     if (market === 'us') {
       return {
         accountBalance: 1000,
+        syncBalanceToPos: true,
         calcMode: 'fixed_position',
         exceedMode: 'warn',
         sizingType: 'notional',
@@ -177,6 +179,7 @@
     if (market === 'spot') {
       return {
         accountBalance: 1000,
+        syncBalanceToPos: true,
         calcMode: 'fixed_position',
         exceedMode: 'warn',
         sizingType: 'notional',
@@ -192,6 +195,7 @@
     }
     return {
       accountBalance: 1000,
+      syncBalanceToPos: true,
       calcMode: 'fixed_position',
       exceedMode: 'warn',
       sizingType: 'margin',
@@ -363,6 +367,7 @@
     symbolProfiles[key] = {
       updatedAt: Date.now(),
       accountBalance: state.accountBalance,
+      syncBalanceToPos: Boolean(state.syncBalanceToPos),
       calcMode: state.calcMode,
       exceedMode: state.exceedMode,
       sizingType: state.sizingType,
@@ -401,6 +406,7 @@
       state.accountBalance = Number.isFinite(Number(src.accountBalance)) && Number(src.accountBalance) > 0
         ? Number(src.accountBalance)
         : def.accountBalance;
+      state.syncBalanceToPos = src.syncBalanceToPos !== undefined ? Boolean(src.syncBalanceToPos) : true;
       state.calcMode = src.calcMode || def.calcMode;
       state.exceedMode = src.exceedMode || def.exceedMode;
       state.sizingType = src.sizingType || def.sizingType;
@@ -633,6 +639,7 @@
     calcModeGroup: document.getElementById('calcModeGroup'),
     modeBadge: document.getElementById('modeBadge'),
     accountBalance: document.getElementById('accountBalance'),
+    syncBalPosBtn: document.getElementById('syncBalPosBtn'),
     riskLimitPct: document.getElementById('riskLimitPct'),
     maxRiskUsdtLabel: document.getElementById('maxRiskUsdtLabel'),
     riskQuickPills: document.getElementById('riskQuickPills'),
@@ -4455,6 +4462,10 @@
   // ---------------- Panel UI Sync ----------------
   function syncInputsFromState() {
     el.accountBalance.value = state.accountBalance;
+    if (el.syncBalPosBtn) {
+      el.syncBalPosBtn.classList.toggle('active', Boolean(state.syncBalanceToPos));
+      el.syncBalPosBtn.textContent = state.syncBalanceToPos ? '🔗 同仓位' : '独立本金';
+    }
     el.riskLimitPct.value = state.riskLimitPct;
     el.marginInput.value = state.margin;
     el.leverageInput.value = state.leverage;
@@ -5725,16 +5736,71 @@
     });
   }
 
-  onNumericInput(el.accountBalance, 'accountBalance');
+  function syncBalanceFromPosition() {
+    if (!state.syncBalanceToPos) return;
+    let posVal = state.notional;
+    if (state.sizingType === 'margin') {
+      posVal = (Number(state.margin) || 0) * Math.max(1, state.market === 'futures' ? (Number(state.leverage) || 1) : 1);
+    } else if (state.sizingType === 'qty') {
+      const refPrice = state.tool ? state.tool.entry : (state.candles.length ? state.candles[state.candles.length - 1].close : 0);
+      posVal = (Number(state.fixedQty) || 0) * refPrice;
+    }
+    if (posVal > 0 && Number.isFinite(posVal)) {
+      state.accountBalance = Number(posVal.toFixed(2));
+      if (document.activeElement !== el.accountBalance) {
+        el.accountBalance.value = state.accountBalance;
+      }
+    }
+  }
+
+  function syncPositionFromBalance(val) {
+    if (!state.syncBalanceToPos || !(val > 0)) return;
+    const lev = Math.max(1, state.market === 'futures' ? (Number(state.leverage) || 1) : 1);
+    state.notional = Number(val.toFixed(2));
+    state.margin = Number((val / lev).toFixed(2));
+    const refPrice = state.tool ? state.tool.entry : (state.candles.length ? state.candles[state.candles.length - 1].close : 0);
+    if (refPrice > 0) state.fixedQty = Number((val / refPrice).toFixed(6));
+    if (document.activeElement !== el.notionalInput) el.notionalInput.value = state.notional;
+    if (document.activeElement !== el.marginInput) el.marginInput.value = state.margin;
+    if (document.activeElement !== el.qtyInput) el.qtyInput.value = state.fixedQty;
+  }
+
+  if (el.syncBalPosBtn) {
+    el.syncBalPosBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      state.syncBalanceToPos = !state.syncBalanceToPos;
+      if (state.syncBalanceToPos) {
+        syncBalanceFromPosition();
+        showToast('🔗 已绑定：总本金与开仓价值同步，风险 % 按当前开仓价值计算');
+      } else {
+        showToast('已解绑：总本金与开仓价值独立计算');
+      }
+      syncInputsFromState();
+      persistPrefs();
+      updatePanelUI();
+      render();
+    });
+  }
+
+  onNumericInput(el.accountBalance, 'accountBalance', (val) => {
+    syncPositionFromBalance(val);
+  });
   onNumericInput(el.riskLimitPct, 'riskLimitPct', (val) => {
     el.riskQuickPills.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.risk) === val));
   });
-  onNumericInput(el.marginInput, 'margin');
+  onNumericInput(el.marginInput, 'margin', () => {
+    syncBalanceFromPosition();
+  });
   onNumericInput(el.leverageInput, 'leverage', (val) => {
     el.levQuickPills.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.lev) === val));
+    syncBalanceFromPosition();
   });
-  onNumericInput(el.notionalInput, 'notional');
-  onNumericInput(el.qtyInput, 'fixedQty');
+  onNumericInput(el.notionalInput, 'notional', () => {
+    syncBalanceFromPosition();
+  });
+  onNumericInput(el.qtyInput, 'fixedQty', () => {
+    syncBalanceFromPosition();
+  });
   onNumericInput(el.feeRateInput, 'feeRatePct');
 
   el.riskQuickPills.addEventListener('click', (e) => {
@@ -5757,6 +5823,7 @@
     state.leverage = Number(btn.dataset.lev);
     el.leverageInput.value = state.leverage;
     el.levQuickPills.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+    syncBalanceFromPosition();
     persistPrefs();
     updatePanelUI();
     render();
