@@ -354,9 +354,14 @@
             <span class="fab-risk" id="fabRiskText">风控</span>
           </button>
 
-          <!-- Bottom-Right Scale Controls: Conditional Restore Tool Pill + Auto & Log -->
+          <!-- Bottom-Right Scale Controls: Conditional Eye Restore Icon + Auto & Log -->
           <div class="axis-controls" id="axisControls">
-            <button class="axis-btn tool-restore-pill hidden" id="toolRestorePill" title="点击恢复显示风控框 (快捷键 H)">👁 显示风控框</button>
+            <button class="axis-btn tool-restore-pill hidden" id="toolRestorePill" title="点击恢复显示风控框 (快捷键 H)" aria-label="显示风控框">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none">
+                <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                <circle cx="10" cy="10" r="2.2" stroke="currentColor" stroke-width="1.6"/>
+              </svg>
+            </button>
             <button class="axis-btn active" id="autoScaleBtn" title="自动适应价格高度（关闭后可自由上下拖动图表）">自动</button>
             <button class="axis-btn" id="logScaleBtn" title="切换对数坐标 (Logarithmic Scale)">对数</button>
           </div>
