@@ -5217,6 +5217,9 @@
         ? '风控框已锁定（点击解锁拖动，快捷键 L）'
         : '锁定风控框位置，防误触拖动 (快捷键 L)';
     }
+    if (el.clearToolBtn) {
+      el.clearToolBtn.classList.toggle('hidden', !hasTool);
+    }
     if (el.toolRestorePill) {
       el.toolRestorePill.classList.toggle('hidden', !hasTool);
       el.toolRestorePill.classList.toggle('active', hasTool && !isEffectivelyHidden);
@@ -6008,6 +6011,7 @@
       saveCurrentSymbolProfile(true);
       updatePanelUI();
       render();
+      showToast('已删除当前风控框');
     });
   }
   if (el.toolLockBtn) el.toolLockBtn.addEventListener('click', toggleToolLock);
