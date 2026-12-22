@@ -160,6 +160,7 @@
   function getDefaultProfileForMarket(market) {
     if (market === 'us') {
       return {
+        accountBalance: 1000,
         calcMode: 'fixed_position',
         exceedMode: 'warn',
         sizingType: 'notional',
@@ -175,6 +176,7 @@
     }
     if (market === 'spot') {
       return {
+        accountBalance: 1000,
         calcMode: 'fixed_position',
         exceedMode: 'warn',
         sizingType: 'notional',
@@ -189,6 +191,7 @@
       };
     }
     return {
+      accountBalance: 1000,
       calcMode: 'fixed_position',
       exceedMode: 'warn',
       sizingType: 'margin',
@@ -359,6 +362,7 @@
     const candlesMatch = state.candles.length > 0 && state.candlesSymbolKey === key;
     symbolProfiles[key] = {
       updatedAt: Date.now(),
+      accountBalance: state.accountBalance,
       calcMode: state.calcMode,
       exceedMode: state.exceedMode,
       sizingType: state.sizingType,
@@ -384,7 +388,7 @@
   function updateProfileBadge() {
     if (!el.activeProfileBadge) return;
     el.activeProfileBadge.textContent = `${getTabDisplayLabel(state.symbol)} 独立配置`;
-    el.activeProfileBadge.title = `${state.symbol} 的仓位、杠杆、风控框与画线已独立自动保存，切换品种互不覆盖`;
+    el.activeProfileBadge.title = `${state.symbol} 的总本金、仓位、杠杆、风控框与画线均已独立自动保存，切换品种互不覆盖`;
   }
 
   function applySymbolProfileSettings(market, symbol) {
@@ -394,6 +398,9 @@
       const prof = symbolProfiles[key];
       const def = getDefaultProfileForMarket(market);
       const src = prof || def;
+      state.accountBalance = Number.isFinite(Number(src.accountBalance)) && Number(src.accountBalance) > 0
+        ? Number(src.accountBalance)
+        : def.accountBalance;
       state.calcMode = src.calcMode || def.calcMode;
       state.exceedMode = src.exceedMode || def.exceedMode;
       state.sizingType = src.sizingType || def.sizingType;
