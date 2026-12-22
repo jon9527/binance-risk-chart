@@ -642,6 +642,7 @@
     railFitBtn: document.getElementById('railFitBtn'),
     railUndoBtn: document.getElementById('railUndoBtn'),
     railClearLinesBtn: document.getElementById('railClearLinesBtn'),
+    toolLockBtn: document.getElementById('toolLockBtn'),
     toolRestorePill: document.getElementById('toolRestorePill'),
     toolCtxMenu: document.getElementById('toolCtxMenu'),
     ctxFlipBtn: document.getElementById('ctxFlipBtn'),
@@ -2008,11 +2009,6 @@
 
     if (hasVisibleTool && state.toolLayer !== 'behind') {
       drawPositionTool(plotW, plotH, metrics);
-    }
-    if (hasVisibleTool) {
-      drawToolQuickActions(plotW, plotH);
-    } else {
-      state._toolActionRects = null;
     }
 
     // Main-chart Crosshair horizontal line
@@ -3676,93 +3672,6 @@
       drawHandle(ctx, leftX, ySl, activeHandle === 'sl');
       drawHandle(ctx, rightX, yEntry, activeHandle === 'right');
     }
-
-    // Save exact anchor geometry for the sleek on-box [Lock/Unlock | Eye] quick action pill
-    const topY = Math.min(yTp, ySl);
-    const bottomY = Math.max(yTp, ySl);
-    state._toolActionAnchor = { leftX, rightX, barRightX, topY, bottomY };
-  }
-
-  function drawToolQuickActions(plotW, plotH) {
-    const anc = state._toolActionAnchor;
-    if (!state.tool || !anc) {
-      state._toolActionRects = null;
-      return;
-    }
-    const isLight = state.chartTheme === 'light';
-    const locked = Boolean(state.tool.locked);
-    const pillW = 24;
-    const pillH = 20;
-    const pillX = Math.max(6, Math.min(plotW - pillW - 6, Math.max(anc.leftX, anc.barRightX - pillW)));
-    const pillY = anc.topY >= 56 ? anc.topY - pillH - 14 : Math.min(plotH - pillH - 6, anc.bottomY + 14);
-
-    state._toolActionRects = {
-      lock: { x: pillX, y: pillY, w: pillW, h: pillH },
-    };
-
-    const hoverLock = state.hoverToolAction === 'lock';
-
-    ctx.save();
-    // Sleek single-icon Lock/Unlock micro-button on box corner
-    drawRoundRect(ctx, pillX, pillY, pillW, pillH, 6);
-    ctx.fillStyle = locked
-      ? (hoverLock
-          ? (isLight ? 'rgba(254, 243, 199, 0.98)' : 'rgba(58, 40, 12, 0.96)')
-          : (isLight ? 'rgba(254, 243, 199, 0.94)' : 'rgba(42, 30, 11, 0.94)'))
-      : (hoverLock
-          ? (isLight ? 'rgba(241, 245, 249, 0.98)' : 'rgba(30, 41, 59, 0.96)')
-          : (isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(18, 24, 36, 0.90)'));
-    ctx.fill();
-    ctx.strokeStyle = locked
-      ? (isLight ? 'rgba(217, 119, 6, 0.65)' : 'rgba(245, 158, 11, 0.65)')
-      : (hoverLock
-          ? (isLight ? 'rgba(100, 116, 139, 0.55)' : 'rgba(148, 163, 184, 0.52)')
-          : (isLight ? 'rgba(100, 116, 139, 0.32)' : 'rgba(148, 163, 184, 0.26)'));
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Crisp Vector Padlock Icon
-    const lx = pillX + pillW / 2;
-    const ly = pillY + pillH / 2;
-    const lockCol = locked
-      ? (isLight ? '#d97706' : '#fbbf24')
-      : hoverLock
-        ? (isLight ? '#0f172a' : '#f8fafc')
-        : (isLight ? '#64748b' : '#94a3b8');
-    ctx.strokeStyle = lockCol;
-    ctx.fillStyle = lockCol;
-    ctx.lineWidth = 1.35;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    drawRoundRect(ctx, lx - 4.2, ly - 0.5, 8.4, 6.2, 1.5);
-    if (locked) {
-      ctx.fill();
-    } else {
-      ctx.stroke();
-    }
-    ctx.beginPath();
-    if (locked) {
-      ctx.arc(lx, ly - 2.3, 2.7, Math.PI, 0, false);
-      ctx.moveTo(lx - 2.7, ly - 2.3);
-      ctx.lineTo(lx - 2.7, ly - 0.5);
-      ctx.moveTo(lx + 2.7, ly - 2.3);
-      ctx.lineTo(lx + 2.7, ly - 0.5);
-    } else {
-      ctx.arc(lx + 1.2, ly - 3.3, 2.6, Math.PI * 1.08, Math.PI * 0.05, false);
-      ctx.moveTo(lx - 1.3, ly - 3.3);
-      ctx.lineTo(lx - 1.3, ly - 0.5);
-    }
-    ctx.stroke();
-
-    ctx.restore();
-  }
-
-  function hitTestToolAction(mx, my) {
-    const rects = state._toolActionRects;
-    if (!rects || !rects.lock) return null;
-    const r = rects.lock;
-    if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) return 'lock';
-    return null;
   }
 
   // ---------------- Hit Testing ----------------
@@ -3962,16 +3871,6 @@
     }
 
     if (y <= plotH) {
-      const toolAct = hitTestToolAction(x, y);
-      if (toolAct === 'lock') {
-        toggleToolLock();
-        return;
-      }
-      if (toolAct === 'hide') {
-        toggleToolHidden();
-        return;
-      }
-
       const hitDraw = hitTestDrawing(x, y, plotW, plotH);
       if (hitDraw) {
         state.drag = {
@@ -4091,11 +3990,7 @@
       }
 
       const overSubTitle = subPanes.some((p) => y >= p.top && y <= p.top + 22 && x >= 6 && x <= 260);
-      const toolAct = y <= plotH ? hitTestToolAction(x, y) : null;
-      state.hoverToolAction = toolAct;
-      if (toolAct) {
-        canvas.style.cursor = 'pointer';
-      } else if (overSubTitle) {
+      if (overSubTitle) {
         canvas.style.cursor = 'pointer';
       } else if (x > plotW && y < plotH) {
         canvas.style.cursor = 'ns-resize';
@@ -5315,6 +5210,13 @@
     const hiddenByTf = hasTool && !hiddenByManual && !isToolVisibleInCurrentInterval();
     const isEffectivelyHidden = hasTool && (hiddenByManual || hiddenByTf);
 
+    if (el.toolLockBtn) {
+      el.toolLockBtn.classList.toggle('hidden', !hasTool);
+      el.toolLockBtn.classList.toggle('locked', locked);
+      el.toolLockBtn.title = locked
+        ? '风控框已锁定（点击解锁拖动，快捷键 L）'
+        : '锁定风控框位置，防误触拖动 (快捷键 L)';
+    }
     if (el.toolRestorePill) {
       el.toolRestorePill.classList.toggle('hidden', !hasTool);
       el.toolRestorePill.classList.toggle('active', hasTool && !isEffectivelyHidden);
@@ -6108,6 +6010,7 @@
       render();
     });
   }
+  if (el.toolLockBtn) el.toolLockBtn.addEventListener('click', toggleToolLock);
   if (el.toolRestorePill) el.toolRestorePill.addEventListener('click', toggleToolHidden);
   if (el.toolCtxMenu) el.toolCtxMenu.addEventListener('click', (e) => e.stopPropagation());
   if (el.ctxFlipBtn) {

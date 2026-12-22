@@ -210,6 +210,8 @@
               </div>
             </div>
           </div>
+          <div class="divider"></div>
+          <button class="ghost-btn compact-bar-btn topbar-candle-btn" id="candleStyleBtn" title="切换 K 线样式（空心绿涨红跌 / 实心红绿 / 极简黑白）">空心K</button>
         </div>
       </div>
 
@@ -354,18 +356,8 @@
             <span class="fab-risk" id="fabRiskText">风控</span>
           </button>
 
-          <!-- Bottom-Right Scale Controls: Fixed Eye Visibility Toggle + Auto & Log -->
+          <!-- Bottom-Right Scale Controls: Auto & Log -->
           <div class="axis-controls" id="axisControls">
-            <button class="axis-btn tool-eye-btn active hidden" id="toolRestorePill" title="隐藏 / 显示风控框，原位秒切纯 K 线 (快捷键 H)" aria-label="切换显示风控框">
-              <svg class="eye-open-svg" viewBox="0 0 20 20" width="14" height="14" fill="none">
-                <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>
-                <circle cx="10" cy="10" r="2.2" stroke="currentColor" stroke-width="1.55"/>
-              </svg>
-              <svg class="eye-off-svg" viewBox="0 0 20 20" width="14" height="14" fill="none">
-                <path d="M3 3l14 14" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
-                <path d="M8.5 5.2A7.7 7.7 0 0110 5c4.7 0 7.5 5 7.5 5a13 13 0 01-2.5 3.1M11.6 14.8A7.7 7.7 0 0110 15c-4.7 0-7.5-5-7.5-5a13 13 0 012.7-3.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </button>
             <button class="axis-btn active" id="autoScaleBtn" title="自动适应价格高度（关闭后可自由上下拖动图表）">自动</button>
             <button class="axis-btn" id="logScaleBtn" title="切换对数坐标 (Logarithmic Scale)">对数</button>
           </div>
@@ -435,7 +427,26 @@
               <span class="ind-dot"></span>
               <span>盘前盘后</span>
             </label>
-            <button class="ghost-btn compact-bar-btn" id="candleStyleBtn" title="切换 K 线样式（空心绿涨红跌 / 实心红绿 / 极简黑白）">空心K</button>
+            <button class="ghost-btn bar-icon-btn tool-lock-btn hidden" id="toolLockBtn" title="锁定 / 解锁风控框位置，防误触拖动 (快捷键 L)" aria-label="锁定风控框">
+              <svg class="lock-open-svg" viewBox="0 0 20 20" width="14" height="14" fill="none">
+                <rect x="4.5" y="9" width="11" height="8" rx="1.8" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M7.5 9V6.4a2.8 2.8 0 015.3-1.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+              <svg class="lock-closed-svg" viewBox="0 0 20 20" width="14" height="14" fill="none">
+                <rect x="4.5" y="9" width="11" height="8" rx="1.8" fill="currentColor" stroke="currentColor" stroke-width="1.3"/>
+                <path d="M7 9V6.5a3 3 0 016 0V9" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <button class="ghost-btn bar-icon-btn tool-eye-btn active hidden" id="toolRestorePill" title="隐藏 / 显示风控框，原位秒切纯 K 线 (快捷键 H)" aria-label="切换显示风控框">
+              <svg class="eye-open-svg" viewBox="0 0 20 20" width="14" height="14" fill="none">
+                <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>
+                <circle cx="10" cy="10" r="2.2" stroke="currentColor" stroke-width="1.55"/>
+              </svg>
+              <svg class="eye-off-svg" viewBox="0 0 20 20" width="14" height="14" fill="none">
+                <path d="M3 3l14 14" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+                <path d="M8.5 5.2A7.7 7.7 0 0110 5c4.7 0 7.5 5 7.5 5a13 13 0 01-2.5 3.1M11.6 14.8A7.7 7.7 0 0110 15c-4.7 0-7.5-5-7.5-5a13 13 0 012.7-3.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
             <button class="action-btn btn-long" id="createLongBtn" title="在当前价格放置做多风控框">+ 做多 Long</button>
             <button class="action-btn btn-short" id="createShortBtn" title="在当前价格放置做空风控框">+ 做空 Short</button>
           </div>
