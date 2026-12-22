@@ -397,9 +397,12 @@
       <!-- Right Risk & Position Dock (Simple Expand / Collapse) -->
       <aside class="risk-dock" id="riskDock" data-state="expanded">
         <div class="risk-panel" id="riskPanel">
-          <!-- Clean Panel Header -->
+          <!-- Clean Panel Header with Per-Symbol Independent Config Indicator -->
           <div class="panel-header">
-            <span class="panel-title">风控终端</span>
+            <div class="panel-title-wrap">
+              <span class="panel-title">风控终端</span>
+              <span class="sym-profile-pill" id="activeProfileBadge" title="当前品种仓位、杠杆、风控框与画线均已独立自动保存">BTC 独立配置</span>
+            </div>
             <span class="mode-badge" id="modeBadge">仓位锁定 · 亏损可变</span>
           </div>
 

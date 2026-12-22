@@ -14,6 +14,7 @@
   const feed = new window.BinanceFeed();
 
   const STORAGE_KEY = 'riskchart_pro_prefs_v2';
+  const PROFILES_KEY = 'riskchart_symbol_profiles_v1';
 
   function loadSavedPrefs() {
     try {
@@ -23,7 +24,19 @@
     }
   }
 
+  function loadSavedProfiles() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(PROFILES_KEY) || '{}');
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
   const saved = loadSavedPrefs();
+  let symbolProfiles = loadSavedProfiles();
+  let isHydratingSymbol = false;
+  let vpsProfileSyncTimer = null;
 
   // ---------------- State ----------------
   const state = {
@@ -140,7 +153,331 @@
     drag: null,
   };
 
-  function persistPrefs() {
+  function getProfileKey(market = state.market, symbol = state.symbol) {
+    return `${market}:${symbol}`;
+  }
+
+  function getDefaultProfileForMarket(market) {
+    if (market === 'us') {
+      return {
+        calcMode: 'fixed_position',
+        exceedMode: 'warn',
+        sizingType: 'notional',
+        riskLimitPct: 5,
+        margin: 1000,
+        leverage: 1,
+        notional: 1000,
+        fixedQty: 1,
+        includeFee: false,
+        feeRatePct: 0.05,
+        pyrRatio: '5:3:2',
+      };
+    }
+    if (market === 'spot') {
+      return {
+        calcMode: 'fixed_position',
+        exceedMode: 'warn',
+        sizingType: 'notional',
+        riskLimitPct: 5,
+        margin: 1000,
+        leverage: 1,
+        notional: 1000,
+        fixedQty: 0.01,
+        includeFee: false,
+        feeRatePct: 0.1,
+        pyrRatio: '5:3:2',
+      };
+    }
+    return {
+      calcMode: 'fixed_position',
+      exceedMode: 'warn',
+      sizingType: 'margin',
+      riskLimitPct: 5,
+      margin: 100,
+      leverage: 10,
+      notional: 1000,
+      fixedQty: 0.011,
+      includeFee: false,
+      feeRatePct: 0.05,
+      pyrRatio: '5:3:2',
+    };
+  }
+
+  function idxToTimeMs(idx) {
+    const n = state.candles.length;
+    if (!n) return Date.now();
+    const stepMs = window.BinanceIntervalMs(state.interval);
+    if (idx <= 0) return state.candles[0].time + idx * stepMs;
+    if (idx >= n - 1) return state.candles[n - 1].time + (idx - (n - 1)) * stepMs;
+    const i0 = Math.floor(idx);
+    const frac = idx - i0;
+    const c0 = state.candles[i0];
+    const c1 = state.candles[Math.min(n - 1, i0 + 1)];
+    return c0.time + frac * (c1.time - c0.time);
+  }
+
+  function timeMsToIdx(tMs) {
+    const n = state.candles.length;
+    if (!n) return 0;
+    const stepMs = window.BinanceIntervalMs(state.interval);
+    if (tMs <= state.candles[0].time) {
+      return (tMs - state.candles[0].time) / stepMs;
+    }
+    if (tMs >= state.candles[n - 1].time) {
+      return (n - 1) + (tMs - state.candles[n - 1].time) / stepMs;
+    }
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (state.candles[mid].time <= tMs) lo = mid;
+      else hi = mid;
+    }
+    const span = Math.max(1, state.candles[hi].time - state.candles[lo].time);
+    return lo + (tMs - state.candles[lo].time) / span;
+  }
+
+  function serializeTool(tool) {
+    if (!tool || !Number.isFinite(tool.entry) || !Number.isFinite(tool.tp) || !Number.isFinite(tool.sl)) {
+      return null;
+    }
+    const lastIdx = Math.max(0, state.candles.length - 1);
+    const isFuture = !state.candles.length || tool.startIdx >= lastIdx - 2;
+    return {
+      side: tool.side,
+      entry: tool.entry,
+      tp: tool.tp,
+      sl: tool.sl,
+      isFuture,
+      offsetStart: Math.max(-20, Math.min(80, tool.startIdx - lastIdx)),
+      offsetEnd: Math.max(6, Math.min(160, tool.endIdx - lastIdx)),
+      startTime: idxToTimeMs(tool.startIdx),
+      endTime: idxToTimeMs(tool.endIdx),
+    };
+  }
+
+  function hydrateTool(savedTool) {
+    if (!savedTool || !state.candles.length) return null;
+    if (!Number.isFinite(savedTool.entry) || !Number.isFinite(savedTool.tp) || !Number.isFinite(savedTool.sl)) {
+      return null;
+    }
+    const lastIdx = state.candles.length - 1;
+    let startIdx;
+    let endIdx;
+    if (savedTool.isFuture || !savedTool.startTime) {
+      startIdx = lastIdx + (Number.isFinite(savedTool.offsetStart) ? savedTool.offsetStart : 8);
+      endIdx = lastIdx + (Number.isFinite(savedTool.offsetEnd) ? savedTool.offsetEnd : 50);
+    } else {
+      startIdx = timeMsToIdx(savedTool.startTime);
+      endIdx = timeMsToIdx(savedTool.endTime);
+      if (endIdx - startIdx < 6) endIdx = startIdx + 36;
+    }
+    const hydrated = {
+      side: savedTool.side === 'short' ? 'short' : 'long',
+      entry: savedTool.entry,
+      tp: savedTool.tp,
+      sl: savedTool.sl,
+      startIdx,
+      endIdx,
+    };
+    hydrated.shot2 = defaultShot2ForTool(hydrated);
+    return hydrated;
+  }
+
+  function serializeDrawings(drawings) {
+    if (!Array.isArray(drawings)) return [];
+    return drawings.map((d) => {
+      if (d.type === 'text') {
+        return {
+          id: d.id,
+          type: 'text',
+          t: idxToTimeMs(d.idx),
+          price: d.price,
+          text: d.text,
+          color: d.color,
+        };
+      }
+      return {
+        id: d.id,
+        type: d.type,
+        t1: idxToTimeMs(d.idx1),
+        p1: d.p1,
+        t2: idxToTimeMs(d.idx2),
+        p2: d.p2,
+        color: d.color,
+      };
+    });
+  }
+
+  function hydrateDrawings(savedList) {
+    if (!Array.isArray(savedList) || !state.candles.length) return [];
+    return savedList
+      .map((d) => {
+        if (!d || !d.type) return null;
+        if (d.type === 'text') {
+          return {
+            id: d.id || Date.now() + Math.random(),
+            type: 'text',
+            idx: timeMsToIdx(d.t || Date.now()),
+            price: d.price,
+            text: d.text || '',
+            color: d.color,
+          };
+        }
+        return {
+          id: d.id || Date.now() + Math.random(),
+          type: d.type,
+          idx1: timeMsToIdx(d.t1 || Date.now()),
+          p1: d.p1,
+          idx2: timeMsToIdx(d.t2 || Date.now()),
+          p2: d.p2,
+          color: d.color,
+        };
+      })
+      .filter(Boolean);
+  }
+
+  function flushProfilesToVps(keyToSync) {
+    if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+    clearTimeout(vpsProfileSyncTimer);
+    vpsProfileSyncTimer = setTimeout(() => {
+      const payload = keyToSync && symbolProfiles[keyToSync]
+        ? { [keyToSync]: symbolProfiles[keyToSync] }
+        : symbolProfiles;
+      fetch('/api/profiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profiles: payload }),
+      }).catch(() => {});
+    }, 700);
+  }
+
+  function saveCurrentSymbolProfile(markToolCustom = false) {
+    if (isHydratingSymbol) return;
+    const key = getProfileKey();
+    const prev = symbolProfiles[key] || {};
+    const candlesMatch = state.candles.length > 0 && state.candlesSymbolKey === key;
+    symbolProfiles[key] = {
+      updatedAt: Date.now(),
+      calcMode: state.calcMode,
+      exceedMode: state.exceedMode,
+      sizingType: state.sizingType,
+      riskLimitPct: state.riskLimitPct,
+      margin: state.margin,
+      leverage: state.leverage,
+      notional: state.notional,
+      fixedQty: state.fixedQty,
+      includeFee: state.includeFee,
+      feeRatePct: state.feeRatePct,
+      pyrRatio: state.pyrRatio,
+      hasCustomTool: markToolCustom ? true : Boolean(prev.hasCustomTool || (candlesMatch && state.tool)),
+      tool: candlesMatch ? serializeTool(state.tool) : (prev.tool ?? null),
+      hlines: state.hlines.map((h) => ({ id: h.id, price: h.price })),
+      drawings: candlesMatch ? serializeDrawings(state.drawings) : (prev.drawings || []),
+    };
+    try {
+      localStorage.setItem(PROFILES_KEY, JSON.stringify(symbolProfiles));
+    } catch (_) {}
+    flushProfilesToVps(key);
+  }
+
+  function updateProfileBadge() {
+    if (!el.activeProfileBadge) return;
+    el.activeProfileBadge.textContent = `${getTabDisplayLabel(state.symbol)} 独立配置`;
+    el.activeProfileBadge.title = `${state.symbol} 的仓位、杠杆、风控框与画线已独立自动保存，切换品种互不覆盖`;
+  }
+
+  function applySymbolProfileSettings(market, symbol) {
+    isHydratingSymbol = true;
+    try {
+      const key = getProfileKey(market, symbol);
+      const prof = symbolProfiles[key];
+      const def = getDefaultProfileForMarket(market);
+      const src = prof || def;
+      state.calcMode = src.calcMode || def.calcMode;
+      state.exceedMode = src.exceedMode || def.exceedMode;
+      state.sizingType = src.sizingType || def.sizingType;
+      state.riskLimitPct = Number.isFinite(Number(src.riskLimitPct)) ? Number(src.riskLimitPct) : def.riskLimitPct;
+      state.margin = Number.isFinite(Number(src.margin)) ? Number(src.margin) : def.margin;
+      state.leverage = Number.isFinite(Number(src.leverage)) ? Number(src.leverage) : def.leverage;
+      state.notional = Number.isFinite(Number(src.notional)) ? Number(src.notional) : def.notional;
+      state.fixedQty = Number.isFinite(Number(src.fixedQty)) ? Number(src.fixedQty) : def.fixedQty;
+      state.includeFee = Boolean(src.includeFee);
+      state.feeRatePct = Number.isFinite(Number(src.feeRatePct)) ? Number(src.feeRatePct) : def.feeRatePct;
+      state.pyrRatio = src.pyrRatio || def.pyrRatio;
+      state.hlines = Array.isArray(prof?.hlines) ? prof.hlines.map((h) => ({ id: h.id, price: h.price })) : [];
+      state.drawings = [];
+      state.pendingDraw = null;
+      state.measureBox = null;
+      state.tool = null;
+      syncInputsFromState();
+      updateProfileBadge();
+    } finally {
+      isHydratingSymbol = false;
+    }
+  }
+
+  function restoreSymbolProfileGeometry(market, symbol) {
+    const key = getProfileKey(market, symbol);
+    const prof = symbolProfiles[key];
+    isHydratingSymbol = true;
+    try {
+      if (prof && Array.isArray(prof.drawings)) {
+        state.drawings = hydrateDrawings(prof.drawings);
+      } else {
+        state.drawings = [];
+      }
+      if (prof && Array.isArray(prof.hlines)) {
+        state.hlines = prof.hlines.map((h) => ({ id: h.id, price: h.price }));
+      }
+      if (prof && prof.tool) {
+        state.tool = hydrateTool(prof.tool);
+      } else if (prof && prof.hasCustomTool && prof.tool === null) {
+        state.tool = null;
+      } else {
+        createPositionTool('long', false);
+      }
+      updateProfileBadge();
+      updatePanelUI();
+    } finally {
+      isHydratingSymbol = false;
+    }
+  }
+
+  async function pullProfilesFromVps() {
+    if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+    try {
+      const res = await fetch('/api/profiles');
+      if (!res.ok) return;
+      const data = await res.json();
+      const remote = data && typeof data.profiles === 'object' ? data.profiles : null;
+      if (!remote) return;
+      let changed = false;
+      const curKey = getProfileKey();
+      let curUpdated = false;
+      Object.entries(remote).forEach(([k, v]) => {
+        if (!v || typeof v !== 'object') return;
+        const local = symbolProfiles[k];
+        if (!local || (v.updatedAt || 0) > (local.updatedAt || 0)) {
+          symbolProfiles[k] = v;
+          changed = true;
+          if (k === curKey) curUpdated = true;
+        }
+      });
+      if (changed) {
+        try {
+          localStorage.setItem(PROFILES_KEY, JSON.stringify(symbolProfiles));
+        } catch (_) {}
+        if (curUpdated && state.candles.length) {
+          applySymbolProfileSettings(state.market, state.symbol);
+          restoreSymbolProfileGeometry(state.market, state.symbol);
+          render();
+        }
+      }
+    } catch (_) {}
+  }
+
+  function persistPrefs(alsoSaveProfile = true) {
     try {
       localStorage.setItem(
         STORAGE_KEY,
@@ -173,24 +510,16 @@
           alerts: state.alerts,
           scaleMode: state.scaleMode,
           magnet: state.magnet,
-          calcMode: state.calcMode,
-          exceedMode: state.exceedMode,
-          sizingType: state.sizingType,
           accountBalance: state.accountBalance,
-          riskLimitPct: state.riskLimitPct,
-          margin: state.margin,
-          leverage: state.leverage,
-          notional: state.notional,
-          fixedQty: state.fixedQty,
-          includeFee: state.includeFee,
-          feeRatePct: state.feeRatePct,
           showLiq: state.showLiq,
           showRiskLine: state.showRiskLine,
           showRRuler: state.showRRuler,
-          pyrRatio: state.pyrRatio,
         })
       );
     } catch (_) {}
+    if (alsoSaveProfile && !isHydratingSymbol) {
+      saveCurrentSymbolProfile(false);
+    }
   }
 
   const AXIS_RIGHT_W = 86;
@@ -202,6 +531,7 @@
     coreWatchlist: document.getElementById('coreWatchlist'),
     symbolModalTrigger: document.getElementById('symbolModalTrigger'),
     activeSymbolName: document.getElementById('activeSymbolName'),
+    activeProfileBadge: document.getElementById('activeProfileBadge'),
     symbolCountBadge: document.getElementById('symbolCountBadge'),
     tickerLastPrice: document.getElementById('tickerLastPrice'),
     tickerChangePct: document.getElementById('tickerChangePct'),
@@ -1272,7 +1602,7 @@
   }
 
   // ---------------- Position Tool Creation ----------------
-  function createPositionTool(side = 'long') {
+  function createPositionTool(side = 'long', saveProfile = true) {
     if (!state.candles.length) return;
     const lastIdx = state.candles.length - 1;
     const last = state.candles[lastIdx];
@@ -1311,6 +1641,7 @@
     }
 
     if (state.autoScaleY) computeAutoScaleY(true);
+    if (saveProfile) saveCurrentSymbolProfile(true);
     updatePanelUI();
     render();
   }
@@ -3362,6 +3693,7 @@
         state.drawings.push(state.pendingDraw);
         state.pendingDraw = null;
         setDrawMode('pointer');
+        saveCurrentSymbolProfile(false);
         showToast('画线已固定（拖动端点可调整，右键可删除）');
       }
       render();
@@ -3382,6 +3714,7 @@
           price,
           text: note.trim().slice(0, 48),
         });
+        saveCurrentSymbolProfile(false);
         render();
       }
       return;
@@ -3398,6 +3731,7 @@
       const price = snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH);
       state.hlines.push({ id: Date.now() + Math.random(), price });
       setDrawMode('pointer');
+      saveCurrentSymbolProfile(false);
       showToast(`已添加水平价位线 ${fmtPrice(price)}（右键价位线可删除）`);
       render();
       return;
@@ -3483,6 +3817,7 @@
     if (hitDraw) {
       e.preventDefault();
       state.drawings = state.drawings.filter((item) => item.id !== hitDraw.drawing.id);
+      saveCurrentSymbolProfile(false);
       showToast('已删除该画线');
       render();
       return;
@@ -3501,6 +3836,7 @@
     if (hl) {
       e.preventDefault();
       state.hlines = state.hlines.filter((item) => item.id !== hl.id);
+      saveCurrentSymbolProfile(false);
       showToast('已删除该水平价位线');
       render();
     }
@@ -3709,6 +4045,12 @@
   });
 
   window.addEventListener('mouseup', () => {
+    if (
+      state.drag &&
+      ['tp', 'sl', 'entry', 'move', 'right', 'hline', 'drawing', 's2_be', 's2_entry', 's2_sl'].includes(state.drag.type)
+    ) {
+      saveCurrentSymbolProfile(true);
+    }
     state.drag = null;
   });
 
@@ -4089,17 +4431,17 @@
   }
 
   function selectSymbol(symbol, tickSize = null) {
+    if (state.symbol !== symbol) {
+      saveCurrentSymbolProfile(false);
+    }
     state.symbol = symbol;
     if (state.market === 'us') state.lastUsSymbol = symbol;
     else state.lastCryptoSymbol = symbol;
     state.tickSize = tickSize;
-    state.hlines = [];
-    state.drawings = [];
-    state.pendingDraw = null;
-    state.measureBox = null;
     el.activeSymbolName.textContent = formatDisplaySymbol(symbol);
+    applySymbolProfileSettings(state.market, state.symbol);
     renderPinnedTabs();
-    persistPrefs();
+    persistPrefs(false);
     loadMarket();
   }
 
@@ -4357,10 +4699,12 @@
     }
     if (state.drawings.length) {
       state.drawings.pop();
+      saveCurrentSymbolProfile(false);
       showToast('已撤销上一笔画线');
       render();
     } else if (state.hlines.length) {
       state.hlines.pop();
+      saveCurrentSymbolProfile(false);
       showToast('已撤销上一条水平线');
       render();
     } else {
@@ -4776,6 +5120,7 @@
 
   bindSegGroup(el.marketTypeGroup, 'market', (val) => {
     const prevMarket = state.market;
+    saveCurrentSymbolProfile(false);
     state.market = val;
     if (val === 'us' && prevMarket !== 'us') {
       state.lastCryptoSymbol = state.symbol;
@@ -4784,22 +5129,20 @@
       state.lastUsSymbol = state.symbol;
       state.symbol = state.lastCryptoSymbol || 'BTCUSDT';
     }
-    state.hlines = [];
-    state.drawings = [];
-    state.pendingDraw = null;
-    state.measureBox = null;
     state.symbolFilter = 'all';
     el.symbolFilterTabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
     el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
     el.symbolCountBadge.textContent = state.market === 'us' ? '全美股' : '全部';
     if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', state.market !== 'us');
+    applySymbolProfileSettings(state.market, state.symbol);
     renderPinnedTabs();
     state.catalogLoadedMarket = null;
-    persistPrefs();
+    persistPrefs(false);
     loadMarket();
   });
 
   bindSegGroup(el.intervalGroup, 'interval', (val) => {
+    saveCurrentSymbolProfile(false);
     state.interval = val;
     el.extraIntervalSelect.value = '';
     el.extraIntervalSelect.classList.remove('active');
@@ -4810,6 +5153,7 @@
   el.extraIntervalSelect.addEventListener('change', () => {
     const val = el.extraIntervalSelect.value;
     if (!val) return;
+    saveCurrentSymbolProfile(false);
     state.interval = val;
     el.intervalGroup.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
     el.extraIntervalSelect.classList.add('active');
@@ -4855,6 +5199,7 @@
     if (!btn || !btn.dataset.sym) return;
     const sym = btn.dataset.sym;
     if ((sym === 'XAUUSDT' || sym === 'XAUTUSDT') && state.market !== 'futures') {
+      saveCurrentSymbolProfile(false);
       state.market = 'futures';
       el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === 'futures'));
       if (el.usPrePostWrap) el.usPrePostWrap.classList.add('hidden');
@@ -5316,6 +5661,7 @@
   el.railFitBtn.addEventListener('click', () => fitView(true));
   el.clearToolBtn.addEventListener('click', () => {
     state.tool = null;
+    saveCurrentSymbolProfile(true);
     updatePanelUI();
     render();
   });
@@ -5324,6 +5670,7 @@
     state.drawings = [];
     state.pendingDraw = null;
     state.measureBox = null;
+    saveCurrentSymbolProfile(false);
     showToast('已清空全部画线');
     render();
   });
@@ -5463,6 +5810,7 @@
       } else if (field === 'entry') {
         t.entry = val;
       }
+      saveCurrentSymbolProfile(true);
       updatePanelUI();
       render();
     });
@@ -5476,6 +5824,7 @@
     const m = computeMetrics();
     if (!state.tool || !m || m.riskLimitPrice === null) return;
     state.tool.sl = m.riskLimitPrice;
+    saveCurrentSymbolProfile(true);
     showToast(`止损已精确对齐至 ${m.riskLimitPct}% 风险上限价 (${fmtPrice(m.riskLimitPrice)})`);
     updatePanelUI();
     render();
@@ -5495,12 +5844,14 @@
     clearTimeout(mtfDelayTimer);
 
     // Instant optimistic paint from client memory cache (<5ms switching!)
+    const targetKey = getProfileKey(state.market, state.symbol);
     const cached = feed.getCachedChart(state.market, state.symbol, state.interval, state.usPrePost);
     if (cached && cached.candles && cached.candles.length) {
       state.candles = cached.candles.map((c) => ({ ...c }));
+      state.candlesSymbolKey = targetKey;
       if (cached.meta) state.tickerMeta = cached.meta;
       recalcIndicators();
-      createPositionTool(state.tool ? state.tool.side : 'long');
+      restoreSymbolProfileGeometry(state.market, state.symbol);
       fitView(true);
       updateTickerStrip();
       updateOhlcBar(state.candles.length - 1);
@@ -5556,9 +5907,10 @@
 
     if (!result) return;
     state.candles = result.candles;
+    state.candlesSymbolKey = getProfileKey(state.market, state.symbol);
     state.isLive = result.isLive;
     recalcIndicators();
-    createPositionTool(state.tool ? state.tool.side : 'long');
+    restoreSymbolProfileGeometry(state.market, state.symbol);
     fitView(true);
     updateTickerStrip();
     updateOhlcBar(state.candles.length - 1);
@@ -5610,6 +5962,8 @@
 
   // ---------------- Init ----------------
   resizeCanvas();
+  applySymbolProfileSettings(state.market, state.symbol);
   syncInputsFromState();
   loadMarket();
+  pullProfilesFromVps();
 })();

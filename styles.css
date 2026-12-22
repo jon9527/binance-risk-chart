@@ -1352,11 +1352,31 @@ body[data-theme="light"] .mtf-chip.down {
   gap: 6px;
 }
 
+.panel-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .panel-title {
   font-size: 13px;
   font-weight: 700;
   color: var(--text-primary);
   white-space: nowrap;
+}
+
+.sym-profile-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+  max-width: 104px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mode-badge {

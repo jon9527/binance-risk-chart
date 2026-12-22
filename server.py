@@ -25,8 +25,10 @@ ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get('DATA_DIR') or ROOT_DIR
 CACHE_DIR = os.path.join(DATA_DIR, 'cache')
 JOURNAL_FILE = os.path.join(DATA_DIR, 'journal.json')
+PROFILES_FILE = os.path.join(DATA_DIR, 'profiles.json')
 os.makedirs(CACHE_DIR, exist_ok=True)
 _journal_lock = threading.Lock()
+_profiles_lock = threading.Lock()
 
 ALLOWED_PREFIXES = {
     '/api/binance/futures/': [
@@ -848,6 +850,50 @@ def save_journal(items):
         os.replace(tmp, JOURNAL_FILE)
 
 
+def load_profiles():
+    with _profiles_lock:
+        try:
+            if os.path.isfile(PROFILES_FILE):
+                with open(PROFILES_FILE, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        return data
+        except Exception:
+            pass
+        return {}
+
+
+def save_profiles(incoming):
+    if not isinstance(incoming, dict):
+        return {}
+    with _profiles_lock:
+        current = {}
+        try:
+            if os.path.isfile(PROFILES_FILE):
+                with open(PROFILES_FILE, 'r', encoding='utf-8') as f:
+                    loaded = json.load(f)
+                    if isinstance(loaded, dict):
+                        current = loaded
+        except Exception:
+            pass
+        # Merge per symbol key keeping newer updatedAt
+        for k, v in incoming.items():
+            if not isinstance(k, str) or len(k) > 40 or not isinstance(v, dict):
+                continue
+            old = current.get(k)
+            if not old or (v.get('updatedAt') or 0) >= (old.get('updatedAt') or 0):
+                current[k] = v
+        # Keep at most 200 most recently updated symbols
+        if len(current) > 200:
+            sorted_keys = sorted(current.keys(), key=lambda key: current[key].get('updatedAt') or 0, reverse=True)
+            current = {key: current[key] for key in sorted_keys[:200]}
+        tmp = PROFILES_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(current, f, ensure_ascii=False, separators=(',', ':'))
+        os.replace(tmp, PROFILES_FILE)
+        return current
+
+
 def calc_ema_last(closes, period):
     if len(closes) < period:
         return None
@@ -987,6 +1033,15 @@ class RiskChartHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == '/api/profiles':
+            try:
+                body = self._read_json_body()
+                profiles = body.get('profiles') if isinstance(body, dict) and 'profiles' in body else body
+                merged = save_profiles(profiles)
+                self._send_bytes(200, json.dumps({'ok': True, 'count': len(merged)}, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(400, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
         if parsed.path == '/api/journal':
             try:
                 body = self._read_json_body()
@@ -1064,6 +1119,11 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         if path == '/api/health':
             payload = json.dumps({'ok': True, 'ts': int(time.time() * 1000)}).encode('utf-8')
             self._send_bytes(200, payload, 'application/json; charset=utf-8')
+            return
+
+        if path == '/api/profiles':
+            data = load_profiles()
+            self._send_bytes(200, json.dumps({'profiles': data}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
             return
 
         if path == '/api/journal':
