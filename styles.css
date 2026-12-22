@@ -2483,63 +2483,27 @@ body[data-theme="light"] .roll-badge.locked {
 }
 
 /* ==========================================================================
-   Position Tool Lock / Layer / Hide Controls & Context Menu
+   Position Tool Restore Pill & Right-Click Context Menu
    ========================================================================== */
-.rail-btn.locked-active {
-  color: #f59e0b;
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(245, 158, 11, 0.45);
+.axis-btn.tool-restore-pill {
+  color: #c084fc;
+  border-color: rgba(168, 85, 247, 0.45);
+  background: rgba(168, 85, 247, 0.14);
 }
 
-.rail-btn.layer-behind-active {
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.15);
-  border-color: rgba(56, 189, 248, 0.42);
+.axis-btn.tool-restore-pill:hover {
+  background: rgba(168, 85, 247, 0.24);
+  color: #e9d5ff;
 }
 
-.rail-btn.hidden-active {
-  color: #a855f7;
-  background: rgba(168, 85, 247, 0.16);
-  border-color: rgba(168, 85, 247, 0.42);
+body[data-theme="light"] .axis-btn.tool-restore-pill {
+  color: #7c3aed;
+  border-color: rgba(124, 58, 237, 0.35);
+  background: rgba(124, 58, 237, 0.1);
 }
 
-.risk-hero-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.tool-mini-lock-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 99px;
-  border: 1px solid var(--border);
-  background: var(--bg-surface-2);
-  color: var(--text-muted);
-  font-size: 10.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.14s ease;
-}
-
-.tool-mini-lock-btn:hover {
-  color: var(--text-primary);
-  border-color: var(--border-light);
-}
-
-.tool-mini-lock-btn.locked {
-  color: #f59e0b;
-  background: rgba(245, 158, 11, 0.15);
-  border-color: rgba(245, 158, 11, 0.48);
-}
-
-body[data-theme="light"] .tool-mini-lock-btn.locked {
-  color: #b45309;
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(217, 119, 6, 0.45);
+.axis-btn.tool-restore-pill.hidden {
+  display: none;
 }
 
 .price-field input:disabled {

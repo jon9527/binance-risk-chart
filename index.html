@@ -318,30 +318,6 @@
         <button class="rail-btn" id="railClearLinesBtn" title="清除全部画线（趋势线/斐波那契/箱体/水平线/文字）">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none"><path d="M3 10h14" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-opacity="0.4"/><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
-        <div class="rail-spacer"></div>
-        <div class="rail-sep"></div>
-        <button class="rail-btn" id="railLockToolBtn" title="锁定 / 解锁风控框位置，防误触拖动 (快捷键 L)">
-          <svg viewBox="0 0 20 20" width="15" height="15" fill="none">
-            <rect x="4.5" y="9" width="11" height="8" rx="1.8" stroke="currentColor" stroke-width="1.5"/>
-            <path class="lock-shackle" d="M7 9V6.6a3 3 0 016 0V9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-          </svg>
-        </button>
-        <button class="rail-btn" id="railLayerToolBtn" title="切换风控框图层：置于 K 线下层 ↔ 置于 K 线上层">
-          <svg viewBox="0 0 20 20" width="15" height="15" fill="none">
-            <path d="M10 3.5L16.5 7 10 10.5 3.5 7 10 3.5z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
-            <path d="M3.5 10.5L10 14l6.5-3.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M3.5 13.8L10 17.3l6.5-3.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.55"/>
-          </svg>
-        </button>
-        <button class="rail-btn" id="railHideToolBtn" title="临时隐藏 / 显示风控框，零遮挡看纯 K 线 (快捷键 H)">
-          <svg viewBox="0 0 20 20" width="15" height="15" fill="none">
-            <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
-            <circle cx="10" cy="10" r="2.2" stroke="currentColor" stroke-width="1.45"/>
-          </svg>
-        </button>
-        <button class="rail-btn rail-danger" id="clearToolBtn" title="清除当前多空风控框">
-          <svg viewBox="0 0 20 20" width="15" height="15" fill="none"><path d="M4 6h12M8 6V4h4v2m-6 0v10a1 1 0 001 1h6a1 1 0 001-1V6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        </button>
       </nav>
 
       <!-- Center Chart Card (Canvas + FastBull-Style Bottom Tabs Bar) -->
@@ -378,8 +354,9 @@
             <span class="fab-risk" id="fabRiskText">风控</span>
           </button>
 
-          <!-- Bottom-Right Scale Controls: Auto & Log -->
+          <!-- Bottom-Right Scale Controls: Conditional Restore Tool Pill + Auto & Log -->
           <div class="axis-controls" id="axisControls">
+            <button class="axis-btn tool-restore-pill hidden" id="toolRestorePill" title="点击恢复显示风控框 (快捷键 H)">👁 显示风控框</button>
             <button class="axis-btn active" id="autoScaleBtn" title="自动适应价格高度（关闭后可自由上下拖动图表）">自动</button>
             <button class="axis-btn" id="logScaleBtn" title="切换对数坐标 (Logarithmic Scale)">对数</button>
           </div>
@@ -475,10 +452,7 @@
           <div class="risk-hero">
             <div class="risk-hero-top">
               <span class="hero-label">当前止损风险</span>
-              <div class="risk-hero-actions">
-                <button type="button" class="tool-mini-lock-btn" id="panelLockToolBtn" title="锁定/解锁风控框与价格，防止误触拖动 (快捷键 L)">🔓 未锁</button>
-                <span class="risk-status-tag safe" id="riskStatusTag">安全范围</span>
-              </div>
+              <span class="risk-status-tag safe" id="riskStatusTag">安全范围</span>
             </div>
             <div class="risk-hero-val" id="riskPctDisplay">--</div>
             <div class="risk-meter-track">

@@ -642,10 +642,7 @@
     railFitBtn: document.getElementById('railFitBtn'),
     railUndoBtn: document.getElementById('railUndoBtn'),
     railClearLinesBtn: document.getElementById('railClearLinesBtn'),
-    railLockToolBtn: document.getElementById('railLockToolBtn'),
-    railLayerToolBtn: document.getElementById('railLayerToolBtn'),
-    railHideToolBtn: document.getElementById('railHideToolBtn'),
-    panelLockToolBtn: document.getElementById('panelLockToolBtn'),
+    toolRestorePill: document.getElementById('toolRestorePill'),
     toolCtxMenu: document.getElementById('toolCtxMenu'),
     ctxFlipBtn: document.getElementById('ctxFlipBtn'),
     ctxFlipLabel: document.getElementById('ctxFlipLabel'),
@@ -5223,47 +5220,26 @@
   function updateToolControlStates() {
     const hasTool = Boolean(state.tool);
     const locked = Boolean(state.tool && state.tool.locked);
-    const behind = state.toolLayer === 'behind';
     const hiddenByManual = Boolean(state.toolHidden);
     const hiddenByTf = hasTool && !hiddenByManual && !isToolVisibleInCurrentInterval();
-    const isEffectivelyHidden = hiddenByManual || hiddenByTf;
+    const isEffectivelyHidden = hasTool && (hiddenByManual || hiddenByTf);
 
-    if (el.railLockToolBtn) {
-      el.railLockToolBtn.classList.toggle('locked-active', locked);
-      el.railLockToolBtn.title = locked
-        ? '风控框已锁定（点击或按 L 解锁拖动）'
-        : '锁定风控框位置，防误触拖动 (快捷键 L)';
-    }
-    if (el.railLayerToolBtn) {
-      el.railLayerToolBtn.classList.toggle('layer-behind-active', behind);
-      el.railLayerToolBtn.title = behind
-        ? '当前：置于 K 线下层（点击切回 K 线上层）'
-        : '当前：置于 K 线上层（点击置于 K 线下层，不挡 K 线）';
-    }
-    if (el.railHideToolBtn) {
-      el.railHideToolBtn.classList.toggle('hidden-active', isEffectivelyHidden);
+    if (el.toolRestorePill) {
+      el.toolRestorePill.classList.toggle('hidden', !isEffectivelyHidden);
       if (hiddenByManual) {
-        el.railHideToolBtn.title = '风控框已隐藏（点击或按 H 恢复显示）';
+        el.toolRestorePill.textContent = '👁 显示风控框';
+        el.toolRestorePill.title = '风控框已临时隐藏（点击或按 H 恢复显示）';
       } else if (hiddenByTf) {
         const anc = state.tool.visAnchorLabel || '';
         const ruleName =
           state.tool.visMode === 'lte'
-            ? `${anc} 及以下`
+            ? `≤${anc}`
             : state.tool.visMode === 'gte'
-              ? `${anc} 及以上`
-              : `仅 ${anc}`;
-        el.railHideToolBtn.title = `当前周期 (${state.interval}) 按「${ruleName}」规则自动隐藏（点击恢复所有周期显示）`;
-      } else {
-        el.railHideToolBtn.title = '临时隐藏风控框，零遮挡看纯 K 线 (快捷键 H)';
+              ? `≥${anc}`
+              : `仅${anc}`;
+        el.toolRestorePill.textContent = `👁 已按${ruleName}隐藏`;
+        el.toolRestorePill.title = `当前周期 (${state.interval}) 按周期规则自动隐藏（点击恢复所有周期显示）`;
       }
-    }
-    if (el.panelLockToolBtn) {
-      el.panelLockToolBtn.classList.toggle('locked', locked);
-      el.panelLockToolBtn.classList.toggle('hidden', !hasTool);
-      el.panelLockToolBtn.textContent = locked ? '🔒 已锁定' : '🔓 未锁';
-      el.panelLockToolBtn.title = locked
-        ? '点击解锁风控框与价格输入 (快捷键 L)'
-        : '点击锁定风控框位置与价格，防误触拖动 (快捷键 L)';
     }
     if (el.tpPriceInput) el.tpPriceInput.disabled = !hasTool || locked;
     if (el.entryPriceInput) el.entryPriceInput.disabled = !hasTool || locked;
@@ -6030,17 +6006,16 @@
   el.railMagnetBtn.addEventListener('click', toggleMagnet);
   if (el.fitViewBtn) el.fitViewBtn.addEventListener('click', () => fitView(true));
   el.railFitBtn.addEventListener('click', () => fitView(true));
-  el.clearToolBtn.addEventListener('click', () => {
-    state.tool = null;
-    state.toolHidden = false;
-    saveCurrentSymbolProfile(true);
-    updatePanelUI();
-    render();
-  });
-  if (el.railLockToolBtn) el.railLockToolBtn.addEventListener('click', toggleToolLock);
-  if (el.railLayerToolBtn) el.railLayerToolBtn.addEventListener('click', toggleToolLayer);
-  if (el.railHideToolBtn) el.railHideToolBtn.addEventListener('click', toggleToolHidden);
-  if (el.panelLockToolBtn) el.panelLockToolBtn.addEventListener('click', toggleToolLock);
+  if (el.clearToolBtn) {
+    el.clearToolBtn.addEventListener('click', () => {
+      state.tool = null;
+      state.toolHidden = false;
+      saveCurrentSymbolProfile(true);
+      updatePanelUI();
+      render();
+    });
+  }
+  if (el.toolRestorePill) el.toolRestorePill.addEventListener('click', toggleToolHidden);
   if (el.toolCtxMenu) el.toolCtxMenu.addEventListener('click', (e) => e.stopPropagation());
   if (el.ctxFlipBtn) {
     el.ctxFlipBtn.addEventListener('click', () => {
