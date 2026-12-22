@@ -1784,16 +1784,31 @@ body[data-theme="light"] .mtf-chip.down {
 }
 
 .link-sync-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 18px;
+  padding: 0;
   background: transparent;
   border: 1px solid var(--border);
   color: var(--text-muted);
-  border-radius: 4px;
-  padding: 0.5px 4.5px;
-  font-size: 9.5px;
-  font-weight: 600;
+  border-radius: 5px;
   cursor: pointer;
-  line-height: 1.4;
+  flex-shrink: 0;
   transition: all 0.14s;
+}
+
+.link-sync-btn .sync-lock-closed {
+  display: none;
+}
+
+.link-sync-btn.active .sync-lock-closed {
+  display: block;
+}
+
+.link-sync-btn.active .sync-lock-open {
+  display: none;
 }
 
 .link-sync-btn:hover {
@@ -1802,9 +1817,15 @@ body[data-theme="light"] .mtf-chip.down {
 }
 
 .link-sync-btn.active {
-  background: var(--accent-soft);
-  border-color: rgba(14, 203, 129, 0.45);
-  color: var(--accent);
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fbbf24;
+}
+
+body[data-theme="light"] .link-sync-btn.active {
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.45);
+  background: rgba(245, 158, 11, 0.14);
 }
 
 .field input {

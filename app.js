@@ -4581,7 +4581,9 @@
     el.accountBalance.value = state.accountBalance;
     if (el.syncBalPosBtn) {
       el.syncBalPosBtn.classList.toggle('active', Boolean(state.syncBalanceToPos));
-      el.syncBalPosBtn.textContent = state.syncBalanceToPos ? '🔗 同仓位' : '独立本金';
+      el.syncBalPosBtn.title = state.syncBalanceToPos
+        ? '已锁定同仓位：总本金与开仓价值联动同步（点击解锁为独立本金）'
+        : '已解锁独立本金：总本金与开仓价值分开计算（点击重新锁定同仓位）';
     }
     el.riskLimitPct.value = state.riskLimitPct;
     el.marginInput.value = state.margin;
@@ -4679,16 +4681,44 @@
       el.riskStatusTag.textContent = '未画框';
       el.riskStatusTag.className = 'risk-status-tag safe';
       el.riskPctDisplay.textContent = '--';
+      el.riskPctDisplay.style.color = '';
       el.riskMeterFill.style.width = '0%';
       el.riskAlertBanner.className = 'risk-alert-banner';
       el.riskAlertBanner.textContent = '点击「做多 / 做空」放置风控框';
+      el.tpPriceInput.value = '';
+      el.entryPriceInput.value = '';
+      el.slPriceInput.value = '';
       el.metricSideRR.textContent = '--';
       el.metricQty.textContent = '--';
       el.metricTp.textContent = '--';
       el.metricSl.textContent = '--';
       el.metricRiskPrice.textContent = '--';
       el.metricLiq.textContent = '--';
+      el.metricLiq.className = '';
       el.metricFee.textContent = '--';
+      if (el.atrStopBadge) {
+        el.atrStopBadge.textContent = '--';
+        el.atrStopBadge.style.color = '';
+        el.atrStopBadge.title = '当前止损距离与 ATR(14) 比值';
+      }
+      if (el.pyrP1) {
+        el.pyrP1.textContent = '--';
+        el.pyrN1.textContent = '--';
+        el.pyrAvg1.textContent = '--';
+        el.pyrP2.textContent = '--';
+        el.pyrN2.textContent = '--';
+        el.pyrAvg2.textContent = '--';
+        el.pyrP3.textContent = '--';
+        el.pyrN3.textContent = '--';
+        el.pyrAvg3.textContent = '--';
+        el.pyrRow2.classList.remove('unlocked');
+        el.pyrRow3.classList.remove('unlocked');
+        el.rollUnlockBadge.textContent = '未画框';
+        el.rollUnlockBadge.className = 'roll-badge locked';
+        el.pyrTotalPos.textContent = '--';
+        el.pyrBreakeven.textContent = '--';
+        el.pyrCombinedTp.textContent = '--';
+      }
       if (el.miniRiskPct) el.miniRiskPct.textContent = '--';
       if (el.miniRRVal) el.miniRRVal.textContent = '--';
       if (el.miniRiskBox) el.miniRiskBox.className = 'mini-stat-box safe';
