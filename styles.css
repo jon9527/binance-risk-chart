@@ -2535,6 +2535,21 @@ body[data-theme="light"] .roll-badge.locked {
   display: none;
 }
 
+.bar-icon-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.bar-icon-btn:disabled:hover {
+  background: transparent;
+  border-color: var(--border);
+}
+
+.tool-lock-btn.locked:disabled:hover {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
 .tool-lock-btn .lock-closed-svg {
   display: none;
 }

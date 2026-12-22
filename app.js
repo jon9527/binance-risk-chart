@@ -5247,9 +5247,12 @@
     if (el.toolLockBtn) {
       el.toolLockBtn.classList.toggle('hidden', !hasTool);
       el.toolLockBtn.classList.toggle('locked', locked);
-      el.toolLockBtn.title = locked
-        ? '风控框已锁定（点击解锁拖动，快捷键 L）'
-        : '锁定风控框位置，防误触拖动 (快捷键 L)';
+      el.toolLockBtn.disabled = isEffectivelyHidden;
+      el.toolLockBtn.title = isEffectivelyHidden
+        ? '风控框已隐藏，锁定状态不可编辑（请先恢复显示）'
+        : locked
+          ? '风控框已锁定（点击解锁拖动，快捷键 L）'
+          : '锁定风控框位置，防误触拖动 (快捷键 L)';
     }
     if (el.clearToolBtn) {
       el.clearToolBtn.classList.toggle('hidden', !hasTool);
@@ -5273,9 +5276,11 @@
         el.toolRestorePill.title = '隐藏风控框，原位秒切纯 K 线 (快捷键 H)';
       }
     }
-    if (el.tpPriceInput) el.tpPriceInput.disabled = !hasTool || locked;
-    if (el.entryPriceInput) el.entryPriceInput.disabled = !hasTool || locked;
-    if (el.slPriceInput) el.slPriceInput.disabled = !hasTool || locked;
+    const cannotEditPrice = !hasTool || locked || isEffectivelyHidden;
+    if (el.tpPriceInput) el.tpPriceInput.disabled = cannotEditPrice;
+    if (el.entryPriceInput) el.entryPriceInput.disabled = cannotEditPrice;
+    if (el.slPriceInput) el.slPriceInput.disabled = cannotEditPrice;
+    if (el.snapToRiskBtn) el.snapToRiskBtn.disabled = cannotEditPrice;
   }
 
   function closeToolCtxMenu() {
@@ -5506,6 +5511,10 @@
   function toggleToolLock() {
     if (!state.tool) {
       showToast('当前还没有放置风控框');
+      return;
+    }
+    if (!isToolVisibleInCurrentInterval()) {
+      showToast('👁 风控框已隐藏，请先点击眼睛恢复显示后再操作锁定');
       return;
     }
     state.tool.locked = !state.tool.locked;
@@ -6432,6 +6441,11 @@
   function onPriceBoxChange(inputEl, field) {
     inputEl.addEventListener('change', () => {
       if (!state.tool) return;
+      if (!isToolVisibleInCurrentInterval()) {
+        updatePanelUI();
+        showToast('👁 风控框已隐藏，请先恢复显示后再修改价格');
+        return;
+      }
       if (state.tool.locked) {
         updatePanelUI();
         showToast('🔒 风控框已锁定，请先解锁再修改价格');
@@ -6465,6 +6479,10 @@
   el.snapToRiskBtn.addEventListener('click', () => {
     const m = computeMetrics();
     if (!state.tool || !m || m.riskLimitPrice === null) return;
+    if (!isToolVisibleInCurrentInterval()) {
+      showToast('👁 风控框已隐藏，请先恢复显示后再对齐止损');
+      return;
+    }
     if (state.tool.locked) {
       showToast('🔒 风控框已锁定，请先解锁再对齐止损');
       return;
