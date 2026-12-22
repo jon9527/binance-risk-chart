@@ -3239,11 +3239,87 @@
   function drawPositionTool(plotW, plotH, m) {
     const tool = state.tool;
     const isLight = state.chartTheme === 'light';
+
+    // Pre-measure the 5-column aligned bars so the box always guarantees a clean minimum width:
+    // Col 0: 价格 | Col 1: 仓位/加仓 | Col 2: 盈利/亏损 | Col 3: R/盈亏比 | Col 4: 百分比/杠杆
+    const sideLabel = tool.side === 'long' ? 'Long' : 'Short';
+    const pyr = m.pyramid;
+    const basePosStr = `${fmtUsdtCompact(m.notional)}U`;
+
+    const tpCells = [
+      fmtPrice(m.tp),
+      basePosStr,
+      `${fmtUsdt(m.tpNet, true)} U`,
+      `${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R`,
+      `+${Math.abs(m.tpMovePct).toFixed(2)}%`,
+    ];
+    const entryStatus =
+      state.calcMode === 'fixed_position'
+        ? state.market === 'spot'
+          ? '🔒 现货'
+          : state.market === 'us'
+            ? '🔒 美股'
+            : `🔒 ${m.effLeverage.toFixed(0)}x`
+        : '自动仓';
+    const entryCells = [
+      fmtPrice(m.entry),
+      basePosStr,
+      '0.00 U',
+      `R/R ${m.rr.toFixed(2)}`,
+      entryStatus,
+    ];
+    const slCells = [
+      fmtPrice(m.sl),
+      basePosStr,
+      `-${fmtUsdt(m.slLossNet)} U`,
+      `-${m.slInR.toFixed(2)}R`,
+      `-${Math.abs(m.slMovePct).toFixed(2)}%`,
+    ];
+
+    const s2Tag = '+2R加';
+    const s3Tag = '+3R加';
+    const s2Cells = [
+      fmtPrice(pyr.s2.price),
+      `+${fmtUsdtCompact(pyr.s2.addUsdt)}U`,
+      `${fmtUsdt(pyr.s2.pnlAtTrigger, true)} U`,
+      '+2.00R',
+      `+${Math.abs(pyr.s2.movePct).toFixed(2)}%`,
+    ];
+    const s3Cells = [
+      fmtPrice(pyr.s3.price),
+      `+${fmtUsdtCompact(pyr.s3.addUsdt)}U`,
+      `${fmtUsdt(pyr.s3.pnlAtTrigger, true)} U`,
+      '+3.00R',
+      `+${Math.abs(pyr.s3.movePct).toFixed(2)}%`,
+    ];
+
+    ctx.font = '700 11px -apple-system, BlinkMacSystemFont, sans-serif';
+    const allTags = state.showRRuler ? ['TP', sideLabel, 'SL', s2Tag, s3Tag] : ['TP', sideLabel, 'SL'];
+    const tagW = Math.max(50, ...allTags.map((t) => Math.ceil(ctx.measureText(t).width) + 14));
+
+    ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
+    const allRows = state.showRRuler ? [tpCells, entryCells, slCells, s2Cells, s3Cells] : [tpCells, entryCells, slCells];
+    const colWidths = [0, 1, 2, 3, 4].map((colIdx) => {
+      let maxW = 0;
+      for (const row of allRows) {
+        const w = ctx.measureText(row[colIdx]).width;
+        if (w > maxW) maxW = w;
+      }
+      return Math.ceil(maxW) + 14;
+    });
+
+    const totalBarW = tagW + colWidths.reduce((a, b) => a + b, 0) + 4;
+    // Dynamic minimum width: 36px left clearance (handles/EMA tags) + bars + 16px right clearance before right drag handle
+    const minBoxW = totalBarW + 52;
+    state._lastToolMinBoxW = minBoxW;
+
     const x1 = idxToX(tool.startIdx, plotW);
     const x2 = idxToX(tool.endIdx, plotW);
     const leftX = Math.min(x1, x2);
-    const rightX = Math.max(x1, x2);
-    const boxW = Math.max(40, rightX - leftX);
+    const boxW = Math.max(Math.max(x1, x2) - leftX, minBoxW);
+    const rightX = leftX + boxW;
+    const barX = rightX - 16 - totalBarW;
+    const barRightX = barX + totalBarW;
 
     const yEntry = priceToY(tool.entry, plotH);
     const yTp = priceToY(tool.tp, plotH);
@@ -3360,76 +3436,6 @@
     ctx.moveTo(leftX, ySl);
     ctx.lineTo(rightX, ySl);
     ctx.stroke();
-
-    // Pixel-aligned 5-column bars across ALL 5 rows (TP, +3R加, +2R加, Long/Short, SL):
-    // Col 0: 价格 | Col 1: 仓位/加仓 | Col 2: 盈利/亏损 | Col 3: R/盈亏比 | Col 4: 百分比/杠杆
-    const sideLabel = tool.side === 'long' ? 'Long' : 'Short';
-    const pyr = m.pyramid;
-    const basePosStr = `${fmtUsdtCompact(m.notional)}U`;
-
-    const tpCells = [
-      fmtPrice(m.tp),
-      basePosStr,
-      `${fmtUsdt(m.tpNet, true)} U`,
-      `${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R`,
-      `+${Math.abs(m.tpMovePct).toFixed(2)}%`,
-    ];
-    const entryStatus =
-      state.calcMode === 'fixed_position'
-        ? state.market === 'spot'
-          ? '🔒 现货'
-          : `🔒 ${m.effLeverage.toFixed(0)}x`
-        : '自动仓';
-    const entryCells = [
-      fmtPrice(m.entry),
-      basePosStr,
-      '0.00 U',
-      `R/R ${m.rr.toFixed(2)}`,
-      entryStatus,
-    ];
-    const slCells = [
-      fmtPrice(m.sl),
-      basePosStr,
-      `-${fmtUsdt(m.slLossNet)} U`,
-      `-${m.slInR.toFixed(2)}R`,
-      `-${Math.abs(m.slMovePct).toFixed(2)}%`,
-    ];
-
-    const s2Tag = '+2R加';
-    const s3Tag = '+3R加';
-    const s2Cells = [
-      fmtPrice(pyr.s2.price),
-      `+${fmtUsdtCompact(pyr.s2.addUsdt)}U`,
-      `${fmtUsdt(pyr.s2.pnlAtTrigger, true)} U`,
-      '+2.00R',
-      `+${Math.abs(pyr.s2.movePct).toFixed(2)}%`,
-    ];
-    const s3Cells = [
-      fmtPrice(pyr.s3.price),
-      `+${fmtUsdtCompact(pyr.s3.addUsdt)}U`,
-      `${fmtUsdt(pyr.s3.pnlAtTrigger, true)} U`,
-      '+3.00R',
-      `+${Math.abs(pyr.s3.movePct).toFixed(2)}%`,
-    ];
-
-    ctx.font = '700 11px -apple-system, BlinkMacSystemFont, sans-serif';
-    const allTags = state.showRRuler ? ['TP', sideLabel, 'SL', s2Tag, s3Tag] : ['TP', sideLabel, 'SL'];
-    const tagW = Math.max(50, ...allTags.map((t) => Math.ceil(ctx.measureText(t).width) + 14));
-
-    ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
-    const allRows = state.showRRuler ? [tpCells, entryCells, slCells, s2Cells, s3Cells] : [tpCells, entryCells, slCells];
-    const colWidths = [0, 1, 2, 3, 4].map((colIdx) => {
-      let maxW = 0;
-      for (const row of allRows) {
-        const w = ctx.measureText(row[colIdx]).width;
-        if (w > maxW) maxW = w;
-      }
-      return Math.ceil(maxW) + 14;
-    });
-
-    const totalBarW = tagW + colWidths.reduce((a, b) => a + b, 0) + 4;
-    const barX = Math.max(leftX + 16, rightX - 16 - totalBarW);
-    const barRightX = barX + totalBarW;
 
     // Draw Pyramid Scaling-In Lines (+2R / +3R) + True-Price Merged Breakeven Lines!
     if (state.showRRuler) {
@@ -3653,7 +3659,7 @@
     const x1 = idxToX(state.tool.startIdx, plotW);
     const x2 = idxToX(state.tool.endIdx, plotW);
     const leftX = Math.min(x1, x2);
-    const rightX = Math.max(x1, x2);
+    const rightX = Math.max(Math.max(x1, x2), leftX + (state._lastToolMinBoxW || 40));
     const yEntry = priceToY(state.tool.entry, plotH);
     const yTp = priceToY(state.tool.tp, plotH);
     const ySl = priceToY(state.tool.sl, plotH);
@@ -4080,7 +4086,8 @@
             ? Math.min(t.shot2.entry2 - minGap, Math.max(t.sl, curPrice))
             : Math.max(t.shot2.entry2 + minGap, Math.min(t.sl, curPrice));
       } else if (d.type === 'right') {
-        t.endIdx = Math.max(t.startIdx + 6, xToIdx(x, plotW));
+        const minBars = Math.max(6, (state._lastToolMinBoxW || 360) / Math.max(2, state.barSpacing));
+        t.endIdx = Math.max(t.startIdx + minBars, xToIdx(x, plotW));
       } else if (d.type === 'move') {
         const dxBars = (x - d.startX) / state.barSpacing;
         t.startIdx = d.origTool.startIdx + dxBars;
