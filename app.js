@@ -146,9 +146,11 @@
     showRiskLine: saved.showRiskLine !== undefined ? saved.showRiskLine : true,
     showRRuler: saved.showRRuler !== undefined ? saved.showRRuler : true,
     pyrRatio: saved.pyrRatio || '5:3:2', // e.g. '5:3:2' -> Base 1000U, +2R add 600U, +3R add 400U
+    toolLayer: saved.toolLayer === 'behind' ? 'behind' : 'front', // 'front' (置于K线上层) | 'behind' (置于K线下层)
+    toolHidden: Boolean(saved.toolHidden), // Quick temporary hide without deleting plan
 
     // Active Position Drawing Tool
-    tool: null, // { side: 'long'|'short', entry, tp, sl, startIdx, endIdx, shot2: { enabled, bePrice, entry2, sl2 } }
+    tool: null, // { side: 'long'|'short', entry, tp, sl, startIdx, endIdx, locked: false, shot2: { ... } }
 
     // Interaction Drag State
     drag: null,
@@ -255,6 +257,7 @@
       entry: tool.entry,
       tp: tool.tp,
       sl: tool.sl,
+      locked: Boolean(tool.locked),
       isFuture,
       offsetStart: Math.max(-20, Math.min(80, tool.startIdx - lastIdx)),
       offsetEnd: Math.max(6, Math.min(160, tool.endIdx - lastIdx)),
@@ -284,6 +287,7 @@
       entry: savedTool.entry,
       tp: savedTool.tp,
       sl: savedTool.sl,
+      locked: Boolean(savedTool.locked),
       startIdx,
       endIdx,
     };
@@ -538,6 +542,8 @@
           showLiq: state.showLiq,
           showRiskLine: state.showRiskLine,
           showRRuler: state.showRRuler,
+          toolLayer: state.toolLayer,
+          toolHidden: state.toolHidden,
         })
       );
     } catch (_) {}
@@ -630,6 +636,18 @@
     railFitBtn: document.getElementById('railFitBtn'),
     railUndoBtn: document.getElementById('railUndoBtn'),
     railClearLinesBtn: document.getElementById('railClearLinesBtn'),
+    railLockToolBtn: document.getElementById('railLockToolBtn'),
+    railLayerToolBtn: document.getElementById('railLayerToolBtn'),
+    railHideToolBtn: document.getElementById('railHideToolBtn'),
+    panelLockToolBtn: document.getElementById('panelLockToolBtn'),
+    toolCtxMenu: document.getElementById('toolCtxMenu'),
+    ctxLockBtn: document.getElementById('ctxLockBtn'),
+    ctxLockLabel: document.getElementById('ctxLockLabel'),
+    ctxLayerBtn: document.getElementById('ctxLayerBtn'),
+    ctxLayerLabel: document.getElementById('ctxLayerLabel'),
+    ctxHideBtn: document.getElementById('ctxHideBtn'),
+    ctxHideLabel: document.getElementById('ctxHideLabel'),
+    ctxDeleteBtn: document.getElementById('ctxDeleteBtn'),
 
     autoScaleBtn: document.getElementById('autoScaleBtn'),
     logScaleBtn: document.getElementById('logScaleBtn'),
@@ -1647,10 +1665,12 @@
       entry,
       tp,
       sl,
+      locked: false,
       startIdx: lastIdx + 8,
       endIdx: lastIdx + 50,
     };
     state.tool = nextTool;
+    state.toolHidden = false;
     nextTool.shot2 = defaultShot2ForTool(nextTool);
 
     if (state.sizingType === 'margin') {
@@ -1957,9 +1977,15 @@
     ctx.rect(0, 0, plotW, plotH);
     ctx.clip();
 
+    const metrics = computeMetrics();
+    const hasVisibleTool = Boolean(state.tool && metrics && !state.toolHidden);
+
     drawVolume(plotW, plotH);
     if (state.showBoll) drawBOLL(plotW, plotH);
     if (state.showPdh) drawPdhPdl(plotW, plotH);
+    if (hasVisibleTool && state.toolLayer === 'behind') {
+      drawPositionTool(plotW, plotH, metrics);
+    }
     drawCandlesAndHiLo(plotW, plotH, pal);
     drawEMAs(plotW, plotH, pal);
     if (state.showTd9) drawTD9(plotW, plotH);
@@ -1969,8 +1995,7 @@
     drawAlertLines(plotW, plotH);
     drawLastPriceLine(plotW, plotH);
 
-    const metrics = computeMetrics();
-    if (state.tool && metrics) {
+    if (hasVisibleTool && state.toolLayer !== 'behind') {
       drawPositionTool(plotW, plotH, metrics);
     }
 
@@ -2028,7 +2053,7 @@
       }
     });
 
-    if (state.tool && metrics) {
+    if (hasVisibleTool) {
       const tpY = priceToY(state.tool.tp, plotH);
       const entryY = priceToY(state.tool.entry, plotH);
       const slY = priceToY(state.tool.sl, plotH);
@@ -3326,11 +3351,12 @@
     const ySl = priceToY(tool.sl, plotH);
 
     // Okabe-Ito Colorblind-Safe & Low-Eye-Strain Palette (Ocean Blue TP vs Vermilion-Orange SL)
-    const tpZoneFill = isLight ? 'rgba(2, 132, 199, 0.13)' : 'rgba(14, 165, 233, 0.16)';
+    // When placed behind candles ('behind'), soften fill alpha slightly so candlesticks & EMAs pop out ultra-crisp
+    const behindMode = state.toolLayer === 'behind';
+    const tpZoneFill = behindMode
+      ? (isLight ? 'rgba(2, 132, 199, 0.09)' : 'rgba(14, 165, 233, 0.11)')
+      : (isLight ? 'rgba(2, 132, 199, 0.13)' : 'rgba(14, 165, 233, 0.16)');
     const tpAccent = isLight ? '#0284c7' : '#38bdf8';
-    const slZoneFill = m.isOverRisk
-      ? (isLight ? 'rgba(220, 38, 38, 0.17)' : 'rgba(239, 68, 68, 0.22)')
-      : (isLight ? 'rgba(213, 94, 0, 0.14)' : 'rgba(234, 88, 12, 0.18)');
     const slAccent = m.isOverRisk
       ? (isLight ? '#dc2626' : '#f87171')
       : (isLight ? '#d55e00' : '#fb923c');
@@ -3346,7 +3372,9 @@
     // SL Region (Clean Solid Warm Vermilion-Orange — Zero Hatch Stripes!)
     const slTop = Math.min(yEntry, ySl);
     const slH = Math.abs(yEntry - ySl);
-    ctx.fillStyle = isLight ? 'rgba(213, 94, 0, 0.13)' : 'rgba(234, 88, 12, 0.16)';
+    ctx.fillStyle = behindMode
+      ? (isLight ? 'rgba(213, 94, 0, 0.09)' : 'rgba(234, 88, 12, 0.11)')
+      : (isLight ? 'rgba(213, 94, 0, 0.13)' : 'rgba(234, 88, 12, 0.16)');
     ctx.fillRect(leftX, slTop, boxW, slH);
     ctx.fillStyle = isLight ? '#d55e00' : '#fb923c';
     ctx.fillRect(leftX, slTop, 3, slH);
@@ -3625,11 +3653,28 @@
       );
     }
 
-    const activeHandle = state.drag ? state.drag.type : null;
-    drawHandle(ctx, leftX, yTp, activeHandle === 'tp');
-    drawHandle(ctx, leftX, yEntry, activeHandle === 'entry');
-    drawHandle(ctx, leftX, ySl, activeHandle === 'sl');
-    drawHandle(ctx, rightX, yEntry, activeHandle === 'right');
+    if (tool.locked) {
+      // Locked state: hide drag dots and render a subtle lock indicator on the Entry anchor
+      ctx.save();
+      drawRoundRect(ctx, leftX - 10, yEntry - 10, 20, 20, 6);
+      ctx.fillStyle = isLight ? 'rgba(254, 243, 199, 0.96)' : 'rgba(30, 24, 12, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = isLight ? '#d97706' : '#f59e0b';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillStyle = isLight ? '#b45309' : '#fbbf24';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🔒', leftX, yEntry + 0.5);
+      ctx.restore();
+    } else {
+      const activeHandle = state.drag ? state.drag.type : null;
+      drawHandle(ctx, leftX, yTp, activeHandle === 'tp');
+      drawHandle(ctx, leftX, yEntry, activeHandle === 'entry');
+      drawHandle(ctx, leftX, ySl, activeHandle === 'sl');
+      drawHandle(ctx, rightX, yEntry, activeHandle === 'right');
+    }
   }
 
   // ---------------- Hit Testing ----------------
@@ -3653,8 +3698,8 @@
     return null;
   }
 
-  function hitTestTool(mx, my) {
-    if (!state.tool) return null;
+  function hitTestToolRaw(mx, my) {
+    if (!state.tool || state.toolHidden) return null;
     const { plotW, plotH } = getChartDims();
     const x1 = idxToX(state.tool.startIdx, plotW);
     const x2 = idxToX(state.tool.endIdx, plotW);
@@ -3697,6 +3742,11 @@
     return null;
   }
 
+  function hitTestTool(mx, my) {
+    if (!state.tool || state.tool.locked || state.toolHidden) return null;
+    return hitTestToolRaw(mx, my);
+  }
+
   // ---------------- Mouse & Wheel Interactions ----------------
   function getMousePos(e) {
     const rect = canvas.getBoundingClientRect();
@@ -3704,6 +3754,7 @@
   }
 
   canvas.addEventListener('mousedown', (e) => {
+    closeToolCtxMenu();
     if (e.button === 2) return; // handled by contextmenu
     const { x, y } = getMousePos(e);
     const { plotW, plotH, totalPlotH, subPanes } = getChartDims();
@@ -3916,6 +3967,11 @@
       saveCurrentSymbolProfile(false);
       showToast('已删除该水平价位线');
       render();
+      return;
+    }
+    if (hitTestToolRaw(x, y)) {
+      e.preventDefault();
+      openToolCtxMenu(x, y);
     }
   });
 
@@ -4575,6 +4631,7 @@
     applyPanelState(state.panelState, false);
     applyPanelTab(state.panelTab, false);
     el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
+    updateToolControlStates();
 
     // Sync active buttons from saved prefs
     el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === state.market));
@@ -4619,6 +4676,7 @@
     el.sharedLeverageBox.classList.toggle('hidden', state.market === 'spot');
 
     const m = computeMetrics();
+    updateToolControlStates();
     if (!m) {
       el.posNotionalPreview.textContent = '名义 ≈ -- U';
       el.riskStatusTag.textContent = '未画框';
@@ -5137,6 +5195,112 @@
     showToast(state.magnet ? '🧲 磁铁吸附已开启（自动贴合K线高低点）' : '磁铁吸附已关闭');
   }
 
+  function updateToolControlStates() {
+    const hasTool = Boolean(state.tool);
+    const locked = Boolean(state.tool && state.tool.locked);
+    const behind = state.toolLayer === 'behind';
+    const hidden = Boolean(state.toolHidden);
+
+    if (el.railLockToolBtn) {
+      el.railLockToolBtn.classList.toggle('locked-active', locked);
+      el.railLockToolBtn.title = locked
+        ? '风控框已锁定（点击或按 L 解锁拖动）'
+        : '锁定风控框位置，防误触拖动 (快捷键 L)';
+    }
+    if (el.railLayerToolBtn) {
+      el.railLayerToolBtn.classList.toggle('layer-behind-active', behind);
+      el.railLayerToolBtn.title = behind
+        ? '当前：置于 K 线下层（点击切回 K 线上层）'
+        : '当前：置于 K 线上层（点击置于 K 线下层，不挡 K 线）';
+    }
+    if (el.railHideToolBtn) {
+      el.railHideToolBtn.classList.toggle('hidden-active', hidden);
+      el.railHideToolBtn.title = hidden
+        ? '风控框已隐藏（点击或按 H 恢复显示）'
+        : '临时隐藏风控框，零遮挡看纯 K 线 (快捷键 H)';
+    }
+    if (el.panelLockToolBtn) {
+      el.panelLockToolBtn.classList.toggle('locked', locked);
+      el.panelLockToolBtn.classList.toggle('hidden', !hasTool);
+      el.panelLockToolBtn.textContent = locked ? '🔒 已锁定' : '🔓 未锁';
+      el.panelLockToolBtn.title = locked
+        ? '点击解锁风控框与价格输入 (快捷键 L)'
+        : '点击锁定风控框位置与价格，防误触拖动 (快捷键 L)';
+    }
+    if (el.tpPriceInput) el.tpPriceInput.disabled = !hasTool || locked;
+    if (el.entryPriceInput) el.entryPriceInput.disabled = !hasTool || locked;
+    if (el.slPriceInput) el.slPriceInput.disabled = !hasTool || locked;
+  }
+
+  function closeToolCtxMenu() {
+    if (el.toolCtxMenu) el.toolCtxMenu.classList.add('hidden');
+  }
+
+  function openToolCtxMenu(x, y) {
+    if (!el.toolCtxMenu || !state.tool) return;
+    const locked = Boolean(state.tool.locked);
+    const behind = state.toolLayer === 'behind';
+    if (el.ctxLockLabel) el.ctxLockLabel.textContent = locked ? '解锁风控框 (允许拖动)' : '锁定风控框 (防误触)';
+    if (el.ctxLockBtn) el.ctxLockBtn.querySelector('.ctx-ico').textContent = locked ? '🔓' : '🔒';
+    if (el.ctxLayerLabel) el.ctxLayerLabel.textContent = behind ? '置于 K 线上层' : '置于 K 线下层';
+    if (el.ctxLayerBtn) el.ctxLayerBtn.querySelector('.ctx-ico').textContent = behind ? '⬆' : '⬇';
+    if (el.ctxHideLabel) el.ctxHideLabel.textContent = state.toolHidden ? '显示风控框' : '临时隐藏风控框';
+
+    el.toolCtxMenu.classList.remove('hidden');
+    const stageW = chartStage.clientWidth || 600;
+    const stageH = chartStage.clientHeight || 400;
+    const menuW = el.toolCtxMenu.offsetWidth || 200;
+    const menuH = el.toolCtxMenu.offsetHeight || 140;
+    const left = Math.max(8, Math.min(stageW - menuW - 8, x + 6));
+    const top = Math.max(8, Math.min(stageH - menuH - 8, y + 6));
+    el.toolCtxMenu.style.left = `${left}px`;
+    el.toolCtxMenu.style.top = `${top}px`;
+  }
+
+  function toggleToolLock() {
+    if (!state.tool) {
+      showToast('当前还没有放置风控框');
+      return;
+    }
+    state.tool.locked = !state.tool.locked;
+    saveCurrentSymbolProfile(true);
+    updateToolControlStates();
+    render();
+    showToast(
+      state.tool.locked
+        ? '🔒 风控框已锁定：防误触拖动，右键框体或按 L 随时解锁'
+        : '🔓 风控框已解锁，可自由拖动调整点位'
+    );
+  }
+
+  function toggleToolLayer() {
+    state.toolLayer = state.toolLayer === 'behind' ? 'front' : 'behind';
+    persistPrefs(false);
+    updateToolControlStates();
+    render();
+    showToast(
+      state.toolLayer === 'behind'
+        ? '⬇ 已置于 K 线下层：K 线与 EMA 均线优先在最前显示'
+        : '⬆ 已置于 K 线上层：风控信息栏优先显示'
+    );
+  }
+
+  function toggleToolHidden() {
+    if (!state.tool) {
+      showToast('当前还没有放置风控框');
+      return;
+    }
+    state.toolHidden = !state.toolHidden;
+    persistPrefs(false);
+    updateToolControlStates();
+    render();
+    showToast(
+      state.toolHidden
+        ? '👁 已临时隐藏风控框（配置保留，点眼睛或按 H 随时恢复）'
+        : '👁 已恢复显示风控框'
+    );
+  }
+
   // ---------------- FastBull-Style Layout Controls (Panel Dock, Resize, Tabs, Popover, Clock) ----------------
   function updateIndicatorCountBadge() {
     if (!el.indicatorCountBadge) return;
@@ -5219,6 +5383,7 @@
     state.symbolFilter = 'all';
     el.symbolFilterTabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
     el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
+    updateToolControlStates();
     el.symbolCountBadge.textContent = state.market === 'us' ? '全美股' : '全部';
     if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', state.market !== 'us');
     applySymbolProfileSettings(state.market, state.symbol);
@@ -5353,7 +5518,10 @@
     });
     el.rsiParamMenu.addEventListener('click', (e) => e.stopPropagation());
   }
-  document.addEventListener('click', closeParamPopovers);
+  document.addEventListener('click', () => {
+    closeParamPopovers();
+    closeToolCtxMenu();
+  });
 
   // Clicking EMA legend items on chart top-left toggles the matching topbar EMA checkbox
   [
@@ -5454,37 +5622,33 @@
   });
 
   window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement ? document.activeElement.tagName : '';
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
     if (e.key === 'Escape') {
       closeSymbolModal();
       if (el.journalModalBackdrop) el.journalModalBackdrop.classList.add('hidden');
       el.alertsModalBackdrop.classList.add('hidden');
       closeParamPopovers();
+      closeToolCtxMenu();
       state.pendingDraw = null;
       state.measureBox = null;
       setDrawMode('pointer');
       render();
-    } else if (
-      (e.ctrlKey || e.metaKey) &&
-      e.key.toLowerCase() === 'z' &&
-      document.activeElement.tagName !== 'INPUT' &&
-      document.activeElement.tagName !== 'TEXTAREA'
-    ) {
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isTyping) {
       e.preventDefault();
       undoLastDrawing();
-    } else if (
-      e.key === '/' &&
-      document.activeElement.tagName !== 'INPUT' &&
-      document.activeElement.tagName !== 'TEXTAREA'
-    ) {
+    } else if (e.key === '/' && !isTyping) {
       e.preventDefault();
       openSymbolModal(false);
-    } else if (
-      e.key === ']' &&
-      document.activeElement.tagName !== 'INPUT' &&
-      document.activeElement.tagName !== 'TEXTAREA'
-    ) {
+    } else if (e.key === ']' && !isTyping) {
       e.preventDefault();
       applyPanelState(state.panelState === 'expanded' ? 'hidden' : 'expanded');
+    } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'l' && !isTyping) {
+      e.preventDefault();
+      toggleToolLock();
+    } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'h' && !isTyping) {
+      e.preventDefault();
+      toggleToolHidden();
     }
   });
 
@@ -5748,10 +5912,45 @@
   el.railFitBtn.addEventListener('click', () => fitView(true));
   el.clearToolBtn.addEventListener('click', () => {
     state.tool = null;
+    state.toolHidden = false;
     saveCurrentSymbolProfile(true);
     updatePanelUI();
     render();
   });
+  if (el.railLockToolBtn) el.railLockToolBtn.addEventListener('click', toggleToolLock);
+  if (el.railLayerToolBtn) el.railLayerToolBtn.addEventListener('click', toggleToolLayer);
+  if (el.railHideToolBtn) el.railHideToolBtn.addEventListener('click', toggleToolHidden);
+  if (el.panelLockToolBtn) el.panelLockToolBtn.addEventListener('click', toggleToolLock);
+  if (el.toolCtxMenu) el.toolCtxMenu.addEventListener('click', (e) => e.stopPropagation());
+  if (el.ctxLockBtn) {
+    el.ctxLockBtn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      toggleToolLock();
+    });
+  }
+  if (el.ctxLayerBtn) {
+    el.ctxLayerBtn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      toggleToolLayer();
+    });
+  }
+  if (el.ctxHideBtn) {
+    el.ctxHideBtn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      toggleToolHidden();
+    });
+  }
+  if (el.ctxDeleteBtn) {
+    el.ctxDeleteBtn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      state.tool = null;
+      state.toolHidden = false;
+      saveCurrentSymbolProfile(true);
+      updatePanelUI();
+      render();
+      showToast('已删除当前风控框');
+    });
+  }
   el.railClearLinesBtn.addEventListener('click', () => {
     state.hlines = [];
     state.drawings = [];
@@ -5938,6 +6137,11 @@
   function onPriceBoxChange(inputEl, field) {
     inputEl.addEventListener('change', () => {
       if (!state.tool) return;
+      if (state.tool.locked) {
+        updatePanelUI();
+        showToast('🔒 风控框已锁定，请先解锁再修改价格');
+        return;
+      }
       const val = parseFloat(inputEl.value);
       if (!Number.isFinite(val) || val <= 0) return;
       const t = state.tool;
@@ -5966,6 +6170,10 @@
   el.snapToRiskBtn.addEventListener('click', () => {
     const m = computeMetrics();
     if (!state.tool || !m || m.riskLimitPrice === null) return;
+    if (state.tool.locked) {
+      showToast('🔒 风控框已锁定，请先解锁再对齐止损');
+      return;
+    }
     state.tool.sl = m.riskLimitPrice;
     saveCurrentSymbolProfile(true);
     showToast(`止损已精确对齐至 ${m.riskLimitPct}% 风险上限价 (${fmtPrice(m.riskLimitPrice)})`);
