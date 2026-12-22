@@ -370,6 +370,10 @@
 
           <!-- TradingView / OpenMarket-Style Right-Click Context Menu for Position Tool -->
           <div class="tool-ctx-menu hidden" id="toolCtxMenu" role="menu">
+            <button type="button" class="tool-ctx-item" id="ctxSnapEntryBtn">
+              <span class="ctx-ico">🎯</span>
+              <span class="ctx-label">开仓价对齐现价</span>
+            </button>
             <button type="button" class="tool-ctx-item" id="ctxFlipBtn">
               <span class="ctx-ico">⇅</span>
               <span class="ctx-label" id="ctxFlipLabel">反转方向 (多 ↔ 空)</span>
@@ -696,6 +700,12 @@
                       <input type="checkbox" id="showRRulerToggle" checked />
                       <span>画金字塔加仓线 (+2R / +3R)</span>
                     </label>
+                  </div>
+
+                  <div class="backup-row">
+                    <button type="button" class="backup-btn" id="exportBackupBtn" title="导出全部交易对的独立仓位、风控框、画线与偏好设置到本地 JSON">⬇ 导出配置备份</button>
+                    <button type="button" class="backup-btn" id="importBackupBtn" title="从本地 JSON 备份恢复全部品种配置并同步到 VPS">⬆ 导入恢复</button>
+                    <input type="file" id="importBackupInput" accept="application/json,.json" class="hidden" />
                   </div>
                 </div>
               </div>

@@ -645,6 +645,7 @@
     toolLockBtn: document.getElementById('toolLockBtn'),
     toolRestorePill: document.getElementById('toolRestorePill'),
     toolCtxMenu: document.getElementById('toolCtxMenu'),
+    ctxSnapEntryBtn: document.getElementById('ctxSnapEntryBtn'),
     ctxFlipBtn: document.getElementById('ctxFlipBtn'),
     ctxFlipLabel: document.getElementById('ctxFlipLabel'),
     ctxLockBtn: document.getElementById('ctxLockBtn'),
@@ -700,6 +701,9 @@
     showLiqToggle: document.getElementById('showLiqToggle'),
     showRiskLineToggle: document.getElementById('showRiskLineToggle'),
     showRRulerToggle: document.getElementById('showRRulerToggle'),
+    exportBackupBtn: document.getElementById('exportBackupBtn'),
+    importBackupBtn: document.getElementById('importBackupBtn'),
+    importBackupInput: document.getElementById('importBackupInput'),
     atrStopBadge: document.getElementById('atrStopBadge'),
 
     riskStatusTag: document.getElementById('riskStatusTag'),
@@ -5317,6 +5321,138 @@
     el.toolCtxMenu.style.top = `${top}px`;
   }
 
+  function snapEntryToLivePrice() {
+    if (!state.tool || !state.candles.length) return;
+    if (state.tool.locked) {
+      showToast('🔒 风控框已锁定，请先解锁再对齐现价');
+      return;
+    }
+    const lastPrice = state.candles[state.candles.length - 1].close;
+    if (!Number.isFinite(lastPrice) || lastPrice <= 0) return;
+    const t = state.tool;
+    const minGap = Math.max(1e-7, lastPrice * 0.0002);
+    const insideBounds =
+      t.side === 'long'
+        ? lastPrice > t.sl + minGap && lastPrice < t.tp - minGap
+        : lastPrice < t.sl - minGap && lastPrice > t.tp + minGap;
+
+    if (insideBounds) {
+      t.entry = lastPrice;
+      if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
+        t.sl = clampSlToRiskLimit(t.side, t.entry, t.sl);
+      }
+      t.shot2 = defaultShot2ForTool(t);
+      saveCurrentSymbolProfile(true);
+      updatePanelUI();
+      render();
+      showToast(`🎯 开仓价已对齐现价 ${fmtPrice(lastPrice)}（保留原结构 TP/SL）`);
+    } else {
+      const tpDist = Math.abs(t.tp - t.entry);
+      const slDist = Math.abs(t.entry - t.sl);
+      t.entry = lastPrice;
+      if (t.side === 'long') {
+        t.tp = lastPrice + tpDist;
+        t.sl = Math.max(MIN_LOG_PRICE, lastPrice - slDist);
+      } else {
+        t.tp = Math.max(MIN_LOG_PRICE, lastPrice - tpDist);
+        t.sl = lastPrice + slDist;
+      }
+      if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
+        t.sl = clampSlToRiskLimit(t.side, t.entry, t.sl);
+      }
+      t.shot2 = defaultShot2ForTool(t);
+      saveCurrentSymbolProfile(true);
+      updatePanelUI();
+      render();
+      showToast(`🎯 现价已超出原区间，已整体平移对齐现价 ${fmtPrice(lastPrice)}`);
+    }
+  }
+
+  function exportConfigBackup() {
+    saveCurrentSymbolProfile(false);
+    persistPrefs(false);
+    let prefsObj = {};
+    try {
+      prefsObj = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    } catch (_) {}
+    const payload = {
+      app: 'RiskChart Pro',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      prefs: prefsObj,
+      profiles: symbolProfiles,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const dt = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const fname = `riskchart-backup-${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}-${pad(dt.getHours())}${pad(dt.getMinutes())}.json`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const count = Object.keys(symbolProfiles || {}).length;
+    showToast(`⬇ 已导出配置备份（含 ${count} 个品种独立配置）`);
+  }
+
+  function importConfigBackup(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        if (!parsed || typeof parsed !== 'object' || (!parsed.profiles && !parsed.prefs)) {
+          throw new Error('不是有效的 RiskChart 备份文件');
+        }
+        let restoredCount = 0;
+        if (parsed.profiles && typeof parsed.profiles === 'object') {
+          Object.entries(parsed.profiles).forEach(([k, v]) => {
+            if (v && typeof v === 'object') {
+              symbolProfiles[k] = { ...v, updatedAt: Date.now() };
+              restoredCount++;
+            }
+          });
+          localStorage.setItem(PROFILES_KEY, JSON.stringify(symbolProfiles));
+          flushProfilesToVps(null);
+        }
+        if (parsed.prefs && typeof parsed.prefs === 'object') {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed.prefs));
+          const p = parsed.prefs;
+          if (Array.isArray(p.pinnedTabs) && p.pinnedTabs.length) state.pinnedTabs = p.pinnedTabs;
+          if (Array.isArray(p.usPinnedTabs) && p.usPinnedTabs.length) state.usPinnedTabs = p.usPinnedTabs;
+          if (p.chartTheme === 'light' || p.chartTheme === 'dark') {
+            state.chartTheme = p.chartTheme;
+            document.body.dataset.theme = state.chartTheme;
+            el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️' : '🌙';
+          }
+          if (p.candleStyleV3) state.candleStyle = p.candleStyleV3;
+          if (p.toolLayer === 'behind' || p.toolLayer === 'front') state.toolLayer = p.toolLayer;
+          if (p.bollParams) state.bollParams = p.bollParams;
+          if (p.obvParams) state.obvParams = p.obvParams;
+          if (p.rsiParams) state.rsiParams = p.rsiParams;
+          if (Array.isArray(p.alerts)) state.alerts = p.alerts;
+        }
+        applySymbolProfileSettings(state.market, state.symbol);
+        if (state.candles.length) {
+          recalcIndicators();
+          restoreSymbolProfileGeometry(state.market, state.symbol);
+        }
+        syncInputsFromState();
+        renderPinnedTabs();
+        updateAlertBadge();
+        updatePanelUI();
+        render();
+        showToast(`✅ 已成功恢复 ${restoredCount} 个品种配置并同步至 VPS`);
+      } catch (err) {
+        showToast(`导入失败：${err.message}`, true);
+      }
+    };
+    reader.readAsText(file);
+  }
+
   function flipPositionToolSide() {
     if (!state.tool) return;
     if (state.tool.locked) {
@@ -6047,6 +6183,12 @@
   if (el.toolLockBtn) el.toolLockBtn.addEventListener('click', toggleToolLock);
   if (el.toolRestorePill) el.toolRestorePill.addEventListener('click', toggleToolHidden);
   if (el.toolCtxMenu) el.toolCtxMenu.addEventListener('click', (e) => e.stopPropagation());
+  if (el.ctxSnapEntryBtn) {
+    el.ctxSnapEntryBtn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      snapEntryToLivePrice();
+    });
+  }
   if (el.ctxFlipBtn) {
     el.ctxFlipBtn.addEventListener('click', () => {
       closeToolCtxMenu();
@@ -6261,6 +6403,20 @@
     persistPrefs();
     render();
   });
+
+  if (el.exportBackupBtn) {
+    el.exportBackupBtn.addEventListener('click', exportConfigBackup);
+  }
+  if (el.importBackupBtn && el.importBackupInput) {
+    el.importBackupBtn.addEventListener('click', () => {
+      el.importBackupInput.value = '';
+      el.importBackupInput.click();
+    });
+    el.importBackupInput.addEventListener('change', () => {
+      const f = el.importBackupInput.files && el.importBackupInput.files[0];
+      if (f) importConfigBackup(f);
+    });
+  }
 
   // Pyramid 5:3:2 Rolling Plan Events (fixed +2R / +3R)
   el.pyrRatioPills.addEventListener('click', (e) => {
