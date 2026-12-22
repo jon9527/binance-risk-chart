@@ -2631,3 +2631,25 @@ body[data-theme="light"] .tool-ctx-item.danger {
   margin: 3px 6px;
   background: var(--border);
 }
+
+.tool-ctx-title {
+  padding: 4px 10px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.tool-ctx-item .ctx-check {
+  width: 16px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.tool-ctx-item.active-vis {
+  color: var(--text-primary);
+  font-weight: 600;
+}

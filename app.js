@@ -258,6 +258,9 @@
       tp: tool.tp,
       sl: tool.sl,
       locked: Boolean(tool.locked),
+      visMode: tool.visMode || 'all',
+      visAnchorMs: tool.visAnchorMs || null,
+      visAnchorLabel: tool.visAnchorLabel || null,
       isFuture,
       offsetStart: Math.max(-20, Math.min(80, tool.startIdx - lastIdx)),
       offsetEnd: Math.max(6, Math.min(160, tool.endIdx - lastIdx)),
@@ -288,6 +291,9 @@
       tp: savedTool.tp,
       sl: savedTool.sl,
       locked: Boolean(savedTool.locked),
+      visMode: savedTool.visMode || 'all',
+      visAnchorMs: Number.isFinite(Number(savedTool.visAnchorMs)) ? Number(savedTool.visAnchorMs) : null,
+      visAnchorLabel: savedTool.visAnchorLabel || null,
       startIdx,
       endIdx,
     };
@@ -641,10 +647,15 @@
     railHideToolBtn: document.getElementById('railHideToolBtn'),
     panelLockToolBtn: document.getElementById('panelLockToolBtn'),
     toolCtxMenu: document.getElementById('toolCtxMenu'),
+    ctxFlipBtn: document.getElementById('ctxFlipBtn'),
+    ctxFlipLabel: document.getElementById('ctxFlipLabel'),
     ctxLockBtn: document.getElementById('ctxLockBtn'),
     ctxLockLabel: document.getElementById('ctxLockLabel'),
     ctxLayerBtn: document.getElementById('ctxLayerBtn'),
     ctxLayerLabel: document.getElementById('ctxLayerLabel'),
+    ctxVisGteLabel: document.getElementById('ctxVisGteLabel'),
+    ctxVisLteLabel: document.getElementById('ctxVisLteLabel'),
+    ctxVisOnlyLabel: document.getElementById('ctxVisOnlyLabel'),
     ctxHideBtn: document.getElementById('ctxHideBtn'),
     ctxHideLabel: document.getElementById('ctxHideLabel'),
     ctxDeleteBtn: document.getElementById('ctxDeleteBtn'),
@@ -1666,6 +1677,9 @@
       tp,
       sl,
       locked: false,
+      visMode: 'all',
+      visAnchorMs: null,
+      visAnchorLabel: null,
       startIdx: lastIdx + 8,
       endIdx: lastIdx + 50,
     };
@@ -1978,7 +1992,7 @@
     ctx.clip();
 
     const metrics = computeMetrics();
-    const hasVisibleTool = Boolean(state.tool && metrics && !state.toolHidden);
+    const hasVisibleTool = Boolean(state.tool && metrics && isToolVisibleInCurrentInterval());
 
     drawVolume(plotW, plotH);
     if (state.showBoll) drawBOLL(plotW, plotH);
@@ -3699,7 +3713,7 @@
   }
 
   function hitTestToolRaw(mx, my) {
-    if (!state.tool || state.toolHidden) return null;
+    if (!state.tool || !isToolVisibleInCurrentInterval()) return null;
     const { plotW, plotH } = getChartDims();
     const x1 = idxToX(state.tool.startIdx, plotW);
     const x2 = idxToX(state.tool.endIdx, plotW);
@@ -3743,7 +3757,7 @@
   }
 
   function hitTestTool(mx, my) {
-    if (!state.tool || state.tool.locked || state.toolHidden) return null;
+    if (!state.tool || state.tool.locked || !isToolVisibleInCurrentInterval()) return null;
     return hitTestToolRaw(mx, my);
   }
 
@@ -5195,11 +5209,24 @@
     showToast(state.magnet ? '🧲 磁铁吸附已开启（自动贴合K线高低点）' : '磁铁吸附已关闭');
   }
 
+  function isToolVisibleInCurrentInterval() {
+    if (!state.tool || state.toolHidden) return false;
+    const mode = state.tool.visMode || 'all';
+    if (mode === 'all' || !state.tool.visAnchorMs) return true;
+    const curMs = window.BinanceIntervalMs(state.interval);
+    if (mode === 'only') return curMs === state.tool.visAnchorMs;
+    if (mode === 'lte') return curMs <= state.tool.visAnchorMs;
+    if (mode === 'gte') return curMs >= state.tool.visAnchorMs;
+    return true;
+  }
+
   function updateToolControlStates() {
     const hasTool = Boolean(state.tool);
     const locked = Boolean(state.tool && state.tool.locked);
     const behind = state.toolLayer === 'behind';
-    const hidden = Boolean(state.toolHidden);
+    const hiddenByManual = Boolean(state.toolHidden);
+    const hiddenByTf = hasTool && !hiddenByManual && !isToolVisibleInCurrentInterval();
+    const isEffectivelyHidden = hiddenByManual || hiddenByTf;
 
     if (el.railLockToolBtn) {
       el.railLockToolBtn.classList.toggle('locked-active', locked);
@@ -5214,10 +5241,21 @@
         : '当前：置于 K 线上层（点击置于 K 线下层，不挡 K 线）';
     }
     if (el.railHideToolBtn) {
-      el.railHideToolBtn.classList.toggle('hidden-active', hidden);
-      el.railHideToolBtn.title = hidden
-        ? '风控框已隐藏（点击或按 H 恢复显示）'
-        : '临时隐藏风控框，零遮挡看纯 K 线 (快捷键 H)';
+      el.railHideToolBtn.classList.toggle('hidden-active', isEffectivelyHidden);
+      if (hiddenByManual) {
+        el.railHideToolBtn.title = '风控框已隐藏（点击或按 H 恢复显示）';
+      } else if (hiddenByTf) {
+        const anc = state.tool.visAnchorLabel || '';
+        const ruleName =
+          state.tool.visMode === 'lte'
+            ? `${anc} 及以下`
+            : state.tool.visMode === 'gte'
+              ? `${anc} 及以上`
+              : `仅 ${anc}`;
+        el.railHideToolBtn.title = `当前周期 (${state.interval}) 按「${ruleName}」规则自动隐藏（点击恢复所有周期显示）`;
+      } else {
+        el.railHideToolBtn.title = '临时隐藏风控框，零遮挡看纯 K 线 (快捷键 H)';
+      }
     }
     if (el.panelLockToolBtn) {
       el.panelLockToolBtn.classList.toggle('locked', locked);
@@ -5240,21 +5278,89 @@
     if (!el.toolCtxMenu || !state.tool) return;
     const locked = Boolean(state.tool.locked);
     const behind = state.toolLayer === 'behind';
+    const curMode = state.tool.visMode || 'all';
+    const iv = state.interval;
+    const anc = state.tool.visAnchorLabel || iv;
+
+    if (el.ctxFlipLabel) {
+      el.ctxFlipLabel.textContent = state.tool.side === 'long' ? '反转为空单 (Long → Short)' : '反转为多单 (Short → Long)';
+    }
     if (el.ctxLockLabel) el.ctxLockLabel.textContent = locked ? '解锁风控框 (允许拖动)' : '锁定风控框 (防误触)';
     if (el.ctxLockBtn) el.ctxLockBtn.querySelector('.ctx-ico').textContent = locked ? '🔓' : '🔒';
     if (el.ctxLayerLabel) el.ctxLayerLabel.textContent = behind ? '置于 K 线上层' : '置于 K 线下层';
     if (el.ctxLayerBtn) el.ctxLayerBtn.querySelector('.ctx-ico').textContent = behind ? '⬆' : '⬇';
     if (el.ctxHideLabel) el.ctxHideLabel.textContent = state.toolHidden ? '显示风控框' : '临时隐藏风控框';
 
+    if (el.ctxVisGteLabel) el.ctxVisGteLabel.textContent = `当前及以上 (≥ ${curMode === 'gte' ? anc : iv})`;
+    if (el.ctxVisLteLabel) el.ctxVisLteLabel.textContent = `当前及以下 (≤ ${curMode === 'lte' ? anc : iv})`;
+    if (el.ctxVisOnlyLabel) el.ctxVisOnlyLabel.textContent = `仅当前 (${curMode === 'only' ? anc : iv})`;
+
+    el.toolCtxMenu.querySelectorAll('.ctx-vis-item').forEach((btn) => {
+      const active = btn.dataset.vis === curMode;
+      btn.classList.toggle('active-vis', active);
+      const chk = btn.querySelector('.ctx-check');
+      if (chk) chk.textContent = active ? '✓' : '';
+    });
+
     el.toolCtxMenu.classList.remove('hidden');
     const stageW = chartStage.clientWidth || 600;
     const stageH = chartStage.clientHeight || 400;
-    const menuW = el.toolCtxMenu.offsetWidth || 200;
-    const menuH = el.toolCtxMenu.offsetHeight || 140;
+    const menuW = el.toolCtxMenu.offsetWidth || 210;
+    const menuH = el.toolCtxMenu.offsetHeight || 280;
     const left = Math.max(8, Math.min(stageW - menuW - 8, x + 6));
     const top = Math.max(8, Math.min(stageH - menuH - 8, y + 6));
     el.toolCtxMenu.style.left = `${left}px`;
     el.toolCtxMenu.style.top = `${top}px`;
+  }
+
+  function flipPositionToolSide() {
+    if (!state.tool) return;
+    if (state.tool.locked) {
+      showToast('🔒 风控框已锁定，请先解锁再反转方向');
+      return;
+    }
+    const t = state.tool;
+    const tpDist = Math.abs(t.tp - t.entry);
+    const slDist = Math.abs(t.entry - t.sl);
+    t.side = t.side === 'long' ? 'short' : 'long';
+    if (t.side === 'long') {
+      t.tp = t.entry + tpDist;
+      t.sl = Math.max(MIN_LOG_PRICE, t.entry - slDist);
+    } else {
+      t.tp = Math.max(MIN_LOG_PRICE, t.entry - tpDist);
+      t.sl = t.entry + slDist;
+    }
+    if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
+      t.sl = clampSlToRiskLimit(t.side, t.entry, t.sl);
+    }
+    t.shot2 = defaultShot2ForTool(t);
+    saveCurrentSymbolProfile(true);
+    updatePanelUI();
+    render();
+    showToast(t.side === 'long' ? '⇅ 已镜像反转为做多 Long' : '⇅ 已镜像反转为做空 Short');
+  }
+
+  function setToolVisibilityMode(mode) {
+    if (!state.tool) return;
+    state.tool.visMode = mode;
+    if (mode === 'all') {
+      state.tool.visAnchorMs = null;
+      state.tool.visAnchorLabel = null;
+    } else {
+      state.tool.visAnchorMs = window.BinanceIntervalMs(state.interval);
+      state.tool.visAnchorLabel = state.interval;
+    }
+    state.toolHidden = false;
+    saveCurrentSymbolProfile(true);
+    updateToolControlStates();
+    render();
+    const labelMap = {
+      all: '所有周期均显示风控框',
+      gte: `仅在 ${state.interval} 及以上大周期显示`,
+      lte: `仅在 ${state.interval} 及以下周期显示（切更大周期自动隐藏）`,
+      only: `仅在当前 ${state.interval} 周期显示`,
+    };
+    showToast(`👁 显示规则：${labelMap[mode] || labelMap.all}`);
   }
 
   function toggleToolLock() {
@@ -5290,15 +5396,29 @@
       showToast('当前还没有放置风控框');
       return;
     }
-    state.toolHidden = !state.toolHidden;
+    if (state.toolHidden) {
+      state.toolHidden = false;
+      persistPrefs(false);
+      updateToolControlStates();
+      render();
+      showToast('👁 已恢复显示风控框');
+      return;
+    }
+    if (!isToolVisibleInCurrentInterval()) {
+      state.tool.visMode = 'all';
+      state.tool.visAnchorMs = null;
+      state.tool.visAnchorLabel = null;
+      saveCurrentSymbolProfile(true);
+      updateToolControlStates();
+      render();
+      showToast('👁 已恢复为「所有周期」显示风控框');
+      return;
+    }
+    state.toolHidden = true;
     persistPrefs(false);
     updateToolControlStates();
     render();
-    showToast(
-      state.toolHidden
-        ? '👁 已临时隐藏风控框（配置保留，点眼睛或按 H 随时恢复）'
-        : '👁 已恢复显示风控框'
-    );
+    showToast('👁 已临时隐藏风控框（配置保留，点眼睛或按 H 随时恢复）');
   }
 
   // ---------------- FastBull-Style Layout Controls (Panel Dock, Resize, Tabs, Popover, Clock) ----------------
@@ -5922,6 +6042,20 @@
   if (el.railHideToolBtn) el.railHideToolBtn.addEventListener('click', toggleToolHidden);
   if (el.panelLockToolBtn) el.panelLockToolBtn.addEventListener('click', toggleToolLock);
   if (el.toolCtxMenu) el.toolCtxMenu.addEventListener('click', (e) => e.stopPropagation());
+  if (el.ctxFlipBtn) {
+    el.ctxFlipBtn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      flipPositionToolSide();
+    });
+  }
+  if (el.toolCtxMenu) {
+    el.toolCtxMenu.querySelectorAll('.ctx-vis-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        closeToolCtxMenu();
+        setToolVisibilityMode(btn.dataset.vis || 'all');
+      });
+    });
+  }
   if (el.ctxLockBtn) {
     el.ctxLockBtn.addEventListener('click', () => {
       closeToolCtxMenu();
