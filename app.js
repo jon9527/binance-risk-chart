@@ -1802,8 +1802,8 @@
     for (let i = 0; i < colWidths.length; i++) {
       const cw = colWidths[i];
       if (i > 0) {
-        // Draw crisp vertical "|" divider at exact column boundary
-        c.fillStyle = 'rgba(255, 255, 255, 0.28)';
+        // Draw crisp vertical "|" divider at exact column boundary (adapts to light/dark theme)
+        c.fillStyle = state.chartTheme === 'light' ? 'rgba(15, 23, 42, 0.24)' : 'rgba(255, 255, 255, 0.28)';
         c.textAlign = 'center';
         c.fillText('|', curX, y + 0.5);
       }
@@ -1842,17 +1842,35 @@
     }
   }
 
-  function drawDangerHatch(c, x, y, w, h) {
+  function drawSubtleLossTexture(c, x, y, w, h, isLight) {
     if (w <= 0 || h <= 0) return;
     c.save();
     c.beginPath();
     c.rect(x, y, w, h);
     c.clip();
-    c.fillStyle = 'rgba(246, 70, 93, 0.24)';
-    c.fillRect(x, y, w, h);
-    c.strokeStyle = 'rgba(246, 70, 93, 0.34)';
+    c.strokeStyle = isLight ? 'rgba(213, 94, 0, 0.14)' : 'rgba(251, 146, 60, 0.11)';
     c.lineWidth = 1;
-    for (let dx = -h; dx < w + h; dx += 12) {
+    for (let dx = -h; dx < w + h; dx += 18) {
+      c.beginPath();
+      c.moveTo(x + dx, y);
+      c.lineTo(x + dx + h, y + h);
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  function drawDangerHatch(c, x, y, w, h) {
+    if (w <= 0 || h <= 0) return;
+    const isLight = state.chartTheme === 'light';
+    c.save();
+    c.beginPath();
+    c.rect(x, y, w, h);
+    c.clip();
+    c.fillStyle = isLight ? 'rgba(220, 38, 38, 0.16)' : 'rgba(239, 68, 68, 0.22)';
+    c.fillRect(x, y, w, h);
+    c.strokeStyle = isLight ? 'rgba(220, 38, 38, 0.36)' : 'rgba(248, 113, 113, 0.42)';
+    c.lineWidth = 1.15;
+    for (let dx = -h; dx < w + h; dx += 11) {
       c.beginPath();
       c.moveTo(x + dx, y);
       c.lineTo(x + dx + h, y + h);
@@ -2044,21 +2062,21 @@
         const isFree = (y) => y >= 10 && y <= plotH - 10 && busyY.every((by) => Math.abs(y - by) > 20);
 
         if (isFree(yBe2)) {
-          drawPriceAxisTag(ctx, plotW, yBe2, metrics.pyramid.s2.avgPrice, '#7c2d12', '#fde047');
+          drawPriceAxisTag(ctx, plotW, yBe2, metrics.pyramid.s2.avgPrice, '#b45309', '#fef08a');
           busyY.push(yBe2);
         }
         if (isFree(yBe3)) {
-          drawPriceAxisTag(ctx, plotW, yBe3, metrics.pyramid.s3.avgPrice, '#164e63', '#fde047');
+          drawPriceAxisTag(ctx, plotW, yBe3, metrics.pyramid.s3.avgPrice, '#6d28d9', '#f3e8ff');
         }
-        if (yS2 >= 0 && yS2 <= plotH) drawPriceAxisTag(ctx, plotW, yS2, metrics.pyramid.s2.price, '#c2410c', '#fff');
-        if (yS3 >= 0 && yS3 <= plotH) drawPriceAxisTag(ctx, plotW, yS3, metrics.pyramid.s3.price, '#0e7490', '#fff');
+        if (yS2 >= 0 && yS2 <= plotH) drawPriceAxisTag(ctx, plotW, yS2, metrics.pyramid.s2.price, '#d97706', '#fff');
+        if (yS3 >= 0 && yS3 <= plotH) drawPriceAxisTag(ctx, plotW, yS3, metrics.pyramid.s3.price, '#7c3aed', '#fff');
       }
-      if (tpY >= 0 && tpY <= plotH) drawPriceAxisTag(ctx, plotW, tpY, state.tool.tp, '#0a875a', '#fff');
+      if (tpY >= 0 && tpY <= plotH) drawPriceAxisTag(ctx, plotW, tpY, state.tool.tp, '#0284c7', '#fff');
       if (entryY >= 0 && entryY <= plotH && Math.abs(entryY - lastPriceY) > 22) {
-        drawPriceAxisTag(ctx, plotW, entryY, state.tool.entry, '#374151', '#fff');
+        drawPriceAxisTag(ctx, plotW, entryY, state.tool.entry, '#475569', '#fff');
       }
       if (slY >= 0 && slY <= plotH) {
-        drawPriceAxisTag(ctx, plotW, slY, state.tool.sl, metrics.isOverRisk ? '#dc2626' : '#b91c1c', '#fff');
+        drawPriceAxisTag(ctx, plotW, slY, state.tool.sl, metrics.isOverRisk ? '#dc2626' : '#d55e00', '#fff');
       }
     }
 
@@ -3234,6 +3252,7 @@
 
   function drawPositionTool(plotW, plotH, m) {
     const tool = state.tool;
+    const isLight = state.chartTheme === 'light';
     const x1 = idxToX(tool.startIdx, plotW);
     const x2 = idxToX(tool.endIdx, plotW);
     const leftX = Math.min(x1, x2);
@@ -3244,17 +3263,32 @@
     const yTp = priceToY(tool.tp, plotH);
     const ySl = priceToY(tool.sl, plotH);
 
-    // TP Region
+    // Okabe-Ito Colorblind-Safe & Low-Eye-Strain Palette (Ocean Blue TP vs Vermilion-Orange SL)
+    const tpZoneFill = isLight ? 'rgba(2, 132, 199, 0.13)' : 'rgba(14, 165, 233, 0.16)';
+    const tpAccent = isLight ? '#0284c7' : '#38bdf8';
+    const slZoneFill = m.isOverRisk
+      ? (isLight ? 'rgba(220, 38, 38, 0.17)' : 'rgba(239, 68, 68, 0.22)')
+      : (isLight ? 'rgba(213, 94, 0, 0.14)' : 'rgba(234, 88, 12, 0.18)');
+    const slAccent = m.isOverRisk
+      ? (isLight ? '#dc2626' : '#f87171')
+      : (isLight ? '#d55e00' : '#fb923c');
+
+    // TP Region (Smooth Calm Ocean-Blue + Crisp 3px Left Accent Stripe)
     const tpTop = Math.min(yEntry, yTp);
     const tpH = Math.abs(yEntry - yTp);
-    ctx.fillStyle = 'rgba(14, 203, 129, 0.14)';
+    ctx.fillStyle = tpZoneFill;
     ctx.fillRect(leftX, tpTop, boxW, tpH);
+    ctx.fillStyle = tpAccent;
+    ctx.fillRect(leftX, tpTop, 3, tpH);
 
-    // SL Region
+    // SL Region (Warm Vermilion-Orange + Subtle Diagonal Texture + Crisp 3px Left Accent Stripe)
     const slTop = Math.min(yEntry, ySl);
     const slH = Math.abs(yEntry - ySl);
-    ctx.fillStyle = m.isOverRisk ? 'rgba(246, 70, 93, 0.18)' : 'rgba(246, 70, 93, 0.14)';
+    ctx.fillStyle = slZoneFill;
     ctx.fillRect(leftX, slTop, boxW, slH);
+    drawSubtleLossTexture(ctx, leftX, slTop, boxW, slH, isLight);
+    ctx.fillStyle = slAccent;
+    ctx.fillRect(leftX, slTop, 3, slH);
 
     // Over-risk hatched danger zone & 5% Risk Limit Dashed Line
     if (state.showRiskLine && m.riskLimitPrice !== null) {
@@ -3265,7 +3299,7 @@
       }
 
       ctx.save();
-      ctx.strokeStyle = m.isOverRisk ? '#ff4d6d' : '#f0b90b';
+      ctx.strokeStyle = m.isOverRisk ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#b45309' : '#f0b90b');
       ctx.lineWidth = 1.6;
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
@@ -3274,7 +3308,7 @@
       ctx.stroke();
       ctx.restore();
 
-      // Account Max Risk Limit Line (e.g. 5% = -50.00 U), cleanly distinct from dynamic trade 1R!
+      // Account Max Risk Limit Line (e.g. 5% = -50.00 U)
       const riskLabel = `${m.riskLimitPct}% 风险上限 (-${fmtUsdt(m.maxRiskUsdt)} U)`;
       const riskLabelY = Math.abs(yRisk - ySl) < 26 ? yRisk - 18 : yRisk;
       drawPill(
@@ -3282,9 +3316,15 @@
         leftX + 14,
         riskLabelY,
         riskLabel,
-        m.isOverRisk ? 'rgba(153, 27, 27, 0.92)' : 'rgba(120, 88, 6, 0.92)',
-        m.isOverRisk ? '#fecaca' : '#fef08a',
-        m.isOverRisk ? '#f6465d' : '#f0b90b'
+        m.isOverRisk
+          ? (isLight ? 'rgba(254, 226, 226, 0.96)' : 'rgba(153, 27, 27, 0.94)')
+          : (isLight ? 'rgba(254, 243, 199, 0.96)' : 'rgba(120, 88, 6, 0.94)'),
+        m.isOverRisk
+          ? (isLight ? '#991b1b' : '#fecaca')
+          : (isLight ? '#92400e' : '#fef08a'),
+        m.isOverRisk
+          ? (isLight ? '#dc2626' : '#f87171')
+          : (isLight ? '#d97706' : '#f0b90b')
       );
     }
 
@@ -3293,8 +3333,8 @@
       const yLiq = priceToY(m.liqPrice, plotH);
       if (yLiq >= 0 && yLiq <= plotH) {
         ctx.save();
-        ctx.strokeStyle = '#fb923c';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = isLight ? '#c2410c' : '#fb923c';
+        ctx.lineWidth = 1.25;
         ctx.setLineDash([2, 3]);
         ctx.beginPath();
         ctx.moveTo(leftX, yLiq);
@@ -3307,30 +3347,30 @@
           leftX + 14,
           yLiq,
           `⚡ 预估强平 ${fmtPrice(m.liqPrice)}`,
-          'rgba(124, 45, 18, 0.88)',
-          '#fed7aa',
-          '#fb923c'
+          isLight ? 'rgba(255, 237, 213, 0.96)' : 'rgba(124, 45, 18, 0.90)',
+          isLight ? '#9a3412' : '#fed7aa',
+          isLight ? '#ea580c' : '#fb923c'
         );
       }
     }
 
-    // Entry / TP / SL lines
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
-    ctx.lineWidth = 1.3;
+    // Entry / TP / SL Horizontal Lines (Crisp in Both Day & Night Modes)
+    ctx.strokeStyle = isLight ? 'rgba(51, 65, 85, 0.78)' : 'rgba(226, 232, 240, 0.78)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(leftX, yEntry);
     ctx.lineTo(rightX, yEntry);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(14, 203, 129, 0.68)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = tpAccent;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(leftX, yTp);
     ctx.lineTo(rightX, yTp);
     ctx.stroke();
 
-    ctx.strokeStyle = m.isOverRisk ? '#ff3b5c' : 'rgba(246, 70, 93, 0.72)';
-    ctx.lineWidth = m.isOverRisk ? 2 : 1.2;
+    ctx.strokeStyle = slAccent;
+    ctx.lineWidth = m.isOverRisk ? 2.1 : 1.6;
     ctx.beginPath();
     ctx.moveTo(leftX, ySl);
     ctx.lineTo(rightX, ySl);
@@ -3415,7 +3455,7 @@
       const be2LabelY = beTooClose ? (yBe2 > yBe3 ? yBe2 + 8 : yBe2 - 8) : yBe2;
       const be3LabelY = beTooClose ? (yBe3 < yBe2 ? yBe3 - 8 : yBe3 + 8) : yBe3;
 
-      const drawBreakevenLine = (exactY, labelY, tagText, price, lineColor, tagBg, bodyBg, border) => {
+      const drawBreakevenLine = (exactY, labelY, tagText, price, lineColor, tagBg, bodyBg, bodyFg, border) => {
         if (exactY < 8 || exactY > plotH - 8) return;
         ctx.save();
         ctx.strokeStyle = lineColor;
@@ -3438,7 +3478,7 @@
             '#ffffff',
             fmtPrice(price),
             bodyBg,
-            '#fde047',
+            bodyFg,
             border,
             leftX + 16
           );
@@ -3450,28 +3490,30 @@
         be2LabelY,
         '2R保本',
         pyr.s2.avgPrice,
-        'rgba(249, 115, 22, 0.72)',
-        '#c2410c',
-        'rgba(67, 20, 7, 0.90)',
-        'rgba(249, 115, 22, 0.65)'
+        isLight ? 'rgba(217, 119, 6, 0.78)' : 'rgba(245, 158, 11, 0.72)',
+        '#b45309',
+        isLight ? 'rgba(255, 251, 235, 0.96)' : 'rgba(69, 26, 3, 0.92)',
+        isLight ? '#92400e' : '#fde047',
+        isLight ? '#d97706' : 'rgba(245, 158, 11, 0.65)'
       );
       drawBreakevenLine(
         yBe3,
         be3LabelY,
         '3R保本',
         pyr.s3.avgPrice,
-        'rgba(6, 182, 212, 0.72)',
-        '#0e7490',
-        'rgba(8, 51, 68, 0.90)',
-        'rgba(6, 182, 212, 0.65)'
+        isLight ? 'rgba(124, 58, 237, 0.75)' : 'rgba(168, 85, 247, 0.75)',
+        '#6d28d9',
+        isLight ? 'rgba(245, 243, 255, 0.96)' : 'rgba(46, 16, 101, 0.92)',
+        isLight ? '#5b21b6' : '#e9d5ff',
+        isLight ? '#7c3aed' : 'rgba(168, 85, 247, 0.68)'
       );
 
-      // 2. Draw the +2R and +3R Add-Position Lines (aligned with TP / Long / SL)
+      // 2. Draw the +2R and +3R Add-Position Lines (Amber Gold & Royal Violet — distinct from Blue TP & Orange SL)
       const drawPyrTier = (tier, tag, lineColor, tagBg, mainBg, mainFg, border) => {
         const y = priceToY(tier.price, plotH);
         if (y < 10 || y > plotH - 10) return;
         ctx.save();
-        ctx.strokeStyle = tier.unlocked ? '#10b981' : lineColor;
+        ctx.strokeStyle = tier.unlocked ? tpAccent : lineColor;
         ctx.lineWidth = 1.5;
         ctx.setLineDash([7, 4]);
         ctx.beginPath();
@@ -3480,7 +3522,6 @@
         ctx.stroke();
         ctx.restore();
 
-        // Only draw bar if clear of TP / Entry / SL so bars never overlap
         if (Math.abs(y - yTp) > 25 && Math.abs(y - yEntry) > 25 && Math.abs(y - ySl) > 25) {
           const cells = tier === pyr.s2 ? s2Cells : s3Cells;
           drawAlignedBar(
@@ -3490,20 +3531,41 @@
             tagW,
             colWidths,
             tag,
-            tier.unlocked ? '#0ecb81' : tagBg,
-            tier.unlocked ? '#071c13' : '#ffffff',
+            tier.unlocked ? '#0284c7' : tagBg,
+            '#ffffff',
             cells,
-            tier.unlocked ? 'rgba(6, 78, 59, 0.92)' : mainBg,
-            tier.unlocked ? '#a7f3d0' : mainFg,
-            tier.unlocked ? '#10b981' : border
+            tier.unlocked
+              ? (isLight ? 'rgba(240, 249, 255, 0.97)' : 'rgba(12, 42, 68, 0.94)')
+              : mainBg,
+            tier.unlocked
+              ? (isLight ? '#0c4a6e' : '#bae6fd')
+              : mainFg,
+            tier.unlocked ? tpAccent : border
           );
         }
       };
 
-      drawPyrTier(pyr.s2, s2Tag, '#f97316', '#ea580c', 'rgba(124, 45, 18, 0.92)', '#ffedd5', 'rgba(249, 115, 22, 0.6)');
-      drawPyrTier(pyr.s3, s3Tag, '#06b6d4', '#0891b2', 'rgba(14, 74, 96, 0.92)', '#cffafe', 'rgba(6, 182, 212, 0.6)');
+      drawPyrTier(
+        pyr.s2,
+        s2Tag,
+        isLight ? '#d97706' : '#f59e0b',
+        '#d97706',
+        isLight ? 'rgba(255, 251, 235, 0.97)' : 'rgba(69, 34, 6, 0.94)',
+        isLight ? '#78350f' : '#fef3c7',
+        isLight ? '#d97706' : 'rgba(245, 158, 11, 0.6)'
+      );
+      drawPyrTier(
+        pyr.s3,
+        s3Tag,
+        isLight ? '#7c3aed' : '#a855f7',
+        '#7c3aed',
+        isLight ? 'rgba(245, 243, 255, 0.97)' : 'rgba(46, 16, 101, 0.94)',
+        isLight ? '#4c1d95' : '#ede9fe',
+        isLight ? '#7c3aed' : 'rgba(168, 85, 247, 0.62)'
+      );
     }
 
+    // TP Bar (High-Contrast Ocean Blue — Day & Night)
     drawAlignedBar(
       ctx,
       barX,
@@ -3511,14 +3573,15 @@
       tagW,
       colWidths,
       'TP',
-      '#0ecb81',
-      '#071c13',
+      isLight ? '#0369a1' : '#0284c7',
+      '#ffffff',
       tpCells,
-      'rgba(11, 56, 42, 0.94)',
-      '#6ee7b7',
-      'rgba(14, 203, 129, 0.48)'
+      isLight ? 'rgba(240, 249, 255, 0.97)' : 'rgba(10, 32, 52, 0.95)',
+      isLight ? '#0c4a6e' : '#e0f2fe',
+      isLight ? '#0284c7' : 'rgba(56, 189, 248, 0.65)'
     );
 
+    // Entry Bar (Clean High-Contrast Slate — Day & Night)
     drawAlignedBar(
       ctx,
       barX,
@@ -3526,14 +3589,15 @@
       tagW,
       colWidths,
       sideLabel,
-      '#525b68',
-      '#f8fafc',
+      isLight ? '#334155' : '#475569',
+      '#ffffff',
       entryCells,
-      'rgba(28, 34, 44, 0.95)',
-      '#e2e8f0',
-      'rgba(148, 163, 184, 0.38)'
+      isLight ? 'rgba(248, 250, 252, 0.97)' : 'rgba(24, 31, 44, 0.96)',
+      isLight ? '#0f172a' : '#f1f5f9',
+      isLight ? '#64748b' : 'rgba(148, 163, 184, 0.48)'
     );
 
+    // SL Bar (High-Contrast Vermilion Orange / Crimson Over-Risk — Day & Night)
     drawAlignedBar(
       ctx,
       barX,
@@ -3541,12 +3605,18 @@
       tagW,
       colWidths,
       'SL',
-      m.isOverRisk ? '#ff1f45' : '#f6465d',
+      m.isOverRisk ? '#dc2626' : (isLight ? '#c2410c' : '#d55e00'),
       '#ffffff',
       slCells,
-      m.isOverRisk ? 'rgba(136, 19, 55, 0.96)' : 'rgba(69, 20, 29, 0.94)',
-      m.isOverRisk ? '#ffe4e6' : '#fda4af',
-      m.isOverRisk ? '#ff4d6d' : 'rgba(246, 70, 93, 0.48)'
+      m.isOverRisk
+        ? (isLight ? 'rgba(254, 242, 242, 0.97)' : 'rgba(92, 16, 26, 0.96)')
+        : (isLight ? 'rgba(255, 247, 237, 0.97)' : 'rgba(54, 22, 8, 0.95)'),
+      m.isOverRisk
+        ? (isLight ? '#991b1b' : '#fecaca')
+        : (isLight ? '#7c2d12' : '#ffedd5'),
+      m.isOverRisk
+        ? (isLight ? '#dc2626' : '#f87171')
+        : (isLight ? '#d55e00' : 'rgba(251, 146, 60, 0.65)')
     );
 
     if (m.isOverRisk) {
