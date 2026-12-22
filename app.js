@@ -3691,61 +3691,38 @@
     }
     const isLight = state.chartTheme === 'light';
     const locked = Boolean(state.tool.locked);
-    const btnW = 24;
+    const pillW = 24;
     const pillH = 20;
-    const pillW = btnW * 2;
     const pillX = Math.max(6, Math.min(plotW - pillW - 6, Math.max(anc.leftX, anc.barRightX - pillW)));
     const pillY = anc.topY >= 56 ? anc.topY - pillH - 14 : Math.min(plotH - pillH - 6, anc.bottomY + 14);
 
     state._toolActionRects = {
-      lock: { x: pillX, y: pillY, w: btnW, h: pillH },
-      hide: { x: pillX + btnW, y: pillY, w: btnW, h: pillH },
+      lock: { x: pillX, y: pillY, w: pillW, h: pillH },
     };
 
     const hoverLock = state.hoverToolAction === 'lock';
-    const hoverHide = state.hoverToolAction === 'hide';
 
     ctx.save();
-    // Frosted container pill
+    // Sleek single-icon Lock/Unlock micro-button on box corner
     drawRoundRect(ctx, pillX, pillY, pillW, pillH, 6);
-    ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(18, 24, 36, 0.92)';
+    ctx.fillStyle = locked
+      ? (hoverLock
+          ? (isLight ? 'rgba(254, 243, 199, 0.98)' : 'rgba(58, 40, 12, 0.96)')
+          : (isLight ? 'rgba(254, 243, 199, 0.94)' : 'rgba(42, 30, 11, 0.94)'))
+      : (hoverLock
+          ? (isLight ? 'rgba(241, 245, 249, 0.98)' : 'rgba(30, 41, 59, 0.96)')
+          : (isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(18, 24, 36, 0.90)'));
     ctx.fill();
     ctx.strokeStyle = locked
-      ? (isLight ? 'rgba(217, 119, 6, 0.6)' : 'rgba(245, 158, 11, 0.58)')
-      : (isLight ? 'rgba(100, 116, 139, 0.35)' : 'rgba(148, 163, 184, 0.28)');
+      ? (isLight ? 'rgba(217, 119, 6, 0.65)' : 'rgba(245, 158, 11, 0.65)')
+      : (hoverLock
+          ? (isLight ? 'rgba(100, 116, 139, 0.55)' : 'rgba(148, 163, 184, 0.52)')
+          : (isLight ? 'rgba(100, 116, 139, 0.32)' : 'rgba(148, 163, 184, 0.26)'));
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Left half highlight (locked tint or hover)
-    if (locked || hoverLock) {
-      ctx.save();
-      drawRoundRect(ctx, pillX + 1, pillY + 1, btnW - 1, pillH - 2, 5);
-      ctx.fillStyle = locked
-        ? (hoverLock ? 'rgba(245, 158, 11, 0.28)' : 'rgba(245, 158, 11, 0.18)')
-        : (isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(148, 163, 184, 0.16)');
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Right half highlight (hover)
-    if (hoverHide) {
-      ctx.save();
-      drawRoundRect(ctx, pillX + btnW, pillY + 1, btnW - 1, pillH - 2, 5);
-      ctx.fillStyle = isLight ? 'rgba(124, 58, 237, 0.12)' : 'rgba(168, 85, 247, 0.22)';
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Center 1px divider
-    ctx.strokeStyle = isLight ? 'rgba(100, 116, 139, 0.22)' : 'rgba(148, 163, 184, 0.2)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(pillX + btnW + 0.5, pillY + 4);
-    ctx.lineTo(pillX + btnW + 0.5, pillY + pillH - 4);
-    ctx.stroke();
-
-    // Crisp Vector Padlock Icon (Left Half)
-    const lx = pillX + btnW / 2;
+    // Crisp Vector Padlock Icon
+    const lx = pillX + pillW / 2;
     const ly = pillY + pillH / 2;
     const lockCol = locked
       ? (isLight ? '#d97706' : '#fbbf24')
@@ -3757,14 +3734,12 @@
     ctx.lineWidth = 1.35;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Lock body
     drawRoundRect(ctx, lx - 4.2, ly - 0.5, 8.4, 6.2, 1.5);
     if (locked) {
       ctx.fill();
     } else {
       ctx.stroke();
     }
-    // Lock shackle (closed if locked, open-lifted if unlocked)
     ctx.beginPath();
     if (locked) {
       ctx.arc(lx, ly - 2.3, 2.7, Math.PI, 0, false);
@@ -3779,33 +3754,14 @@
     }
     ctx.stroke();
 
-    // Crisp Vector Eye Icon (Right Half)
-    const ex = pillX + btnW + btnW / 2;
-    const ey = pillY + pillH / 2;
-    const eyeCol = hoverHide
-      ? (isLight ? '#7c3aed' : '#c084fc')
-      : (isLight ? '#64748b' : '#94a3b8');
-    ctx.strokeStyle = eyeCol;
-    ctx.fillStyle = eyeCol;
-    ctx.lineWidth = 1.35;
-    ctx.beginPath();
-    ctx.moveTo(ex - 6, ey);
-    ctx.quadraticCurveTo(ex, ey - 5.2, ex + 6, ey);
-    ctx.quadraticCurveTo(ex, ey + 5.2, ex - 6, ey);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(ex, ey, 1.9, 0, Math.PI * 2);
-    ctx.fill();
-
     ctx.restore();
   }
 
   function hitTestToolAction(mx, my) {
     const rects = state._toolActionRects;
-    if (!rects) return null;
-    const inRect = (r) => mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
-    if (inRect(rects.lock)) return 'lock';
-    if (inRect(rects.hide)) return 'hide';
+    if (!rects || !rects.lock) return null;
+    const r = rects.lock;
+    if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) return 'lock';
     return null;
   }
 
@@ -5360,9 +5316,11 @@
     const isEffectivelyHidden = hasTool && (hiddenByManual || hiddenByTf);
 
     if (el.toolRestorePill) {
-      el.toolRestorePill.classList.toggle('hidden', !isEffectivelyHidden);
+      el.toolRestorePill.classList.toggle('hidden', !hasTool);
+      el.toolRestorePill.classList.toggle('active', hasTool && !isEffectivelyHidden);
+      el.toolRestorePill.classList.toggle('is-hidden', hasTool && isEffectivelyHidden);
       if (hiddenByManual) {
-        el.toolRestorePill.title = '风控框已隐藏（点击眼睛或按 H 恢复显示）';
+        el.toolRestorePill.title = '风控框已隐藏（点击原位恢复显示，快捷键 H）';
       } else if (hiddenByTf) {
         const anc = state.tool.visAnchorLabel || '';
         const ruleName =
@@ -5371,7 +5329,9 @@
             : state.tool.visMode === 'gte'
               ? `≥ ${anc}`
               : `仅 ${anc}`;
-        el.toolRestorePill.title = `当前周期 (${state.interval}) 按「${ruleName}」规则自动隐藏（点击恢复所有周期显示）`;
+        el.toolRestorePill.title = `当前周期 (${state.interval}) 按「${ruleName}」自动隐藏（点击恢复所有周期显示）`;
+      } else {
+        el.toolRestorePill.title = '隐藏风控框，原位秒切纯 K 线 (快捷键 H)';
       }
     }
     if (el.tpPriceInput) el.tpPriceInput.disabled = !hasTool || locked;
