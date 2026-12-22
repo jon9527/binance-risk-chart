@@ -407,6 +407,17 @@
         ? Number(src.accountBalance)
         : def.accountBalance;
       state.syncBalanceToPos = src.syncBalanceToPos !== undefined ? Boolean(src.syncBalanceToPos) : true;
+      if (state.syncBalanceToPos) {
+        const lev = Math.max(1, market === 'futures' ? (Number(state.leverage) || 1) : 1);
+        const syncedBal = state.sizingType === 'margin'
+          ? (Number(state.margin) || 0) * lev
+          : state.sizingType === 'notional'
+            ? (Number(state.notional) || 0)
+            : state.accountBalance;
+        if (syncedBal > 0 && Number.isFinite(syncedBal)) {
+          state.accountBalance = Number(syncedBal.toFixed(2));
+        }
+      }
       state.calcMode = src.calcMode || def.calcMode;
       state.exceedMode = src.exceedMode || def.exceedMode;
       state.sizingType = src.sizingType || def.sizingType;
@@ -1842,40 +1853,15 @@
     }
   }
 
-  function drawSubtleLossTexture(c, x, y, w, h, isLight) {
-    if (w <= 0 || h <= 0) return;
-    c.save();
-    c.beginPath();
-    c.rect(x, y, w, h);
-    c.clip();
-    c.strokeStyle = isLight ? 'rgba(213, 94, 0, 0.14)' : 'rgba(251, 146, 60, 0.11)';
-    c.lineWidth = 1;
-    for (let dx = -h; dx < w + h; dx += 18) {
-      c.beginPath();
-      c.moveTo(x + dx, y);
-      c.lineTo(x + dx + h, y + h);
-      c.stroke();
-    }
-    c.restore();
-  }
-
-  function drawDangerHatch(c, x, y, w, h) {
+  function drawDangerZoneFill(c, x, y, w, h) {
     if (w <= 0 || h <= 0) return;
     const isLight = state.chartTheme === 'light';
     c.save();
-    c.beginPath();
-    c.rect(x, y, w, h);
-    c.clip();
-    c.fillStyle = isLight ? 'rgba(220, 38, 38, 0.16)' : 'rgba(239, 68, 68, 0.22)';
+    // Clean, flat high-contrast crimson wash (zero messy diagonal hatch lines!)
+    c.fillStyle = isLight ? 'rgba(220, 38, 38, 0.22)' : 'rgba(220, 38, 38, 0.30)';
     c.fillRect(x, y, w, h);
-    c.strokeStyle = isLight ? 'rgba(220, 38, 38, 0.36)' : 'rgba(248, 113, 113, 0.42)';
-    c.lineWidth = 1.15;
-    for (let dx = -h; dx < w + h; dx += 11) {
-      c.beginPath();
-      c.moveTo(x + dx, y);
-      c.lineTo(x + dx + h, y + h);
-      c.stroke();
-    }
+    c.fillStyle = isLight ? '#dc2626' : '#f87171';
+    c.fillRect(x, y, 3, h);
     c.restore();
   }
 
@@ -3281,21 +3267,20 @@
     ctx.fillStyle = tpAccent;
     ctx.fillRect(leftX, tpTop, 3, tpH);
 
-    // SL Region (Warm Vermilion-Orange + Subtle Diagonal Texture + Crisp 3px Left Accent Stripe)
+    // SL Region (Clean Solid Warm Vermilion-Orange — Zero Hatch Stripes!)
     const slTop = Math.min(yEntry, ySl);
     const slH = Math.abs(yEntry - ySl);
-    ctx.fillStyle = slZoneFill;
+    ctx.fillStyle = isLight ? 'rgba(213, 94, 0, 0.13)' : 'rgba(234, 88, 12, 0.16)';
     ctx.fillRect(leftX, slTop, boxW, slH);
-    drawSubtleLossTexture(ctx, leftX, slTop, boxW, slH, isLight);
-    ctx.fillStyle = slAccent;
+    ctx.fillStyle = isLight ? '#d55e00' : '#fb923c';
     ctx.fillRect(leftX, slTop, 3, slH);
 
-    // Over-risk hatched danger zone & 5% Risk Limit Dashed Line
+    // Over-risk clean layered crimson band & 5% Risk Limit Dashed Line
     if (state.showRiskLine && m.riskLimitPrice !== null) {
       const yRisk = priceToY(m.riskLimitPrice, plotH);
 
       if (m.isOverRisk) {
-        drawDangerHatch(ctx, leftX, Math.min(yRisk, ySl), boxW, Math.abs(ySl - yRisk));
+        drawDangerZoneFill(ctx, leftX, Math.min(yRisk, ySl), boxW, Math.abs(ySl - yRisk));
       }
 
       ctx.save();
@@ -3620,15 +3605,17 @@
     );
 
     if (m.isOverRisk) {
+      const overText = `⚠️ 超限 +${fmtUsdt(m.overRiskUsdt)} U`;
+      const canSitLeft = barX - leftX > 136;
       drawPill(
         ctx,
-        barX - 8,
-        ySl,
-        `⚠️ 超限 +${fmtUsdt(m.overRiskUsdt)} U`,
+        canSitLeft ? barX - 8 : leftX + 14,
+        canSitLeft ? ySl : ySl + 21,
+        overText,
         '#dc2626',
         '#ffffff',
-        '#ff6b81',
-        'right'
+        '#f87171',
+        canSitLeft ? 'right' : 'left'
       );
     }
 
@@ -4631,7 +4618,8 @@
       el.riskStatusTag.className = 'risk-status-tag safe';
       el.riskPctDisplay.textContent = '--';
       el.riskMeterFill.style.width = '0%';
-      el.riskAlertBanner.classList.add('hidden');
+      el.riskAlertBanner.className = 'risk-alert-banner';
+      el.riskAlertBanner.textContent = '点击「做多 / 做空」放置风控框';
       el.metricSideRR.textContent = '--';
       el.metricQty.textContent = '--';
       el.metricTp.textContent = '--';
@@ -4671,27 +4659,31 @@
       el.riskPctDisplay.style.color = '#f6465d';
       el.riskStatusTag.textContent = `⚠️ 超 +${fmtUsdt(m.overRiskUsdt)}U`;
       el.riskStatusTag.className = 'risk-status-tag danger';
-      el.riskAlertBanner.classList.remove('hidden');
-      el.riskAlertBanner.textContent = `当前止损亏损 ${fmtUsdt(m.slLossNet)} U（本金 ${m.slAccPct.toFixed(2)}%），超出 ${riskPct}% 上限 +${fmtUsdt(m.overRiskUsdt)} U！`;
+      el.riskAlertBanner.className = 'risk-alert-banner danger';
+      el.riskAlertBanner.textContent = `⚠️ 超出 ${riskPct}% 上限 +${fmtUsdt(m.overRiskUsdt)} U`;
     } else if (m.liqBeforeSl) {
       el.riskMeterFill.style.background = '#fb923c';
       el.riskPctDisplay.style.color = '#fb923c';
       el.riskStatusTag.textContent = '⚡ 强平风险';
       el.riskStatusTag.className = 'risk-status-tag danger';
-      el.riskAlertBanner.classList.remove('hidden');
-      el.riskAlertBanner.textContent = `预估强平价 (${fmtPrice(m.liqPrice)}) 早于止损价 (${fmtPrice(m.sl)})，打止损前将被强平！`;
+      el.riskAlertBanner.className = 'risk-alert-banner danger';
+      el.riskAlertBanner.textContent = `⚡ 强平价 (${fmtPrice(m.liqPrice)}) 早于止损价！`;
     } else if (m.slAccPct >= riskPct * 0.85) {
       el.riskMeterFill.style.background = '#f0b90b';
       el.riskPctDisplay.style.color = '#f0b90b';
       el.riskStatusTag.textContent = '接近上限';
       el.riskStatusTag.className = 'risk-status-tag warn';
-      el.riskAlertBanner.classList.add('hidden');
+      const remainU = Math.max(0, m.maxRiskUsdt - m.slLossNet);
+      el.riskAlertBanner.className = 'risk-alert-banner warn';
+      el.riskAlertBanner.textContent = `接近 ${riskPct}% 上限 · 余 ${fmtUsdt(remainU)} U`;
     } else {
       el.riskMeterFill.style.background = '#0ecb81';
       el.riskPctDisplay.style.color = '#0ecb81';
       el.riskStatusTag.textContent = '安全范围';
       el.riskStatusTag.className = 'risk-status-tag safe';
-      el.riskAlertBanner.classList.add('hidden');
+      const remainU = Math.max(0, m.maxRiskUsdt - m.slLossNet);
+      el.riskAlertBanner.className = 'risk-alert-banner';
+      el.riskAlertBanner.textContent = `距 ${riskPct}% 上限余 ${fmtUsdt(remainU)} U`;
     }
 
     el.metricSideRR.textContent = `${m.side === 'long' ? '做多 Long' : '做空 Short'} · R/R ${m.rr.toFixed(2)}`;

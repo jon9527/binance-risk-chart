@@ -1471,14 +1471,25 @@ body[data-theme="light"] .mtf-chip.down {
 }
 
 .risk-alert-banner {
-  background: var(--red-soft);
-  border: 1px solid rgba(246, 70, 93, 0.45);
-  color: var(--red);
-  border-radius: 6px;
-  padding: 5px 8px;
+  height: 18px;
+  line-height: 18px;
   font-size: 11px;
-  line-height: 1.35;
   font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.risk-alert-banner.warn {
+  color: var(--amber);
+}
+
+.risk-alert-banner.danger {
+  color: var(--red);
+  font-weight: 600;
 }
 
 /* Precision TP / Entry / SL Grid */
