@@ -3655,12 +3655,16 @@
     );
 
     if (m.isOverRisk) {
-      const overText = `⚠️ 超限 +${fmtUsdt(m.overRiskUsdt)} U`;
-      const canSitLeft = barX - leftX > 136;
+      const overRiskPct = Math.max(0, m.slAccPct - m.riskLimitPct);
+      const overText = `⚠️ 超限 +${overRiskPct.toFixed(2)}% (+${fmtUsdt(m.overRiskUsdt)} U)`;
+      ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
+      const overTextW = ctx.measureText(overText).width + 16;
+      const canSitLeft = barX - leftX > overTextW + 20;
+      const outY = tool.side === 'short' ? ySl - 22 : ySl + 22;
       drawPill(
         ctx,
         canSitLeft ? barX - 8 : leftX + 14,
-        canSitLeft ? ySl : ySl + 21,
+        canSitLeft ? ySl : outY,
         overText,
         '#dc2626',
         '#ffffff',
@@ -4751,12 +4755,13 @@
     el.riskPctDisplay.textContent = `-${m.slAccPct.toFixed(2)}% (-${fmtUsdt(m.slLossNet)} U)`;
 
     if (m.isOverRisk) {
+      const overRiskPct = Math.max(0, m.slAccPct - riskPct);
       el.riskMeterFill.style.background = '#f6465d';
       el.riskPctDisplay.style.color = '#f6465d';
-      el.riskStatusTag.textContent = `⚠️ 超 +${fmtUsdt(m.overRiskUsdt)}U`;
+      el.riskStatusTag.textContent = `⚠️ 超 +${overRiskPct.toFixed(2)}%`;
       el.riskStatusTag.className = 'risk-status-tag danger';
       el.riskAlertBanner.className = 'risk-alert-banner danger';
-      el.riskAlertBanner.textContent = `⚠️ 超出 ${riskPct}% 上限 +${fmtUsdt(m.overRiskUsdt)} U`;
+      el.riskAlertBanner.textContent = `⚠️ 超出 ${riskPct}% 上限 +${overRiskPct.toFixed(2)}% (+${fmtUsdt(m.overRiskUsdt)} U)`;
     } else if (m.liqBeforeSl) {
       el.riskMeterFill.style.background = '#fb923c';
       el.riskPctDisplay.style.color = '#fb923c';
