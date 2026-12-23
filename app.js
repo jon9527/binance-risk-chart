@@ -441,11 +441,13 @@
       const rawBal = Number.isFinite(Number(src.accountBalance)) && Number(src.accountBalance) > 0
         ? Number(src.accountBalance)
         : def.accountBalance;
+      const calcFromMargin = (Number(state.margin) || 0) * lev;
+      const savedNotional = Number(state.notional) || 0;
       const mappedNotional =
         state.sizingType === 'margin'
-          ? (Number(state.margin) || 0) * lev
+          ? (savedNotional > 0 && Math.abs(calcFromMargin - savedNotional) < 0.05 * lev ? savedNotional : calcFromMargin)
           : state.sizingType === 'notional'
-            ? (Number(state.notional) || 0)
+            ? savedNotional
             : rawBal;
       const finalBal = mappedNotional > 0 && Number.isFinite(mappedNotional) ? Number(mappedNotional.toFixed(2)) : rawBal;
       state.accountBalance = finalBal;
@@ -1437,7 +1439,12 @@
     if (state.calcMode === 'fixed_position') {
       if (state.sizingType === 'margin') {
         const margin = Math.max(0.01, Number(state.margin) || 100);
-        notional = margin * userLev;
+        const calcNotional = margin * userLev;
+        // Avoid 1-cent drift (e.g. 1000 / 3 = 333.33 -> 999.99) when margin was reverse-calculated from notional
+        const savedNotional = Number(state.notional) || 0;
+        notional = savedNotional > 0 && Math.abs(calcNotional - savedNotional) < 0.05 * userLev
+          ? savedNotional
+          : calcNotional;
         qty = notional / entry;
       } else if (state.sizingType === 'notional') {
         notional = Math.max(0.01, Number(state.notional) || 500);
@@ -6407,6 +6414,21 @@
     if (document.activeElement !== el.qtyInput) el.qtyInput.value = state.fixedQty;
   }
 
+  // Changing leverage ALWAYS keeps current notional & anchored balance fixed, and reverse-calculates Margin = Notional / Leverage
+  function syncMarginFromLeverage() {
+    const lev = Math.max(1, state.market === 'spot' ? 1 : (Number(state.leverage) || 1));
+    const baseNotional = Number(state.notional) || Number(state.accountBalance) || 1000;
+    if (baseNotional > 0 && Number.isFinite(baseNotional)) {
+      const roundedNotional = Number(baseNotional.toFixed(2));
+      state.notional = roundedNotional;
+      state.accountBalance = roundedNotional;
+      state.margin = Number((roundedNotional / lev).toFixed(2));
+      if (document.activeElement !== el.marginInput) el.marginInput.value = state.margin;
+      if (document.activeElement !== el.notionalInput) el.notionalInput.value = state.notional;
+      if (document.activeElement !== el.accountBalance) el.accountBalance.value = state.accountBalance;
+    }
+  }
+
   onNumericInput(el.accountBalance, 'accountBalance', (val) => {
     if (state.calcMode !== 'fixed_position') return;
     syncPositionFromBalance(val);
@@ -6419,7 +6441,7 @@
   });
   onNumericInput(el.leverageInput, 'leverage', (val) => {
     el.levQuickPills.querySelectorAll('button').forEach((b) => b.classList.toggle('active', Number(b.dataset.lev) === val));
-    syncBalanceFromPosition();
+    syncMarginFromLeverage();
   });
   onNumericInput(el.notionalInput, 'notional', () => {
     syncBalanceFromPosition();
@@ -6449,7 +6471,7 @@
     state.leverage = Number(btn.dataset.lev);
     el.leverageInput.value = state.leverage;
     el.levQuickPills.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
-    syncBalanceFromPosition();
+    syncMarginFromLeverage();
     persistPrefs();
     updatePanelUI();
     render();
