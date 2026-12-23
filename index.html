@@ -570,8 +570,9 @@
                     <label class="field">
                       <span class="field-head-row">
                         <span>总本金 (USDT)</span>
+                        <em class="muted-tag" id="balanceAnchorTag">锚定仓位</em>
                       </span>
-                      <input type="number" id="accountBalance" value="1000" min="1" step="1" />
+                      <input type="number" id="accountBalance" class="readonly-anchored" value="1000" min="1" step="1" readonly title="自动锚定当前开仓名义价值，调节下方开仓价值自动同步" />
                     </label>
                     <label class="field">
                       <span class="field-head-row"><span>风险上限 (%)</span><em class="text-amber" id="maxRiskUsdtLabel">50 U</em></span>
@@ -589,22 +590,25 @@
 
                   <div class="pos-subbox" id="positionConfigCard">
                     <div class="seg-group full-width" id="sizingTypeGroup">
-                      <button class="seg-btn active" data-sizing="margin">保证金×杠杆</button>
-                      <button class="seg-btn" data-sizing="notional">开仓价值 U</button>
+                      <button class="seg-btn active" data-sizing="notional">开仓价值 U</button>
+                      <button class="seg-btn" data-sizing="margin">保证金×杠杆</button>
                       <button class="seg-btn" data-sizing="qty">币数 Qty</button>
                     </div>
 
-                    <div class="sizing-pane" id="paneMargin">
+                    <div class="sizing-pane" id="paneNotional">
                       <label class="field">
-                        <span>保证金 (USDT)</span>
-                        <input type="number" id="marginInput" value="100" min="1" step="1" />
+                        <span class="field-head-row">
+                          <span>开仓名义价值 (USDT)</span>
+                          <em class="text-cyan" id="notionalMarginHint">所需保证金 100.00 U</em>
+                        </span>
+                        <input type="number" id="notionalInput" value="1000" min="1" step="1" />
                       </label>
                     </div>
 
-                    <div class="sizing-pane hidden" id="paneNotional">
+                    <div class="sizing-pane hidden" id="paneMargin">
                       <label class="field">
-                        <span>开仓名义价值 (USDT)</span>
-                        <input type="number" id="notionalInput" value="1000" min="1" step="1" />
+                        <span>保证金 (USDT)</span>
+                        <input type="number" id="marginInput" value="100" min="1" step="1" />
                       </label>
                     </div>
 

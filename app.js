@@ -200,7 +200,7 @@
       syncBalanceToPos: true,
       calcMode: 'fixed_position',
       exceedMode: 'warn',
-      sizingType: 'margin',
+      sizingType: 'notional',
       riskLimitPct: 5,
       margin: 100,
       leverage: 10,
@@ -692,6 +692,8 @@
     calcModeGroup: document.getElementById('calcModeGroup'),
     modeBadge: document.getElementById('modeBadge'),
     accountBalance: document.getElementById('accountBalance'),
+    balanceAnchorTag: document.getElementById('balanceAnchorTag'),
+    notionalMarginHint: document.getElementById('notionalMarginHint'),
     riskLimitPct: document.getElementById('riskLimitPct'),
     maxRiskUsdtLabel: document.getElementById('maxRiskUsdtLabel'),
     riskQuickPills: document.getElementById('riskQuickPills'),
@@ -4703,6 +4705,21 @@
     el.modeBadge.textContent = isFixedPos ? '仓位锁定 · 亏损可变' : '风险锁定 · Qty自动';
     el.exceedBehaviorBox.classList.toggle('hidden', !isFixedPos);
     el.positionConfigCard.classList.toggle('dimmed', !isFixedPos);
+    if (el.accountBalance) {
+      el.accountBalance.readOnly = isFixedPos;
+      el.accountBalance.classList.toggle('readonly-anchored', isFixedPos);
+    }
+    if (el.balanceAnchorTag) {
+      el.balanceAnchorTag.textContent = isFixedPos ? '锚定仓位' : '可编辑';
+    }
+    if (el.notionalMarginHint) {
+      const lev = Math.max(1, state.market === 'spot' ? 1 : (Number(state.leverage) || 1));
+      const estMargin = (Number(state.notional) || 0) / lev;
+      el.notionalMarginHint.textContent =
+        state.market === 'spot'
+          ? `1x 全额 ${fmtUsdt(estMargin)} U`
+          : `所需保证金 ${fmtUsdt(estMargin)} U`;
+    }
 
     const isSpotMarket = state.market === 'spot';
     if (isSpotMarket && state.sizingType === 'margin') {
@@ -6391,6 +6408,7 @@
   }
 
   onNumericInput(el.accountBalance, 'accountBalance', (val) => {
+    if (state.calcMode !== 'fixed_position') return;
     syncPositionFromBalance(val);
   });
   onNumericInput(el.riskLimitPct, 'riskLimitPct', (val) => {

@@ -1874,6 +1874,20 @@ body[data-theme="light"] .mtf-chip.down {
   border-color: var(--accent);
 }
 
+.field input.readonly-anchored {
+  background: rgba(148, 163, 184, 0.06);
+  border-style: dashed;
+  color: var(--text-secondary);
+  cursor: default;
+  pointer-events: none;
+}
+
+.field-head-row .muted-tag {
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
 .quick-pills {
   display: flex;
   gap: 4px;
