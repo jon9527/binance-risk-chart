@@ -1406,6 +1406,9 @@ body[data-theme="light"] .mtf-chip.down {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  height: 40px;
+  min-height: 40px;
+  white-space: nowrap;
 }
 
 .panel-title-wrap {
@@ -1413,6 +1416,7 @@ body[data-theme="light"] .mtf-chip.down {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  white-space: nowrap;
 }
 
 .panel-title {
@@ -1461,6 +1465,9 @@ body[data-theme="light"] .mtf-chip.down {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  height: 22px;
+  min-height: 22px;
+  white-space: nowrap;
 }
 
 .hero-label {
@@ -1701,6 +1708,15 @@ body[data-theme="light"] .mtf-chip.down {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.sizing-pane {
+  height: 54px;
+  min-height: 54px;
+}
+
+.sizing-pane.hidden {
+  display: none;
 }
 
 .pos-subbox {

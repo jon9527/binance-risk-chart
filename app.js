@@ -696,6 +696,8 @@
     accountBalance: document.getElementById('accountBalance'),
     balanceAnchorTag: document.getElementById('balanceAnchorTag'),
     notionalMarginHint: document.getElementById('notionalMarginHint'),
+    marginNotionalHint: document.getElementById('marginNotionalHint'),
+    qtyNotionalHint: document.getElementById('qtyNotionalHint'),
     riskLimitPct: document.getElementById('riskLimitPct'),
     maxRiskUsdtLabel: document.getElementById('maxRiskUsdtLabel'),
     riskQuickPills: document.getElementById('riskQuickPills'),
@@ -4719,13 +4721,20 @@
     if (el.balanceAnchorTag) {
       el.balanceAnchorTag.textContent = isFixedPos ? '锚定仓位' : '可编辑';
     }
+    const levNow = Math.max(1, state.market === 'spot' ? 1 : (Number(state.leverage) || 1));
+    const notionalNow = Number(state.notional) || Number(state.accountBalance) || 0;
     if (el.notionalMarginHint) {
-      const lev = Math.max(1, state.market === 'spot' ? 1 : (Number(state.leverage) || 1));
-      const estMargin = (Number(state.notional) || 0) / lev;
+      const estMargin = notionalNow / levNow;
       el.notionalMarginHint.textContent =
         state.market === 'spot'
           ? `1x 全额 ${fmtUsdt(estMargin)} U`
           : `所需保证金 ${fmtUsdt(estMargin)} U`;
+    }
+    if (el.marginNotionalHint) {
+      el.marginNotionalHint.textContent = `对应仓位 ${fmtUsdt(notionalNow)} U`;
+    }
+    if (el.qtyNotionalHint) {
+      el.qtyNotionalHint.textContent = `对应仓位 ${fmtUsdt(notionalNow)} U`;
     }
 
     const isSpotMarket = state.market === 'spot';
@@ -4862,10 +4871,13 @@
     el.metricSl.title = el.metricSl.textContent;
     el.metricRiskPrice.textContent = m.riskLimitPrice !== null ? fmtPrice(m.riskLimitPrice) : '--';
 
-    el.metricLiqRow.classList.toggle('hidden', !state.showLiq || m.liqPrice === null);
+    el.metricLiqRow.classList.toggle('hidden', !state.showLiq);
     if (m.liqPrice !== null) {
       el.metricLiq.textContent = m.liqBeforeSl ? `⚠️ ${fmtPrice(m.liqPrice)} (早于SL!)` : fmtPrice(m.liqPrice);
       el.metricLiq.className = m.liqBeforeSl ? 'text-red' : 'text-amber';
+    } else {
+      el.metricLiq.textContent = state.market === 'spot' ? '现货无强平' : '无强平 (1x)';
+      el.metricLiq.className = 'muted-val';
     }
 
     el.metricFeeRow.classList.toggle('hidden', !state.includeFee);
