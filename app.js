@@ -430,13 +430,14 @@
       state.calcMode = src.calcMode || def.calcMode;
       state.exceedMode = src.exceedMode || def.exceedMode;
       state.sizingType = src.sizingType || def.sizingType;
+      if (market === 'spot' && state.sizingType === 'margin') state.sizingType = 'notional';
       state.riskLimitPct = Number.isFinite(Number(src.riskLimitPct)) ? Number(src.riskLimitPct) : def.riskLimitPct;
       state.margin = Number.isFinite(Number(src.margin)) ? Number(src.margin) : def.margin;
       state.leverage = Number.isFinite(Number(src.leverage)) ? Number(src.leverage) : def.leverage;
       state.notional = Number.isFinite(Number(src.notional)) ? Number(src.notional) : def.notional;
       state.fixedQty = Number.isFinite(Number(src.fixedQty)) ? Number(src.fixedQty) : def.fixedQty;
       state.syncBalanceToPos = true;
-      const lev = Math.max(1, market === 'futures' ? (Number(state.leverage) || 1) : 1);
+      const lev = Math.max(1, market === 'spot' ? 1 : (Number(state.leverage) || 1));
       const rawBal = Number.isFinite(Number(src.accountBalance)) && Number(src.accountBalance) > 0
         ? Number(src.accountBalance)
         : def.accountBalance;
@@ -1704,7 +1705,7 @@
     state.toolHidden = false;
     nextTool.shot2 = defaultShot2ForTool(nextTool);
 
-    const lev = Math.max(1, state.market === 'futures' ? (Number(state.leverage) || 1) : 1);
+    const lev = Math.max(1, state.market === 'spot' ? 1 : (Number(state.leverage) || 1));
     if (state.sizingType === 'margin') {
       const n = Number((state.margin * lev).toFixed(2));
       state.notional = n;
@@ -4702,10 +4703,18 @@
     el.exceedBehaviorBox.classList.toggle('hidden', !isFixedPos);
     el.positionConfigCard.classList.toggle('dimmed', !isFixedPos);
 
+    const isSpotMarket = state.market === 'spot';
+    if (isSpotMarket && state.sizingType === 'margin') {
+      state.sizingType = 'notional';
+      el.sizingTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.sizing === 'notional'));
+    }
+    const marginTabBtn = el.sizingTypeGroup.querySelector('[data-sizing="margin"]');
+    if (marginTabBtn) marginTabBtn.classList.toggle('hidden', isSpotMarket);
+
     el.paneMargin.classList.toggle('hidden', state.sizingType !== 'margin');
     el.paneNotional.classList.toggle('hidden', state.sizingType !== 'notional');
     el.paneQty.classList.toggle('hidden', state.sizingType !== 'qty');
-    el.sharedLeverageBox.classList.toggle('hidden', state.market === 'spot');
+    el.sharedLeverageBox.classList.toggle('hidden', isSpotMarket);
 
     const m = computeMetrics();
     updateToolControlStates();
@@ -4760,12 +4769,12 @@
       return;
     }
 
-    if (state.sizingType === 'margin') {
-      el.posNotionalPreview.textContent = `名义 ≈ ${fmtUsdt(m.notional)} U (${m.effLeverage.toFixed(0)}x)`;
-    } else if (state.sizingType === 'notional') {
-      el.posNotionalPreview.textContent = `保证金 ≈ ${fmtUsdt(m.requiredMargin)} U (${m.effLeverage.toFixed(0)}x)`;
+    if (isSpotMarket) {
+      el.posNotionalPreview.textContent = `1x 现货 · ${fmtUsdtCompact(m.notional)} U`;
+    } else if (state.sizingType === 'margin') {
+      el.posNotionalPreview.textContent = `名义 ≈ ${fmtUsdtCompact(m.notional)} U (${m.effLeverage.toFixed(0)}x)`;
     } else {
-      el.posNotionalPreview.textContent = `名义 ≈ ${fmtUsdt(m.notional)} U · 保证金 ${fmtUsdt(m.requiredMargin)} U`;
+      el.posNotionalPreview.textContent = `保证金 ≈ ${fmtUsdtCompact(m.requiredMargin)} U (${m.effLeverage.toFixed(0)}x)`;
     }
 
     if (document.activeElement !== el.tpPriceInput) el.tpPriceInput.value = fmtPriceRaw(m.tp);
@@ -6345,7 +6354,7 @@
   }
 
   function syncBalanceFromPosition() {
-    const lev = Math.max(1, state.market === 'futures' ? (Number(state.leverage) || 1) : 1);
+    const lev = Math.max(1, state.market === 'spot' ? 1 : (Number(state.leverage) || 1));
     const refPrice = state.tool ? state.tool.entry : (state.candles.length ? state.candles[state.candles.length - 1].close : 0);
     let posVal = Number(state.notional) || 0;
     if (state.sizingType === 'margin') {
@@ -6368,7 +6377,7 @@
 
   function syncPositionFromBalance(val) {
     if (!(val > 0)) return;
-    const lev = Math.max(1, state.market === 'futures' ? (Number(state.leverage) || 1) : 1);
+    const lev = Math.max(1, state.market === 'spot' ? 1 : (Number(state.leverage) || 1));
     const rounded = Number(val.toFixed(2));
     state.accountBalance = rounded;
     state.notional = rounded;
