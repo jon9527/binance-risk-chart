@@ -413,21 +413,6 @@
       const prof = symbolProfiles[key];
       const def = getDefaultProfileForMarket(market);
       const src = prof || def;
-      state.accountBalance = Number.isFinite(Number(src.accountBalance)) && Number(src.accountBalance) > 0
-        ? Number(src.accountBalance)
-        : def.accountBalance;
-      state.syncBalanceToPos = src.syncBalanceToPos !== undefined ? Boolean(src.syncBalanceToPos) : true;
-      if (state.syncBalanceToPos) {
-        const lev = Math.max(1, market === 'futures' ? (Number(state.leverage) || 1) : 1);
-        const syncedBal = state.sizingType === 'margin'
-          ? (Number(state.margin) || 0) * lev
-          : state.sizingType === 'notional'
-            ? (Number(state.notional) || 0)
-            : state.accountBalance;
-        if (syncedBal > 0 && Number.isFinite(syncedBal)) {
-          state.accountBalance = Number(syncedBal.toFixed(2));
-        }
-      }
       state.calcMode = src.calcMode || def.calcMode;
       state.exceedMode = src.exceedMode || def.exceedMode;
       state.sizingType = src.sizingType || def.sizingType;
@@ -436,6 +421,21 @@
       state.leverage = Number.isFinite(Number(src.leverage)) ? Number(src.leverage) : def.leverage;
       state.notional = Number.isFinite(Number(src.notional)) ? Number(src.notional) : def.notional;
       state.fixedQty = Number.isFinite(Number(src.fixedQty)) ? Number(src.fixedQty) : def.fixedQty;
+      state.syncBalanceToPos = true;
+      const lev = Math.max(1, market === 'futures' ? (Number(state.leverage) || 1) : 1);
+      const rawBal = Number.isFinite(Number(src.accountBalance)) && Number(src.accountBalance) > 0
+        ? Number(src.accountBalance)
+        : def.accountBalance;
+      const mappedNotional =
+        state.sizingType === 'margin'
+          ? (Number(state.margin) || 0) * lev
+          : state.sizingType === 'notional'
+            ? (Number(state.notional) || 0)
+            : rawBal;
+      const finalBal = mappedNotional > 0 && Number.isFinite(mappedNotional) ? Number(mappedNotional.toFixed(2)) : rawBal;
+      state.accountBalance = finalBal;
+      state.notional = finalBal;
+      state.margin = Number((finalBal / lev).toFixed(2));
       state.includeFee = Boolean(src.includeFee);
       state.feeRatePct = Number.isFinite(Number(src.feeRatePct)) ? Number(src.feeRatePct) : def.feeRatePct;
       state.pyrRatio = src.pyrRatio || def.pyrRatio;
@@ -678,7 +678,6 @@
     calcModeGroup: document.getElementById('calcModeGroup'),
     modeBadge: document.getElementById('modeBadge'),
     accountBalance: document.getElementById('accountBalance'),
-    syncBalPosBtn: document.getElementById('syncBalPosBtn'),
     riskLimitPct: document.getElementById('riskLimitPct'),
     maxRiskUsdtLabel: document.getElementById('maxRiskUsdtLabel'),
     riskQuickPills: document.getElementById('riskQuickPills'),
@@ -1403,9 +1402,7 @@
 
     const { side, entry, tp, sl } = tool;
     const d = side === 'long' ? 1 : -1;
-    const balance = Math.max(1, Number(state.accountBalance) || 1000);
     const riskLimitPct = Math.max(0.1, Number(state.riskLimitPct) || 5);
-    const maxRiskUsdt = balance * (riskLimitPct / 100);
     const f = state.includeFee ? Math.max(0, Number(state.feeRatePct) || 0) / 100 : 0;
 
     const tpDelta = d * (tp - entry);
@@ -1418,6 +1415,8 @@
     const isSpot = state.market === 'spot';
     const userLev = isSpot ? 1 : Math.max(1, Number(state.leverage) || 1);
     let effLeverage = userLev;
+    let balance = Math.max(1, Number(state.accountBalance) || 1000);
+    let maxRiskUsdt = balance * (riskLimitPct / 100);
 
     if (state.calcMode === 'fixed_position') {
       if (state.sizingType === 'margin') {
@@ -1431,6 +1430,9 @@
         qty = Math.max(0.0000001, Number(state.fixedQty) || 0.01);
         notional = qty * entry;
       }
+      // Always map Total Balance 1:1 to Notional Position Value so % risk & price move % never drift
+      balance = Math.max(0.01, notional);
+      maxRiskUsdt = balance * (riskLimitPct / 100);
       effLeverage = userLev;
     } else {
       const lossPerUnit = Math.max(1e-9, slDelta + (entry + sl) * f);
@@ -4590,12 +4592,6 @@
   // ---------------- Panel UI Sync ----------------
   function syncInputsFromState() {
     el.accountBalance.value = state.accountBalance;
-    if (el.syncBalPosBtn) {
-      el.syncBalPosBtn.classList.toggle('active', Boolean(state.syncBalanceToPos));
-      el.syncBalPosBtn.title = state.syncBalanceToPos
-        ? '已锁定同仓位：总本金与开仓价值联动同步（点击解锁为独立本金）'
-        : '已解锁独立本金：总本金与开仓价值分开计算（点击重新锁定同仓位）';
-    }
     el.riskLimitPct.value = state.riskLimitPct;
     el.marginInput.value = state.margin;
     el.leverageInput.value = state.leverage;
@@ -6318,49 +6314,39 @@
   }
 
   function syncBalanceFromPosition() {
-    if (!state.syncBalanceToPos) return;
-    let posVal = state.notional;
+    const lev = Math.max(1, state.market === 'futures' ? (Number(state.leverage) || 1) : 1);
+    const refPrice = state.tool ? state.tool.entry : (state.candles.length ? state.candles[state.candles.length - 1].close : 0);
+    let posVal = Number(state.notional) || 0;
     if (state.sizingType === 'margin') {
-      posVal = (Number(state.margin) || 0) * Math.max(1, state.market === 'futures' ? (Number(state.leverage) || 1) : 1);
+      posVal = (Number(state.margin) || 0) * lev;
     } else if (state.sizingType === 'qty') {
-      const refPrice = state.tool ? state.tool.entry : (state.candles.length ? state.candles[state.candles.length - 1].close : 0);
       posVal = (Number(state.fixedQty) || 0) * refPrice;
     }
     if (posVal > 0 && Number.isFinite(posVal)) {
-      state.accountBalance = Number(posVal.toFixed(2));
-      if (document.activeElement !== el.accountBalance) {
-        el.accountBalance.value = state.accountBalance;
-      }
+      const rounded = Number(posVal.toFixed(2));
+      state.accountBalance = rounded;
+      state.notional = rounded;
+      state.margin = Number((rounded / lev).toFixed(2));
+      if (refPrice > 0) state.fixedQty = Number((rounded / refPrice).toFixed(6));
+      if (document.activeElement !== el.accountBalance) el.accountBalance.value = state.accountBalance;
+      if (document.activeElement !== el.notionalInput) el.notionalInput.value = state.notional;
+      if (document.activeElement !== el.marginInput) el.marginInput.value = state.margin;
+      if (document.activeElement !== el.qtyInput) el.qtyInput.value = state.fixedQty;
     }
   }
 
   function syncPositionFromBalance(val) {
-    if (!state.syncBalanceToPos || !(val > 0)) return;
+    if (!(val > 0)) return;
     const lev = Math.max(1, state.market === 'futures' ? (Number(state.leverage) || 1) : 1);
-    state.notional = Number(val.toFixed(2));
-    state.margin = Number((val / lev).toFixed(2));
+    const rounded = Number(val.toFixed(2));
+    state.accountBalance = rounded;
+    state.notional = rounded;
+    state.margin = Number((rounded / lev).toFixed(2));
     const refPrice = state.tool ? state.tool.entry : (state.candles.length ? state.candles[state.candles.length - 1].close : 0);
-    if (refPrice > 0) state.fixedQty = Number((val / refPrice).toFixed(6));
+    if (refPrice > 0) state.fixedQty = Number((rounded / refPrice).toFixed(6));
     if (document.activeElement !== el.notionalInput) el.notionalInput.value = state.notional;
     if (document.activeElement !== el.marginInput) el.marginInput.value = state.margin;
     if (document.activeElement !== el.qtyInput) el.qtyInput.value = state.fixedQty;
-  }
-
-  if (el.syncBalPosBtn) {
-    el.syncBalPosBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      state.syncBalanceToPos = !state.syncBalanceToPos;
-      if (state.syncBalanceToPos) {
-        syncBalanceFromPosition();
-        showToast('🔗 已绑定：总本金与开仓价值同步，风险 % 按当前开仓价值计算');
-      } else {
-        showToast('已解绑：总本金与开仓价值独立计算');
-      }
-      syncInputsFromState();
-      persistPrefs();
-      updatePanelUI();
-      render();
-    });
   }
 
   onNumericInput(el.accountBalance, 'accountBalance', (val) => {
