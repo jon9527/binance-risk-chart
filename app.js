@@ -3329,7 +3329,7 @@
           ? '现货 1x'
           : state.market === 'us'
             ? `美股 ${m.effLeverage.toFixed(0)}x`
-            : `${m.effLeverage.toFixed(0)}x`
+            : `永续 ${m.effLeverage.toFixed(0)}x`
         : '自动仓';
     const entryStatus = tool.locked ? `🔒 ${baseEntryTag}` : baseEntryTag;
     const entryCells = [
