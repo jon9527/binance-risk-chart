@@ -3323,14 +3323,15 @@
       `${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R`,
       `+${Math.abs(m.tpMovePct).toFixed(2)}%`,
     ];
-    const entryStatus =
+    const baseEntryTag =
       state.calcMode === 'fixed_position'
         ? state.market === 'spot'
-          ? '🔒 现货'
+          ? '现货 1x'
           : state.market === 'us'
-            ? '🔒 美股'
-            : `🔒 ${m.effLeverage.toFixed(0)}x`
+            ? `美股 ${m.effLeverage.toFixed(0)}x`
+            : `${m.effLeverage.toFixed(0)}x`
         : '自动仓';
+    const entryStatus = tool.locked ? `🔒 ${baseEntryTag}` : baseEntryTag;
     const entryCells = [
       fmtPrice(m.entry),
       basePosStr,
