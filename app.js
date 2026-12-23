@@ -4820,9 +4820,12 @@
     }
     if (el.fabRiskText) el.fabRiskText.textContent = `-${m.slAccPct.toFixed(1)}% · ${m.rr.toFixed(1)}R`;
     if (el.panelRestoreFab) el.panelRestoreFab.classList.toggle('danger', Boolean(m.isOverRisk || m.liqBeforeSl));
-    el.metricQty.textContent = `${fmtUsdt(m.notional)} U (保证金 ${fmtUsdt(m.requiredMargin)} U)`;
-    el.metricTp.textContent = `${fmtUsdt(m.tpNet, true)} U · ${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R (+${Math.abs(m.tpMovePct).toFixed(2)}%)`;
-    el.metricSl.textContent = `-${fmtUsdt(m.slLossNet)} U · -${m.slInR.toFixed(2)}R (-${Math.abs(m.slMovePct).toFixed(2)}%)`;
+    el.metricQty.textContent = `${fmtUsdtCompact(m.notional)} U (保证金 ${fmtUsdtCompact(m.requiredMargin)} U)`;
+    el.metricQty.title = `名义仓位 ${fmtUsdt(m.notional)} U · 保证金 ${fmtUsdt(m.requiredMargin)} U`;
+    el.metricTp.textContent = `${fmtUsdt(m.tpNet, true)}U · ${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R (+${Math.abs(m.tpMovePct).toFixed(2)}%)`;
+    el.metricTp.title = el.metricTp.textContent;
+    el.metricSl.textContent = `-${fmtUsdt(m.slLossNet)}U · -${m.slInR.toFixed(2)}R (-${Math.abs(m.slMovePct).toFixed(2)}%)`;
+    el.metricSl.title = el.metricSl.textContent;
     el.metricRiskPrice.textContent = m.riskLimitPrice !== null ? fmtPrice(m.riskLimitPrice) : '--';
 
     el.metricLiqRow.classList.toggle('hidden', !state.showLiq || m.liqPrice === null);
