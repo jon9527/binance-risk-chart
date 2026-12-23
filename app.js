@@ -1817,7 +1817,7 @@
     c.fillText(mainText, x + tagW + 7, y + 0.5);
   }
 
-  function drawAlignedBar(c, x, y, tagW, colWidths, tagText, tagBg, tagColor, cells, mainBg, mainColor, borderColor = null) {
+  function drawAlignedBar(c, x, y, tagW, colWidths, tagText, tagBg, tagColor, cells, mainBg, mainColor, borderColor = null, tagFontSize = 11) {
     const h = 23;
     const py = y - h / 2;
     const totalW = tagW + colWidths.reduce((a, b) => a + b, 0) + 4;
@@ -1837,7 +1837,7 @@
     c.fillStyle = tagBg;
     c.fill();
 
-    c.font = '700 11px -apple-system, BlinkMacSystemFont, sans-serif';
+    c.font = `${tagFontSize > 11 ? 800 : 700} ${tagFontSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
     c.fillStyle = tagColor;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
@@ -3335,8 +3335,10 @@
     ];
 
     ctx.font = '700 11px -apple-system, BlinkMacSystemFont, sans-serif';
-    const allTags = state.showRRuler ? ['TP', sideLabel, 'SL', s2Tag, s3Tag] : ['TP', sideLabel, 'SL'];
-    const tagW = Math.max(50, ...allTags.map((t) => Math.ceil(ctx.measureText(t).width) + 14));
+    const smallTags = state.showRRuler ? ['TP', 'SL', s2Tag, s3Tag] : ['TP', 'SL'];
+    let tagW = Math.max(52, ...smallTags.map((t) => Math.ceil(ctx.measureText(t).width) + 14));
+    ctx.font = '800 13px -apple-system, BlinkMacSystemFont, sans-serif';
+    tagW = Math.max(tagW, Math.ceil(ctx.measureText(sideLabel).width) + 16);
 
     ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
     const allRows = state.showRRuler ? [tpCells, entryCells, slCells, s2Cells, s3Cells] : [tpCells, entryCells, slCells];
@@ -3616,7 +3618,7 @@
       isLight ? '#0284c7' : 'rgba(56, 189, 248, 0.65)'
     );
 
-    // Entry Bar (Clean High-Contrast Slate — Day & Night)
+    // Entry Bar (Clean High-Contrast Slate — Prominent 13px Long/Short Tag)
     drawAlignedBar(
       ctx,
       barX,
@@ -3629,7 +3631,8 @@
       entryCells,
       isLight ? 'rgba(248, 250, 252, 0.97)' : 'rgba(24, 31, 44, 0.96)',
       isLight ? '#0f172a' : '#f1f5f9',
-      isLight ? '#64748b' : 'rgba(148, 163, 184, 0.48)'
+      isLight ? '#64748b' : 'rgba(148, 163, 184, 0.48)',
+      13
     );
 
     // SL Bar (High-Contrast Vermilion Orange / Crimson Over-Risk — Day & Night)
@@ -3656,7 +3659,7 @@
 
     if (m.isOverRisk) {
       const overRiskPct = Math.max(0, m.slAccPct - m.riskLimitPct);
-      const overText = `⚠️ 超限 +${overRiskPct.toFixed(2)}% (+${fmtUsdt(m.overRiskUsdt)} U)`;
+      const overText = `⚠️ 超限 -${overRiskPct.toFixed(2)}% (-${fmtUsdt(m.overRiskUsdt)} U)`;
       ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
       const overTextW = ctx.measureText(overText).width + 16;
       const canSitLeft = barX - leftX > overTextW + 20;
@@ -4758,10 +4761,10 @@
       const overRiskPct = Math.max(0, m.slAccPct - riskPct);
       el.riskMeterFill.style.background = '#f6465d';
       el.riskPctDisplay.style.color = '#f6465d';
-      el.riskStatusTag.textContent = `⚠️ 超 +${overRiskPct.toFixed(2)}%`;
+      el.riskStatusTag.textContent = `⚠️ 超限 -${overRiskPct.toFixed(2)}%`;
       el.riskStatusTag.className = 'risk-status-tag danger';
       el.riskAlertBanner.className = 'risk-alert-banner danger';
-      el.riskAlertBanner.textContent = `⚠️ 超出 ${riskPct}% 上限 +${overRiskPct.toFixed(2)}% (+${fmtUsdt(m.overRiskUsdt)} U)`;
+      el.riskAlertBanner.textContent = `⚠️ 超出 ${riskPct}% 上限 -${overRiskPct.toFixed(2)}% (-${fmtUsdt(m.overRiskUsdt)} U)`;
     } else if (m.liqBeforeSl) {
       el.riskMeterFill.style.background = '#fb923c';
       el.riskPctDisplay.style.color = '#fb923c';
