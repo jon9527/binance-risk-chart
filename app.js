@@ -354,19 +354,33 @@
       .filter(Boolean);
   }
 
+  const pendingVpsSyncKeys = new Set();
+  let syncAllProfilesToVps = false;
+
   function flushProfilesToVps(keyToSync) {
     if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+    if (keyToSync) pendingVpsSyncKeys.add(keyToSync);
+    else syncAllProfilesToVps = true;
     clearTimeout(vpsProfileSyncTimer);
     vpsProfileSyncTimer = setTimeout(() => {
-      const payload = keyToSync && symbolProfiles[keyToSync]
-        ? { [keyToSync]: symbolProfiles[keyToSync] }
-        : symbolProfiles;
+      let payload;
+      if (syncAllProfilesToVps) {
+        payload = symbolProfiles;
+      } else {
+        payload = {};
+        pendingVpsSyncKeys.forEach((k) => {
+          if (symbolProfiles[k]) payload[k] = symbolProfiles[k];
+        });
+      }
+      pendingVpsSyncKeys.clear();
+      syncAllProfilesToVps = false;
+      if (!Object.keys(payload).length) return;
       fetch('/api/profiles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ profiles: payload }),
       }).catch(() => {});
-    }, 700);
+    }, 500);
   }
 
   function saveCurrentSymbolProfile(markToolCustom = false) {
@@ -544,7 +558,6 @@
           alerts: state.alerts,
           scaleMode: state.scaleMode,
           magnet: state.magnet,
-          accountBalance: state.accountBalance,
           showLiq: state.showLiq,
           showRiskLine: state.showRiskLine,
           showRRuler: state.showRRuler,
@@ -1691,11 +1704,24 @@
     state.toolHidden = false;
     nextTool.shot2 = defaultShot2ForTool(nextTool);
 
+    const lev = Math.max(1, state.market === 'futures' ? (Number(state.leverage) || 1) : 1);
     if (state.sizingType === 'margin') {
-      state.fixedQty = Number(((state.margin * state.leverage) / entry).toFixed(6));
-      state.notional = Number((state.margin * state.leverage).toFixed(2));
+      const n = Number((state.margin * lev).toFixed(2));
+      state.notional = n;
+      state.accountBalance = n;
+      state.fixedQty = Number((n / entry).toFixed(6));
     } else if (state.sizingType === 'notional') {
-      state.fixedQty = Number((state.notional / entry).toFixed(6));
+      const n = Number((state.notional || 1000).toFixed(2));
+      state.accountBalance = n;
+      state.margin = Number((n / lev).toFixed(2));
+      state.fixedQty = Number((n / entry).toFixed(6));
+    } else {
+      const n = Number(((state.fixedQty || 0.01) * entry).toFixed(2));
+      if (n > 0) {
+        state.notional = n;
+        state.accountBalance = n;
+        state.margin = Number((n / lev).toFixed(2));
+      }
     }
     syncInputsFromState();
 
@@ -4574,8 +4600,8 @@
     return sym.endsWith('USDT') ? `${sym.slice(0, -4)}/USDT` : sym;
   }
 
-  function selectSymbol(symbol, tickSize = null) {
-    if (state.symbol !== symbol) {
+  function selectSymbol(symbol, tickSize = null, skipSavePrev = false) {
+    if (!skipSavePrev && state.symbol !== symbol) {
       saveCurrentSymbolProfile(false);
     }
     state.symbol = symbol;
@@ -5738,15 +5764,17 @@
     const btn = e.target.closest('button');
     if (!btn || !btn.dataset.sym) return;
     const sym = btn.dataset.sym;
+    let switchedMarket = false;
     if ((sym === 'XAUUSDT' || sym === 'XAUTUSDT') && state.market !== 'futures') {
       saveCurrentSymbolProfile(false);
+      switchedMarket = true;
       state.market = 'futures';
       el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === 'futures'));
       if (el.usPrePostWrap) el.usPrePostWrap.classList.add('hidden');
       state.catalogLoadedMarket = null;
     }
     const found = state.symbolCatalog.find((s) => s.symbol === sym);
-    selectSymbol(sym, found ? found.tickSize : null);
+    selectSymbol(sym, found ? found.tickSize : null, switchedMarket);
   });
 
   bindSegGroup(el.sizingTypeGroup, 'sizing', (val) => {
