@@ -5247,10 +5247,25 @@
 
   function updateToolControlStates() {
     const hasTool = Boolean(state.tool);
+    const isLongActive = hasTool && state.tool.side === 'long';
+    const isShortActive = hasTool && state.tool.side === 'short';
     const locked = Boolean(state.tool && state.tool.locked);
     const hiddenByManual = Boolean(state.toolHidden);
     const hiddenByTf = hasTool && !hiddenByManual && !isToolVisibleInCurrentInterval();
     const isEffectivelyHidden = hasTool && (hiddenByManual || hiddenByTf);
+
+    if (el.createLongBtn) {
+      el.createLongBtn.classList.toggle('active', isLongActive);
+      el.createLongBtn.classList.toggle('inactive-side', isShortActive);
+      el.createLongBtn.textContent = isLongActive ? '● 做多 Long' : '+ 做多 Long';
+    }
+    if (el.createShortBtn) {
+      el.createShortBtn.classList.toggle('active', isShortActive);
+      el.createShortBtn.classList.toggle('inactive-side', isLongActive);
+      el.createShortBtn.textContent = isShortActive ? '● 做空 Short' : '+ 做空 Short';
+    }
+    if (el.railLongBtn) el.railLongBtn.classList.toggle('active', isLongActive);
+    if (el.railShortBtn) el.railShortBtn.classList.toggle('active', isShortActive);
 
     if (el.toolLockBtn) {
       el.toolLockBtn.classList.toggle('hidden', !hasTool);
