@@ -38,6 +38,51 @@
   let isHydratingSymbol = false;
   let vpsProfileSyncTimer = null;
 
+  function normalizeWatchlistItems(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const mkt = item.market === 'spot' || item.market === 'us' ? item.market : 'futures';
+      const sym = String(item.symbol || '').trim().toUpperCase();
+      if (!sym) continue;
+      const key = `${mkt}:${sym}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ market: mkt, symbol: sym });
+    }
+    return out;
+  }
+
+  function buildInitialWatchlist(savedObj, profilesObj) {
+    const remoteWl = profilesObj && profilesObj.__watchlist__;
+    const savedTs = Number(savedObj.watchlistUpdatedAt) || 0;
+    const remoteTs = Number(remoteWl && remoteWl.updatedAt) || 0;
+    if (remoteWl && Array.isArray(remoteWl.items) && remoteTs >= savedTs && (remoteWl.items.length || savedObj.watchlist !== undefined)) {
+      return normalizeWatchlistItems(remoteWl.items);
+    }
+    if (Array.isArray(savedObj.watchlist)) {
+      return normalizeWatchlistItems(savedObj.watchlist);
+    }
+    const seed = [];
+    const futTabs = Array.isArray(savedObj.pinnedTabs) && savedObj.pinnedTabs.length
+      ? savedObj.pinnedTabs
+      : ['BTCUSDT', 'XAUUSDT', 'ETHUSDT', 'SOLUSDT'];
+    futTabs.forEach((sym) => seed.push({ market: 'futures', symbol: sym }));
+    ['BTCUSDT', 'ETHUSDT'].forEach((sym) => seed.push({ market: 'spot', symbol: sym }));
+    if (profilesObj && typeof profilesObj === 'object') {
+      Object.keys(profilesObj).forEach((k) => {
+        if (k.startsWith('spot:')) seed.push({ market: 'spot', symbol: k.slice(5) });
+      });
+    }
+    const usTabs = Array.isArray(savedObj.usPinnedTabs) && savedObj.usPinnedTabs.length
+      ? savedObj.usPinnedTabs
+      : ['NVDA', 'AAPL', 'TSLA', 'SPY', 'QQQ'];
+    usTabs.forEach((sym) => seed.push({ market: 'us', symbol: sym }));
+    return normalizeWatchlistItems(seed);
+  }
+
   // ---------------- State ----------------
   const state = {
     market: saved.market || 'futures',
@@ -49,7 +94,7 @@
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
     panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // simple 2-state: 'expanded' | 'hidden'
     panelWidth: saved.panelWidth || 312,
-    activeRailTab: saved.activeRailTab === 'tools' ? 'tools' : 'main', // 'main' (风控+仓位) | 'tools' (滚仓+设置)
+    activeRailTab: ['main', 'tools', 'watchlist'].includes(saved.activeRailTab) ? saved.activeRailTab : 'main', // 'main' | 'tools' | 'watchlist'
     candles: [],
     isLive: false,
     loadingOlder: false,
@@ -58,6 +103,7 @@
     // All Binance symbols catalog & dynamic bottom watchlist tabs
     symbolCatalog: [],
     catalogLoadedMarket: null,
+    modalMarket: saved.market || 'futures',
     symbolFilter: 'all',
     pinnedTabs: Array.isArray(saved.pinnedTabs) && saved.pinnedTabs.length
       ? saved.pinnedTabs
@@ -65,8 +111,12 @@
     usPinnedTabs: Array.isArray(saved.usPinnedTabs) && saved.usPinnedTabs.length
       ? saved.usPinnedTabs
       : ['NVDA', 'AAPL', 'TSLA', 'SPY', 'QQQ', 'COIN'],
+    watchlist: buildInitialWatchlist(saved, symbolProfiles),
+    watchlistFilter: ['all', 'futures', 'spot', 'us'].includes(saved.watchlistFilter) ? saved.watchlistFilter : 'all',
+    watchlistUpdatedAt: Number(saved.watchlistUpdatedAt) || Number(symbolProfiles.__watchlist__?.updatedAt) || 0,
     usRemoteSearch: [],
     symbolModalAddMode: false,
+    symbolModalWatchlistMode: false,
     tickerMeta: null,
     tickSize: null,
 
@@ -506,6 +556,7 @@
       let changed = false;
       const curKey = getProfileKey();
       let curUpdated = false;
+      let wlUpdated = false;
       Object.entries(remote).forEach(([k, v]) => {
         if (!v || typeof v !== 'object') return;
         const local = symbolProfiles[k];
@@ -513,12 +564,24 @@
           symbolProfiles[k] = v;
           changed = true;
           if (k === curKey) curUpdated = true;
+          if (k === '__watchlist__' && Array.isArray(v.items) && (v.updatedAt || 0) > (state.watchlistUpdatedAt || 0)) {
+            state.watchlist = normalizeWatchlistItems(v.items);
+            state.watchlistUpdatedAt = v.updatedAt || Date.now();
+            wlUpdated = true;
+          }
         }
       });
       if (changed) {
         try {
           localStorage.setItem(PROFILES_KEY, JSON.stringify(symbolProfiles));
         } catch (_) {}
+        if (wlUpdated) {
+          persistPrefs(false);
+          renderWatchlistPanel();
+          if (state.panelState === 'expanded' && state.activeRailTab === 'watchlist') {
+            refreshWatchlistQuotes(false);
+          }
+        }
         if (curUpdated && state.candles.length) {
           applySymbolProfileSettings(state.market, state.symbol);
           restoreSymbolProfileGeometry(state.market, state.symbol);
@@ -545,6 +608,9 @@
           activeRailTab: state.activeRailTab,
           pinnedTabs: state.pinnedTabs,
           usPinnedTabs: state.usPinnedTabs,
+          watchlist: state.watchlist,
+          watchlistFilter: state.watchlistFilter,
+          watchlistUpdatedAt: state.watchlistUpdatedAt,
           ema21: state.showEma[21],
           ema55: state.showEma[55],
           ema200: state.showEma[200],
@@ -797,9 +863,16 @@
     miniSaveBtn: document.getElementById('miniSaveBtn'),
     panelBody: document.getElementById('panelBody'),
     rightToolRail: document.getElementById('rightToolRail'),
+    watchlistPanel: document.getElementById('watchlistPanel'),
+    wlCountBadge: document.getElementById('wlCountBadge'),
+    wlFavCurrentBtn: document.getElementById('wlFavCurrentBtn'),
+    wlAddBtn: document.getElementById('wlAddBtn'),
+    wlFilterGroup: document.getElementById('wlFilterGroup'),
+    wlList: document.getElementById('wlList'),
     liveClock: document.getElementById('liveClock'),
     symbolSearchInput: document.getElementById('symbolSearchInput'),
     symbolModalClose: document.getElementById('symbolModalClose'),
+    modalMarketGroup: document.getElementById('modalMarketGroup'),
     symbolFilterTabs: document.getElementById('symbolFilterTabs'),
     symbolListContainer: document.getElementById('symbolListContainer'),
 
@@ -4423,6 +4496,10 @@
         el.tickerFundingWrap.classList.add('hidden');
       }
     }
+
+    if (price) {
+      updateActiveWatchlistRowQuote(price, meta ? meta.priceChangePct : null);
+    }
   }
 
   function updateOhlcBar(idx) {
@@ -4453,21 +4530,369 @@
     el.legendBoll.textContent = state.showBoll && bUp && bDn ? `BOLL(${bp},${bm}) ${fmtPrice(bUp)} / ${fmtPrice(bDn)}` : '';
   }
 
-  // ---------------- All-Binance Symbol Search Modal ----------------
-  async function ensureSymbolCatalog(forceRefresh = false) {
-    if (!forceRefresh && state.catalogLoadedMarket === state.market && state.symbolCatalog.length > 0) {
+  // ---------------- Watchlist & All-Binance Symbol Search Modal ----------------
+  const wlQuoteMap = new Map();
+  let wlRefreshReqId = 0;
+
+  function getMarketDisplayLabel(mkt) {
+    if (mkt === 'futures') return '永续';
+    if (mkt === 'spot') return '现货';
+    return '美股';
+  }
+
+  function isInWatchlist(market, symbol) {
+    const sym = String(symbol || '').toUpperCase();
+    return state.watchlist.some((x) => x.market === market && x.symbol === sym);
+  }
+
+  function saveWatchlistAndSync() {
+    state.watchlistUpdatedAt = Date.now();
+    symbolProfiles.__watchlist__ = {
+      items: state.watchlist.slice(),
+      updatedAt: state.watchlistUpdatedAt,
+    };
+    try {
+      localStorage.setItem(PROFILES_KEY, JSON.stringify(symbolProfiles));
+    } catch (_) {}
+    persistPrefs(false);
+    flushProfilesToVps('__watchlist__');
+  }
+
+  function addToWatchlist(market, symbol, silent = false) {
+    const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+    const sym = String(symbol || '').trim().toUpperCase();
+    if (!sym || isInWatchlist(mkt, sym)) return false;
+    state.watchlist.push({ market: mkt, symbol: sym });
+    saveWatchlistAndSync();
+    renderWatchlistPanel();
+    if (!silent) {
+      showToast(`★ 已收藏 ${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`);
+    }
+    if (state.panelState === 'expanded' && state.activeRailTab === 'watchlist') {
+      refreshWatchlistQuotes(false);
+    }
+    return true;
+  }
+
+  function removeFromWatchlist(market, symbol, silent = false) {
+    const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+    const sym = String(symbol || '').trim().toUpperCase();
+    const prevLen = state.watchlist.length;
+    state.watchlist = state.watchlist.filter((x) => !(x.market === mkt && x.symbol === sym));
+    if (state.watchlist.length === prevLen) return false;
+    saveWatchlistAndSync();
+    renderWatchlistPanel();
+    if (!silent) {
+      showToast(`已从自选移除 ${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`);
+    }
+    return true;
+  }
+
+  function toggleWatchlistItem(market, symbol) {
+    if (isInWatchlist(market, symbol)) {
+      removeFromWatchlist(market, symbol);
+      return false;
+    }
+    addToWatchlist(market, symbol);
+    return true;
+  }
+
+  function formatWlPrice(price) {
+    const n = Number(price);
+    if (!Number.isFinite(n) || n <= 0) return '--';
+    if (n >= 1000) return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (n >= 100) return n.toFixed(2);
+    if (n >= 1) return n.toFixed(4);
+    return n.toFixed(6);
+  }
+
+  function syncWatchlistFavButton() {
+    if (!el.wlFavCurrentBtn) return;
+    const isFav = isInWatchlist(state.market, state.symbol);
+    el.wlFavCurrentBtn.classList.toggle('is-fav', isFav);
+    el.wlFavCurrentBtn.textContent = isFav ? '★ 已收藏' : '☆ 收藏当前';
+    el.wlFavCurrentBtn.title = isFav
+      ? `取消收藏 ${getTabDisplayLabel(state.symbol)}（${getMarketDisplayLabel(state.market)}）`
+      : `收藏当前 ${getTabDisplayLabel(state.symbol)}（${getMarketDisplayLabel(state.market)}）`;
+  }
+
+  function updateActiveWatchlistRowQuote(price, pct) {
+    const key = `${state.market}:${state.symbol}`;
+    const prev = wlQuoteMap.get(key) || {};
+    wlQuoteMap.set(key, {
+      ...prev,
+      lastPrice: price,
+      priceChangePct: pct !== null && pct !== undefined && Number.isFinite(pct) ? pct : prev.priceChangePct,
+    });
+    if (!el.wlList || state.panelState !== 'expanded' || state.activeRailTab !== 'watchlist') return;
+    const row = Array.from(el.wlList.querySelectorAll('.wl-row')).find((r) => r.dataset.wlKey === key);
+    if (!row) return;
+    const priceEl = row.querySelector('.wl-price');
+    if (priceEl) priceEl.textContent = formatWlPrice(price);
+    if (pct !== null && pct !== undefined && Number.isFinite(pct)) {
+      const chgEl = row.querySelector('.wl-chg');
+      if (chgEl) {
+        chgEl.textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+        chgEl.className = `wl-chg ${pct >= 0 ? 'up' : 'down'}`;
+      }
+    }
+  }
+
+  let dragWlKey = null;
+  function createWatchlistRowEl(item) {
+    const key = `${item.market}:${item.symbol}`;
+    const quote = wlQuoteMap.get(key);
+    const isCurrent = item.market === state.market && item.symbol === state.symbol;
+    const prof = symbolProfiles[key];
+    const hasPlan = Boolean(prof && prof.tool && Number.isFinite(prof.tool.entry));
+
+    const row = document.createElement('div');
+    row.className = `wl-row${isCurrent ? ' active' : ''}`;
+    row.dataset.wlKey = key;
+    row.dataset.wlMarket = item.market;
+    row.dataset.wlSymbol = item.symbol;
+    row.draggable = true;
+
+    const baseText = item.market === 'us'
+      ? item.symbol
+      : (item.symbol.endsWith('USDT') ? item.symbol.slice(0, -4) : item.symbol);
+    const subText = item.market === 'us'
+      ? (quote?.cnName || '美股 / ETF')
+      : (item.symbol === 'XAUUSDT' ? '黄金 / USDT' : item.symbol === 'XAGUSDT' ? '白银 / USDT' : '/USDT');
+
+    const priceStr = quote && quote.lastPrice ? formatWlPrice(quote.lastPrice) : '--';
+    const hasPct = quote && Number.isFinite(quote.priceChangePct) && quote.lastPrice > 0;
+    const chgClass = hasPct ? (quote.priceChangePct >= 0 ? 'up' : 'down') : '';
+    const chgStr = hasPct ? `${quote.priceChangePct >= 0 ? '+' : ''}${quote.priceChangePct.toFixed(2)}%` : '--';
+
+    row.innerHTML = `
+      <div class="wl-row-left">
+        <div class="wl-sym-line">
+          <span class="wl-base">${baseText}</span>
+          <span class="wl-mkt-tag ${item.market}">${getMarketDisplayLabel(item.market)}</span>
+          ${hasPlan ? '<span class="wl-plan-dot" title="已保存风控计划"></span>' : ''}
+        </div>
+        <span class="wl-sub">${subText}</span>
+      </div>
+      <div class="wl-row-right">
+        <div class="wl-quote-col">
+          <span class="wl-price">${priceStr}</span>
+          <span class="wl-chg ${chgClass}">${chgStr}</span>
+        </div>
+        <button type="button" class="wl-del-btn" data-wl-del="${key}" title="从自选移除">×</button>
+      </div>
+    `;
+
+    row.addEventListener('click', (e) => {
+      const delBtn = e.target.closest('.wl-del-btn');
+      if (delBtn) {
+        e.stopPropagation();
+        removeFromWatchlist(item.market, item.symbol);
+        return;
+      }
+      switchMarketAndSymbol(item.market, item.symbol, quote ? quote.tickSize : null);
+    });
+
+    row.addEventListener('dragstart', (e) => {
+      dragWlKey = key;
+      row.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', key); } catch (_) {}
+    });
+    row.addEventListener('dragover', (e) => {
+      if (!dragWlKey || dragWlKey === key) return;
+      const [srcMkt] = dragWlKey.split(':');
+      if (state.watchlistFilter === 'all' && srcMkt !== item.market) return;
+      e.preventDefault();
+      row.classList.add('drag-over');
+    });
+    row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
+    row.addEventListener('drop', (e) => {
+      e.preventDefault();
+      row.classList.remove('drag-over');
+      if (!dragWlKey || dragWlKey === key) return;
+      const fromIdx = state.watchlist.findIndex((x) => `${x.market}:${x.symbol}` === dragWlKey);
+      const toIdx = state.watchlist.findIndex((x) => `${x.market}:${x.symbol}` === key);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const [moved] = state.watchlist.splice(fromIdx, 1);
+      state.watchlist.splice(toIdx, 0, moved);
+      saveWatchlistAndSync();
+      renderWatchlistPanel();
+    });
+    row.addEventListener('dragend', () => {
+      dragWlKey = null;
+      if (el.wlList) el.wlList.querySelectorAll('.wl-row').forEach((r) => r.classList.remove('dragging', 'drag-over'));
+    });
+
+    return row;
+  }
+
+  function renderWatchlistPanel() {
+    if (!el.wlList) return;
+    if (el.wlCountBadge) el.wlCountBadge.textContent = String(state.watchlist.length);
+    syncWatchlistFavButton();
+    if (el.wlFilterGroup) {
+      el.wlFilterGroup.querySelectorAll('button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.wlFilter === state.watchlistFilter);
+      });
+    }
+
+    const filter = state.watchlistFilter;
+    const filtered = filter === 'all'
+      ? state.watchlist
+      : state.watchlist.filter((x) => x.market === filter);
+
+    el.wlList.innerHTML = '';
+    if (!filtered.length) {
+      const mktLabel = filter === 'all' ? '交易对' : `${getMarketDisplayLabel(filter)}品种`;
+      const empty = document.createElement('div');
+      empty.className = 'wl-empty';
+      empty.innerHTML = `
+        <span>暂无收藏的${mktLabel}</span>
+        <button type="button" class="wl-empty-btn">＋ 添加${mktLabel}</button>
+      `;
+      empty.querySelector('.wl-empty-btn').addEventListener('click', () => {
+        const preset = filter === 'all' ? state.market : filter;
+        openSymbolModal(false, true, preset);
+      });
+      el.wlList.appendChild(empty);
       return;
     }
-    el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${state.market === 'us' ? '正在拉取热门美股 / ETF 实时行情...' : '正在拉取币安全量交易对...'}</div>`;
-    try {
-      const list = await feed.fetchAllSymbols(state.market, forceRefresh);
-      state.symbolCatalog = list;
-      state.catalogLoadedMarket = state.market;
-      el.symbolCountBadge.textContent = state.market === 'us' ? '全美股' : `${list.length} 对`;
 
-      // Update active tick size if found
-      const cur = list.find((s) => s.symbol === state.symbol);
-      if (cur && cur.tickSize) state.tickSize = cur.tickSize;
+    const frag = document.createDocumentFragment();
+    if (filter === 'all') {
+      const groups = [
+        { market: 'futures', title: '永续合约' },
+        { market: 'spot', title: '币安现货' },
+        { market: 'us', title: '美股 / ETF' },
+      ];
+      groups.forEach((g) => {
+        const items = filtered.filter((x) => x.market === g.market);
+        if (!items.length) return;
+        const hdr = document.createElement('div');
+        hdr.className = 'wl-group-hdr';
+        hdr.innerHTML = `
+          <span class="wl-group-hdr-left">
+            <span class="wl-group-dot ${g.market}"></span>
+            <span>${g.title}</span>
+          </span>
+          <span class="wl-group-cnt">${items.length}</span>
+        `;
+        frag.appendChild(hdr);
+        items.forEach((it) => frag.appendChild(createWatchlistRowEl(it)));
+      });
+    } else {
+      filtered.forEach((it) => frag.appendChild(createWatchlistRowEl(it)));
+    }
+    el.wlList.appendChild(frag);
+  }
+
+  async function refreshWatchlistQuotes(force = false) {
+    const reqId = ++wlRefreshReqId;
+    const marketsNeeded = Array.from(new Set(state.watchlist.map((x) => x.market)));
+    if (!marketsNeeded.length) return;
+
+    await Promise.all(
+      marketsNeeded.map(async (mkt) => {
+        try {
+          const list = await feed.fetchAllSymbols(mkt, force);
+          if (reqId !== wlRefreshReqId) return;
+          for (const s of list) {
+            wlQuoteMap.set(`${mkt}:${s.symbol}`, {
+              lastPrice: s.lastPrice,
+              priceChangePct: s.priceChangePct,
+              cnName: s.cnName || '',
+              tickSize: s.tickSize || null,
+            });
+          }
+        } catch (_) {}
+      })
+    );
+
+    // Fill custom US tickers not included in curated catalog
+    const missingUs = state.watchlist.filter((x) => x.market === 'us' && !wlQuoteMap.has(`us:${x.symbol}`));
+    if (missingUs.length && reqId === wlRefreshReqId) {
+      await Promise.all(
+        missingUs.slice(0, 8).map(async (item) => {
+          try {
+            const m = await feed.fetchTickerMeta('us', item.symbol, state.usPrePost);
+            if (m && m.lastPrice) {
+              wlQuoteMap.set(`us:${item.symbol}`, {
+                lastPrice: m.lastPrice,
+                priceChangePct: m.priceChangePct,
+                cnName: m.shortName || '',
+                tickSize: null,
+              });
+            }
+          } catch (_) {}
+        })
+      );
+    }
+
+    if (reqId === wlRefreshReqId && state.panelState === 'expanded' && state.activeRailTab === 'watchlist') {
+      renderWatchlistPanel();
+    }
+  }
+
+  function switchMarketAndSymbol(targetMarket, targetSymbol, tickSize = null) {
+    const mkt = targetMarket === 'spot' || targetMarket === 'us' ? targetMarket : 'futures';
+    const sym = String(targetSymbol || '').trim().toUpperCase();
+    if (!sym) return;
+    if (mkt === state.market && sym === state.symbol) return;
+
+    const prevMarket = state.market;
+    saveCurrentSymbolProfile(false);
+    if (prevMarket === 'us') state.lastUsSymbol = state.symbol;
+    else state.lastCryptoSymbol = state.symbol;
+
+    state.market = mkt;
+    state.symbol = sym;
+    if (mkt === 'us') state.lastUsSymbol = sym;
+    else state.lastCryptoSymbol = sym;
+    state.tickSize = tickSize;
+
+    if (mkt !== prevMarket) {
+      state.symbolFilter = 'all';
+      el.symbolFilterTabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
+      el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === mkt));
+      el.symbolCountBadge.textContent = mkt === 'us' ? '全美股' : '全部';
+      if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', mkt !== 'us');
+      state.catalogLoadedMarket = null;
+    }
+
+    el.activeSymbolName.textContent = formatDisplaySymbol(sym);
+    updateToolControlStates();
+    applySymbolProfileSettings(state.market, state.symbol);
+    renderPinnedTabs();
+    renderWatchlistPanel();
+    persistPrefs(false);
+    loadMarket();
+  }
+
+  async function ensureSymbolCatalog(forceRefresh = false, targetMarket = state.modalMarket || state.market) {
+    const mkt = targetMarket === 'spot' || targetMarket === 'us' ? targetMarket : 'futures';
+    if (!forceRefresh && state.catalogLoadedMarket === mkt && state.symbolCatalog.length > 0) {
+      return;
+    }
+    el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${mkt === 'us' ? '正在拉取热门美股 / ETF 实时行情...' : '正在拉取币安全量交易对...'}</div>`;
+    try {
+      const list = await feed.fetchAllSymbols(mkt, forceRefresh);
+      if ((state.modalMarket || state.market) !== mkt) return;
+      state.symbolCatalog = list;
+      state.catalogLoadedMarket = mkt;
+      if (mkt === state.market) {
+        el.symbolCountBadge.textContent = mkt === 'us' ? '全美股' : `${list.length} 对`;
+        const cur = list.find((s) => s.symbol === state.symbol);
+        if (cur && cur.tickSize) state.tickSize = cur.tickSize;
+      }
+      for (const s of list) {
+        wlQuoteMap.set(`${mkt}:${s.symbol}`, {
+          lastPrice: s.lastPrice,
+          priceChangePct: s.priceChangePct,
+          cnName: s.cnName || '',
+          tickSize: s.tickSize || null,
+        });
+      }
 
       renderSymbolList();
     } catch (err) {
@@ -4588,9 +5013,10 @@
 
   function renderSymbolList() {
     const query = el.symbolSearchInput.value.trim().toUpperCase();
+    const mkt = state.modalMarket || state.market;
     let items = state.symbolCatalog.slice();
 
-    if (state.market === 'us' && query && state.usRemoteSearch.length) {
+    if (mkt === 'us' && query && state.usRemoteSearch.length) {
       const seen = new Set(items.map((x) => x.symbol));
       state.usRemoteSearch.forEach((r) => {
         if (!seen.has(r.symbol)) {
@@ -4624,17 +5050,18 @@
     }
 
     if (!items.length) {
-      el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${state.market === 'us' ? '正在全网搜索美股代码，请稍候或输入准确美股代码（如 NVDA / AAPL / SPY）...' : '未找到匹配的币安交易对'}</div>`;
+      el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${mkt === 'us' ? '正在全网搜索美股代码，请稍候或输入准确美股代码（如 NVDA / AAPL / SPY）...' : '未找到匹配的币安交易对'}</div>`;
       return;
     }
 
-    const activeTabs = getActivePinnedTabs();
+    const activeTabs = mkt === 'us' ? state.usPinnedTabs : state.pinnedTabs;
     const fragment = document.createDocumentFragment();
     const slice = items.slice(0, 150);
     for (const s of slice) {
       const row = document.createElement('div');
-      row.className = `symbol-row ${s.symbol === state.symbol ? 'selected' : ''}`;
+      row.className = `symbol-row ${mkt === state.market && s.symbol === state.symbol ? 'selected' : ''}`;
       const isPinned = activeTabs.includes(s.symbol);
+      const isFav = isInWatchlist(mkt, s.symbol);
       const chgClass = s.priceChangePct >= 0 ? 'up' : 'down';
       const priceStr = !s.lastPrice
         ? '--'
@@ -4643,13 +5070,14 @@
           : s.lastPrice >= 1
             ? s.lastPrice.toFixed(4)
             : s.lastPrice.toFixed(6);
-      const subQuote = state.market === 'us' ? (s.cnName || 'USD') : '/USDT';
+      const subQuote = mkt === 'us' ? (s.cnName || 'USD') : '/USDT';
       const chgTxt = s.lastPrice ? `${s.priceChangePct >= 0 ? '+' : ''}${s.priceChangePct.toFixed(2)}%` : '--';
       const volTxt = s.quoteVolume ? `$${fmtCompact(s.quoteVolume)}` : (s.category || 'US');
 
       row.innerHTML = `
         <div class="sym-name-cell">
-          <button class="pin-tab-btn ${isPinned ? 'pinned' : ''}" data-pin="${s.symbol}" title="${isPinned ? '从底部标签栏移除' : '添加到下方快捷标签栏'}">${isPinned ? '✓' : '＋'}</button>
+          <button type="button" class="fav-wl-btn ${isFav ? 'active' : ''}" data-fav="${s.symbol}" title="${isFav ? '从自选移除' : '加入右侧自选'}">${isFav ? '★' : '☆'}</button>
+          <button type="button" class="pin-tab-btn ${isPinned ? 'pinned' : ''}" data-pin="${s.symbol}" title="${isPinned ? '从底部标签栏移除' : '添加到下方快捷标签栏'}">${isPinned ? '✓' : '＋'}</button>
           <span class="sym-base">${s.baseAsset}</span>
           <span class="sym-quote">${subQuote}</span>
         </div>
@@ -4659,24 +5087,54 @@
       `;
 
       row.addEventListener('click', (e) => {
+        const favBtn = e.target.closest('.fav-wl-btn');
+        if (favBtn) {
+          e.stopPropagation();
+          toggleWatchlistItem(mkt, favBtn.dataset.fav);
+          renderSymbolList();
+          return;
+        }
         const pinBtn = e.target.closest('.pin-tab-btn');
         if (pinBtn) {
           e.stopPropagation();
           const sym = pinBtn.dataset.pin;
-          if (getActivePinnedTabs().includes(sym)) {
-            removePinnedTab(sym);
+          const arr = mkt === 'us' ? state.usPinnedTabs : state.pinnedTabs;
+          if (arr.includes(sym)) {
+            if (arr.length <= 1) {
+              showToast('至少保留 1 个快捷标签', true);
+            } else {
+              const nextArr = arr.filter((x) => x !== sym);
+              if (mkt === 'us') state.usPinnedTabs = nextArr;
+              else state.pinnedTabs = nextArr;
+              persistPrefs();
+              renderPinnedTabs();
+            }
           } else {
-            addPinnedTab(sym);
+            arr.push(sym);
+            persistPrefs();
+            renderPinnedTabs();
             showToast(`已将 ${getTabDisplayLabel(sym)} 添加到下方标签栏`);
           }
           renderSymbolList();
           return;
         }
-        if (state.symbolModalAddMode) {
-          const added = addPinnedTab(s.symbol);
-          if (added) showToast(`已添加 ${getTabDisplayLabel(s.symbol)} 到下方快捷标签`);
+        if (state.symbolModalWatchlistMode) {
+          addToWatchlist(mkt, s.symbol);
         }
-        selectSymbol(s.symbol, s.tickSize);
+        if (state.symbolModalAddMode) {
+          const arr = mkt === 'us' ? state.usPinnedTabs : state.pinnedTabs;
+          if (!arr.includes(s.symbol)) {
+            arr.push(s.symbol);
+            persistPrefs();
+            renderPinnedTabs();
+            showToast(`已添加 ${getTabDisplayLabel(s.symbol)} 到下方快捷标签`);
+          }
+        }
+        if (mkt !== state.market) {
+          switchMarketAndSymbol(mkt, s.symbol, s.tickSize);
+        } else {
+          selectSymbol(s.symbol, s.tickSize);
+        }
         closeSymbolModal();
       });
       fragment.appendChild(row);
@@ -4686,21 +5144,44 @@
     el.symbolListContainer.appendChild(fragment);
   }
 
-  function openSymbolModal(addToTab = false) {
+  function updateSymbolModalPlaceholder() {
+    const mkt = state.modalMarket || state.market;
+    if (state.symbolModalWatchlistMode) {
+      el.symbolSearchInput.placeholder = mkt === 'us'
+        ? '搜索美股/ETF 加入自选（点 ★ 批量收藏，或点击直接切换）...'
+        : `搜索币安${getMarketDisplayLabel(mkt)}交易对加入自选（点 ★ 批量收藏）...`;
+    } else if (state.symbolModalAddMode) {
+      el.symbolSearchInput.placeholder = mkt === 'us'
+        ? '搜索任意美股/ETF 添加到下方标签（如 NVDA / AAPL / 英伟达 / SPY）...'
+        : '搜索并点击交易对，直接添加到下方快捷标签栏...';
+    } else {
+      el.symbolSearchInput.placeholder = mkt === 'us'
+        ? '搜索全部美股/ETF/指数，如 NVDA / AAPL / TSLA / SPY / 英伟达...'
+        : `搜索全部币安${getMarketDisplayLabel(mkt)}交易对，如 BTC / XAU / ETH / SOL / PEPE...`;
+    }
+  }
+
+  function openSymbolModal(addToTab = false, forWatchlist = false, presetMarket = null) {
     state.symbolModalAddMode = Boolean(addToTab);
+    state.symbolModalWatchlistMode = Boolean(forWatchlist);
+    state.modalMarket = presetMarket && ['futures', 'spot', 'us'].includes(presetMarket) ? presetMarket : state.market;
     state.usRemoteSearch = [];
-    el.symbolSearchInput.placeholder = state.market === 'us'
-      ? (state.symbolModalAddMode ? '搜索任意美股/ETF 添加到下方标签（如 NVDA / AAPL / 英伟达 / SPY）...' : '搜索全部美股/ETF/指数，如 NVDA / AAPL / TSLA / SPY / 英伟达...')
-      : (state.symbolModalAddMode ? '搜索并点击交易对，直接添加到下方快捷标签栏...' : '搜索全部币安交易对，如 BTC / XAU / ETH / SOL / PEPE...');
+    if (el.modalMarketGroup) {
+      el.modalMarketGroup.querySelectorAll('button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.modalMarket === state.modalMarket);
+      });
+    }
+    updateSymbolModalPlaceholder();
     el.symbolModalBackdrop.classList.remove('hidden');
     el.symbolSearchInput.value = '';
     el.symbolSearchInput.focus();
-    ensureSymbolCatalog(false);
+    ensureSymbolCatalog(false, state.modalMarket);
     renderSymbolList();
   }
 
   function closeSymbolModal() {
     state.symbolModalAddMode = false;
+    state.symbolModalWatchlistMode = false;
     el.symbolModalBackdrop.classList.add('hidden');
   }
 
@@ -4720,6 +5201,7 @@
     el.activeSymbolName.textContent = formatDisplaySymbol(symbol);
     applySymbolProfileSettings(state.market, state.symbol);
     renderPinnedTabs();
+    renderWatchlistPanel();
     persistPrefs(false);
     loadMarket();
   }
@@ -4777,6 +5259,7 @@
     // Sync active buttons from saved prefs
     el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === state.market));
     renderPinnedTabs();
+    renderWatchlistPanel();
     el.calcModeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.mode === state.calcMode));
     el.exceedModeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.exceed === state.exceedMode));
     el.sizingTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.sizing === state.sizingType));
@@ -5621,7 +6104,7 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    const count = Object.keys(symbolProfiles || {}).length;
+    const count = Object.keys(symbolProfiles || {}).filter((k) => !k.startsWith('__')).length;
     showToast(`⬇ 已导出配置备份（含 ${count} 个品种独立配置）`);
   }
 
@@ -5639,7 +6122,7 @@
           Object.entries(parsed.profiles).forEach(([k, v]) => {
             if (v && typeof v === 'object') {
               symbolProfiles[k] = { ...v, updatedAt: Date.now() };
-              restoredCount++;
+              if (!k.startsWith('__')) restoredCount++;
             }
           });
           localStorage.setItem(PROFILES_KEY, JSON.stringify(symbolProfiles));
@@ -5650,6 +6133,13 @@
           const p = parsed.prefs;
           if (Array.isArray(p.pinnedTabs) && p.pinnedTabs.length) state.pinnedTabs = p.pinnedTabs;
           if (Array.isArray(p.usPinnedTabs) && p.usPinnedTabs.length) state.usPinnedTabs = p.usPinnedTabs;
+          if (Array.isArray(p.watchlist)) {
+            state.watchlist = normalizeWatchlistItems(p.watchlist);
+            state.watchlistUpdatedAt = Date.now();
+          }
+          if (['all', 'futures', 'spot', 'us'].includes(p.watchlistFilter)) {
+            state.watchlistFilter = p.watchlistFilter;
+          }
           if (p.chartTheme === 'light' || p.chartTheme === 'dark') {
             state.chartTheme = p.chartTheme;
             document.body.dataset.theme = state.chartTheme;
@@ -5669,6 +6159,7 @@
         }
         syncInputsFromState();
         renderPinnedTabs();
+        renderWatchlistPanel();
         updateAlertBadge();
         updatePanelUI();
         render();
@@ -5829,10 +6320,13 @@
   }
 
   function applyRailTabState(save = true) {
-    if (state.activeRailTab !== 'main' && state.activeRailTab !== 'tools') {
+    if (!['main', 'tools', 'watchlist'].includes(state.activeRailTab)) {
       state.activeRailTab = 'main';
     }
     const isExpanded = state.panelState === 'expanded';
+    if (el.riskPanel) {
+      el.riskPanel.dataset.railMode = state.activeRailTab === 'watchlist' ? 'watchlist' : 'risk';
+    }
     if (el.panelBody) {
       el.panelBody.querySelectorAll('.rail-group').forEach((grp) => {
         grp.classList.toggle('hidden', grp.dataset.railGroup !== state.activeRailTab);
@@ -5842,6 +6336,10 @@
       el.rightToolRail.querySelectorAll('.right-rail-item').forEach((btn) => {
         btn.classList.toggle('active', isExpanded && btn.dataset.railTab === state.activeRailTab);
       });
+    }
+    if (isExpanded && state.activeRailTab === 'watchlist') {
+      renderWatchlistPanel();
+      refreshWatchlistQuotes(false);
     }
     if (save) persistPrefs(false);
   }
@@ -5887,6 +6385,7 @@
     if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', state.market !== 'us');
     applySymbolProfileSettings(state.market, state.symbol);
     renderPinnedTabs();
+    renderWatchlistPanel();
     state.catalogLoadedMarket = null;
     persistPrefs(false);
     loadMarket();
@@ -6053,6 +6552,46 @@
     });
   }
 
+  if (el.wlFavCurrentBtn) {
+    el.wlFavCurrentBtn.addEventListener('click', () => {
+      toggleWatchlistItem(state.market, state.symbol);
+    });
+  }
+
+  if (el.wlAddBtn) {
+    el.wlAddBtn.addEventListener('click', () => {
+      const preset = state.watchlistFilter === 'all' ? state.market : state.watchlistFilter;
+      openSymbolModal(false, true, preset);
+    });
+  }
+
+  if (el.wlFilterGroup) {
+    el.wlFilterGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn || !btn.dataset.wlFilter) return;
+      state.watchlistFilter = btn.dataset.wlFilter;
+      persistPrefs(false);
+      renderWatchlistPanel();
+    });
+  }
+
+  if (el.modalMarketGroup) {
+    el.modalMarketGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn || !btn.dataset.modalMarket) return;
+      const nextMkt = btn.dataset.modalMarket;
+      if (state.modalMarket === nextMkt) return;
+      state.modalMarket = nextMkt;
+      state.usRemoteSearch = [];
+      state.symbolFilter = 'all';
+      el.symbolFilterTabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
+      el.modalMarketGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.modalMarket === nextMkt));
+      updateSymbolModalPlaceholder();
+      ensureSymbolCatalog(false, nextMkt);
+      renderSymbolList();
+    });
+  }
+
   if (el.rightToolRail) {
     el.rightToolRail.addEventListener('click', (e) => {
       const btn = e.target.closest('.right-rail-item');
@@ -6113,7 +6652,7 @@
   let usSearchTimer = null;
   el.symbolSearchInput.addEventListener('input', () => {
     renderSymbolList();
-    if (state.market === 'us') {
+    if ((state.modalMarket || state.market) === 'us') {
       const q = el.symbolSearchInput.value.trim();
       clearTimeout(usSearchTimer);
       if (!q) {
@@ -6124,7 +6663,7 @@
       usSearchTimer = setTimeout(async () => {
         try {
           const found = await feed.searchUsSymbols(q);
-          if (state.market === 'us' && el.symbolSearchInput.value.trim() === q) {
+          if ((state.modalMarket || state.market) === 'us' && el.symbolSearchInput.value.trim() === q) {
             state.usRemoteSearch = found;
             renderSymbolList();
           }
@@ -6872,6 +7411,13 @@
   setInterval(() => {
     if (state.isLive) loadMtfStatus();
   }, 30_000);
+
+  // Lightweight live quote refresh for Watchlist panel when visible
+  setInterval(() => {
+    if (state.panelState === 'expanded' && state.activeRailTab === 'watchlist' && !document.hidden) {
+      refreshWatchlistQuotes(true);
+    }
+  }, 15_000);
 
   // ---------------- Resize Handling ----------------
   function resizeCanvas() {
