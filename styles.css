@@ -1451,14 +1451,22 @@ body[data-theme="light"] .mtf-chip.down {
   text-overflow: ellipsis;
 }
 
-/* Pinned Risk Hero Block (FastBull Stock-Info Feel) */
+/* Pinned Risk Hero Card (Matches Rail Cards Below to the Pixel) */
 .risk-hero {
-  padding: 7px 11px 8px;
-  border-bottom: 1px solid var(--border);
+  margin: 8px 8px 0 8px;
+  padding: 9px 11px 10px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  background: var(--bg-surface);
+  gap: 6px;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease;
+}
+
+.risk-hero:hover {
+  border-color: var(--border-light);
 }
 
 .risk-hero-top {
@@ -1487,11 +1495,20 @@ body[data-theme="light"] .mtf-chip.down {
   font-family: var(--font-mono);
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   cursor: pointer;
   border: 1px solid transparent;
   transition: filter 0.12s ease;
   white-space: nowrap;
+}
+
+.hero-roll-pill::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
 }
 
 .hero-roll-pill:hover {
@@ -1657,7 +1674,7 @@ body[data-theme="light"] .hero-roll-pill.tier-3r {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-rows: minmax(282px, 1fr) minmax(282px, 1fr);
+  grid-template-rows: minmax(274px, 1fr) minmax(274px, 1fr);
   gap: 8px;
 }
 
@@ -1722,7 +1739,7 @@ body[data-theme="light"] .hero-roll-pill.tier-3r {
 
 .rail-card[data-card="position"] .pos-subbox {
   flex: 1;
-  padding: 7px 8px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -2290,10 +2307,22 @@ body[data-theme="light"] .right-rail-item.active {
 }
 
 .roll-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 10.5px;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 99px;
+}
+
+.roll-badge::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
 }
 
 .roll-badge.locked {

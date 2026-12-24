@@ -5013,10 +5013,10 @@
     el.pyrRow3.classList.toggle('unlocked', pyr.s3.unlocked);
 
     if (pyr.s3.unlocked) {
-      el.rollUnlockBadge.textContent = `🔓 已触及 +${pyr.s3.k}R`;
+      el.rollUnlockBadge.textContent = `已触及 +${pyr.s3.k}R`;
       el.rollUnlockBadge.className = 'roll-badge unlocked';
       if (el.heroRollBadge) {
-        el.heroRollBadge.textContent = `🔓 +${pyr.s3.k}R可加`;
+        el.heroRollBadge.textContent = `+${pyr.s3.k}R可加`;
         el.heroRollBadge.className = 'hero-roll-pill tier-3r';
       }
       if (el.railRollBadge) {
@@ -5024,10 +5024,10 @@
         el.railRollBadge.className = 'rail-badge tier-3r';
       }
     } else if (pyr.s2.unlocked) {
-      el.rollUnlockBadge.textContent = `🔓 已触及 +${pyr.s2.k}R`;
+      el.rollUnlockBadge.textContent = `已触及 +${pyr.s2.k}R`;
       el.rollUnlockBadge.className = 'roll-badge unlocked';
       if (el.heroRollBadge) {
-        el.heroRollBadge.textContent = `🔓 +${pyr.s2.k}R可加`;
+        el.heroRollBadge.textContent = `+${pyr.s2.k}R可加`;
         el.heroRollBadge.className = 'hero-roll-pill tier-2r';
       }
       if (el.railRollBadge) {
@@ -5035,7 +5035,7 @@
         el.railRollBadge.className = 'rail-badge tier-2r';
       }
     } else {
-      el.rollUnlockBadge.textContent = `🔒 等待 +${pyr.s2.k}R`;
+      el.rollUnlockBadge.textContent = `等待 +${pyr.s2.k}R`;
       el.rollUnlockBadge.className = 'roll-badge locked';
       if (el.heroRollBadge) el.heroRollBadge.className = 'hero-roll-pill hidden';
       if (el.railRollBadge) el.railRollBadge.className = 'rail-badge hidden';
