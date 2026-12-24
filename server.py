@@ -53,8 +53,8 @@ ALLOWED_PATHS = {
 CACHE_TTL = {
     'fapi/v1/exchangeInfo': 300,
     'api/v3/exchangeInfo': 300,
-    'fapi/v1/ticker/24hr': 8,
-    'api/v3/ticker/24hr': 8,
+    'fapi/v1/ticker/24hr': 2,
+    'api/v3/ticker/24hr': 2,
     'fapi/v1/premiumIndex': 12,
 }
 
@@ -542,7 +542,7 @@ def fetch_us_quote(symbol, prepost=False):
     cache_key = f'us_quote_{sym}_{"pp" if prepost else "reg"}'
     with _cache_lock:
         cached = _mem_cache.get(cache_key)
-        if cached and (time.time() - cached[0]) < 5:
+        if cached and (time.time() - cached[0]) < 3:
             return cached[1]
     if prepost:
         url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?interval=1m&range=1d&includePrePost=true'
@@ -1169,6 +1169,41 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 self._send_bytes(200, json.dumps(meta, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
             except Exception as e:
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
+        if path == '/api/us/quotes':
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw_syms = (qs.get('symbols', [''])[0] or '').strip()
+            prepost = (qs.get('prepost', ['0'])[0] or '0') in ('1', 'true', 'yes')
+            syms = [s.strip().upper() for s in raw_syms.split(',') if s.strip()][:40]
+            if not syms:
+                self._send_bytes(200, b'{"items":[]}', 'application/json; charset=utf-8')
+                return
+            cn_lookup = {s: cn for s, cn, _ in US_CURATED}
+            results = {}
+
+            def _load_us_one(sym):
+                try:
+                    m = fetch_us_quote(sym, prepost=prepost)
+                    if m and m.get('lastPrice'):
+                        results[sym] = {
+                            'symbol': sym,
+                            'lastPrice': m.get('lastPrice', 0),
+                            'priceChangePct': m.get('priceChangePct', 0),
+                            'quoteVolume': m.get('quoteVolume', 0),
+                            'cnName': cn_lookup.get(sym) or m.get('shortName') or '',
+                            'marketState': m.get('marketState') or '',
+                        }
+                except Exception:
+                    pass
+
+            threads = [threading.Thread(target=_load_us_one, args=(s,)) for s in syms]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=4.5)
+            ordered = [results[s] for s in syms if s in results]
+            self._send_bytes(200, json.dumps({'items': ordered}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
             return
 
         # Full stitched history endpoint (with short 10s RAM cache + gzip for instant switching)

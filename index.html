@@ -783,6 +783,10 @@
                 <div class="wl-title-wrap">
                   <span class="wl-title">自选列表</span>
                   <span class="wl-count-badge" id="wlCountBadge">0</span>
+                  <span class="wl-live-pill" id="wlLiveBadge" title="所有币安永续/现货均通过 WebSocket 实时推送，美股每4秒批量刷新">
+                    <span class="wl-live-dot"></span>
+                    <span class="wl-live-txt">实时</span>
+                  </span>
                 </div>
                 <div class="wl-head-actions">
                   <button type="button" class="wl-fav-btn" id="wlFavCurrentBtn" title="收藏 / 取消收藏当前品种">☆ 收藏当前</button>
@@ -801,7 +805,8 @@
 
               <div class="wl-col-head">
                 <span>交易对</span>
-                <span class="right">最新价 / 24h</span>
+                <span class="right">最新价</span>
+                <button type="button" class="wl-sort-btn right" id="wlSortChgBtn" title="点击切换 24h 涨跌幅排序">24h涨跌 ⇅</button>
               </div>
 
               <div class="wl-list" id="wlList"></div>

@@ -141,6 +141,246 @@
       };
       // Instant client-side chart cache (key -> { ts, candles, sources, meta })
       this.historyCache = new Map();
+      // Watchlist real-time multi-market stream state
+      this.wlSubId = 0;
+      this.wlSockets = [];
+      this.wlTimers = [];
+    }
+
+    unsubscribeWatchlist() {
+      this.wlSubId += 1;
+      for (const ws of this.wlSockets) {
+        try {
+          ws.onopen = null;
+          ws.onmessage = null;
+          ws.onerror = null;
+          ws.onclose = null;
+          ws.close();
+        } catch (_) {}
+      }
+      this.wlSockets = [];
+      for (const t of this.wlTimers) {
+        clearInterval(t);
+        clearTimeout(t);
+      }
+      this.wlTimers = [];
+    }
+
+    /**
+     * Subscribes to live real-time ticker updates for ALL watchlist items across Futures, Spot & US Stocks.
+     * - Crypto Futures & Spot: Binance combined @ticker WebSocket streams (~500ms-1s live ticks) with automatic VPS REST 2.5s fallback
+     * - US Stocks: parallel batch /api/us/quotes every 4s (with optional extended hours)
+     */
+    subscribeWatchlist(items, prepost, onTick, onStatus) {
+      this.unsubscribeWatchlist();
+      const subId = this.wlSubId;
+      if (!Array.isArray(items) || !items.length) {
+        if (onStatus) onStatus('idle', '');
+        return;
+      }
+
+      const futSyms = [];
+      const spotSyms = [];
+      const usSyms = [];
+      for (const it of items) {
+        if (!it || !it.symbol) continue;
+        const sym = String(it.symbol).toUpperCase();
+        if (it.market === 'futures') futSyms.push(sym);
+        else if (it.market === 'spot') spotSyms.push(sym);
+        else if (it.market === 'us') usSyms.push(sym);
+      }
+
+      const startCryptoRestFallback = (market, syms) => {
+        if (subId !== this.wlSubId) return;
+        const symSet = new Set(syms);
+        const tickerPath = market === 'futures' ? 'fapi/v1/ticker/24hr' : 'api/v3/ticker/24hr';
+        let inFlight = false;
+        const pollOnce = async () => {
+          if (subId !== this.wlSubId || inFlight) return;
+          inFlight = true;
+          try {
+            const list = await fetchMarketEndpoint(market, tickerPath, 6000);
+            if (subId !== this.wlSubId || !Array.isArray(list)) return;
+            for (const t of list) {
+              if (!symSet.has(t.symbol)) continue;
+              const lastPrice = Number(t.lastPrice);
+              if (!Number.isFinite(lastPrice) || lastPrice <= 0) continue;
+              if (onTick) {
+                onTick(market, t.symbol, {
+                  lastPrice,
+                  priceChangePct: Number(t.priceChangePercent) || 0,
+                  quoteVolume: Number(t.quoteVolume) || 0,
+                });
+              }
+            }
+            if (onStatus) onStatus('live', '实时');
+          } catch (_) {
+          } finally {
+            inFlight = false;
+          }
+        };
+        pollOnce();
+        const tid = setInterval(pollOnce, 2500);
+        this.wlTimers.push(tid);
+      };
+
+      const startCryptoWs = (market, syms) => {
+        if (!syms.length) return;
+        const streams = syms.map((s) => `${s.toLowerCase()}@ticker`).join('/');
+        const urls = market === 'futures'
+          ? [
+              `wss://fstream.binance.com/market/stream?streams=${streams}`,
+              `wss://fstream.binance.com/stream?streams=${streams}`,
+            ]
+          : [`wss://stream.binance.com:9443/stream?streams=${streams}`];
+
+        let urlIdx = 0;
+        let received = false;
+        let fallbackStarted = false;
+
+        const triggerFallback = () => {
+          if (fallbackStarted || subId !== this.wlSubId) return;
+          fallbackStarted = true;
+          startCryptoRestFallback(market, syms);
+        };
+
+        const openSocket = () => {
+          if (subId !== this.wlSubId) return;
+          const wsUrl = urls[urlIdx];
+          let ws;
+          try {
+            ws = new WebSocket(wsUrl);
+          } catch (_) {
+            triggerFallback();
+            return;
+          }
+          this.wlSockets.push(ws);
+
+          const watchdog = setTimeout(() => {
+            if (received || subId !== this.wlSubId) return;
+            try { ws.close(); } catch (_) {}
+            if (urlIdx + 1 < urls.length) {
+              urlIdx += 1;
+              openSocket();
+            } else {
+              triggerFallback();
+            }
+          }, 3000);
+          this.wlTimers.push(watchdog);
+
+          ws.onmessage = (evt) => {
+            if (subId !== this.wlSubId) return;
+            if (!received) {
+              received = true;
+              clearTimeout(watchdog);
+              if (onStatus) onStatus('ws', 'WS实时');
+            }
+            try {
+              const env = JSON.parse(evt.data);
+              const msg = env.data || env;
+              if (!msg || !msg.s || !msg.c) return;
+              const lastPrice = Number(msg.c);
+              if (!Number.isFinite(lastPrice) || lastPrice <= 0) return;
+              if (onTick) {
+                onTick(market, String(msg.s).toUpperCase(), {
+                  lastPrice,
+                  priceChangePct: Number(msg.P) || 0,
+                  quoteVolume: Number(msg.q) || 0,
+                });
+              }
+            } catch (_) {}
+          };
+
+          ws.onerror = () => {
+            if (subId !== this.wlSubId) return;
+            if (!received) {
+              clearTimeout(watchdog);
+              if (urlIdx + 1 < urls.length) {
+                urlIdx += 1;
+                openSocket();
+              } else {
+                triggerFallback();
+              }
+            }
+          };
+
+          ws.onclose = () => {
+            if (subId !== this.wlSubId) return;
+            if (received) {
+              // Reconnect cleanly after brief backoff
+              const reconn = setTimeout(() => {
+                if (subId !== this.wlSubId) return;
+                received = false;
+                openSocket();
+              }, 2000);
+              this.wlTimers.push(reconn);
+            }
+          };
+        };
+
+        // Prime initial snapshot quickly via REST while WS connects so rows never show '--'
+        const initTickerPath = market === 'futures' ? 'fapi/v1/ticker/24hr' : 'api/v3/ticker/24hr';
+        const symSet = new Set(syms);
+        fetchMarketEndpoint(market, initTickerPath, 6000)
+          .then((list) => {
+            if (subId !== this.wlSubId || !Array.isArray(list)) return;
+            for (const t of list) {
+              if (!symSet.has(t.symbol)) continue;
+              const lastPrice = Number(t.lastPrice);
+              if (!Number.isFinite(lastPrice) || lastPrice <= 0) continue;
+              if (onTick) {
+                onTick(market, t.symbol, {
+                  lastPrice,
+                  priceChangePct: Number(t.priceChangePercent) || 0,
+                  quoteVolume: Number(t.quoteVolume) || 0,
+                  isSnapshot: true,
+                });
+              }
+            }
+          })
+          .catch(() => {});
+
+        openSocket();
+      };
+
+      const startUsPoller = (syms) => {
+        if (!syms.length) return;
+        let inFlight = false;
+        const pollUs = async (isInitial = false) => {
+          if (subId !== this.wlSubId || inFlight) return;
+          inFlight = true;
+          try {
+            const url = `/api/us/quotes?symbols=${encodeURIComponent(syms.join(','))}&prepost=${prepost ? '1' : '0'}`;
+            const res = await fetchJsonWithTimeout(url, 8000);
+            if (subId !== this.wlSubId || !Array.isArray(res?.items)) return;
+            for (const item of res.items) {
+              const lastPrice = Number(item.lastPrice);
+              if (!Number.isFinite(lastPrice) || lastPrice <= 0) continue;
+              if (onTick) {
+                onTick('us', String(item.symbol).toUpperCase(), {
+                  lastPrice,
+                  priceChangePct: Number(item.priceChangePct) || 0,
+                  quoteVolume: Number(item.quoteVolume) || 0,
+                  cnName: item.cnName || '',
+                  isSnapshot: isInitial,
+                });
+              }
+            }
+            if (onStatus && !futSyms.length && !spotSyms.length) onStatus('live', '实时');
+          } catch (_) {
+          } finally {
+            inFlight = false;
+          }
+        };
+        pollUs(true);
+        const tid = setInterval(() => pollUs(false), 4000);
+        this.wlTimers.push(tid);
+      };
+
+      if (onStatus) onStatus('connecting', '连接中');
+      startCryptoWs('futures', futSyms);
+      startCryptoWs('spot', spotSyms);
+      startUsPoller(usSyms);
     }
 
     disconnect() {
