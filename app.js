@@ -4965,11 +4965,12 @@
     el.metricQty.textContent = `${fmtUsdtCompact(m.notional)} U`;
     el.metricQty.title = `名义仓位 ${fmtUsdt(m.notional)} U · 数量 ${fmtQty(m.qty)}`;
     if (el.metricLev) {
-      const levVal = state.market === 'spot' ? 1 : m.leverage;
+      const levVal = state.market === 'spot' ? 1 : Math.max(1, Number(m.effLeverage || state.leverage || 1));
+      const levStr = Number.isInteger(levVal) ? String(levVal) : levVal.toFixed(1);
       el.metricLev.textContent = state.market === 'spot'
         ? `1x 现货 (保证金 ${fmtUsdtCompact(m.requiredMargin)} U)`
-        : `${levVal}x (保证金 ${fmtUsdtCompact(m.requiredMargin)} U)`;
-      el.metricLev.title = `杠杆 ${levVal}x · 所需保证金 ${fmtUsdt(m.requiredMargin)} U`;
+        : `${levStr}x (保证金 ${fmtUsdtCompact(m.requiredMargin)} U)`;
+      el.metricLev.title = `杠杆 ${levStr}x · 所需保证金 ${fmtUsdt(m.requiredMargin)} U`;
     }
     el.metricTp.textContent = `${fmtUsdt(m.tpNet, true)}U · ${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R (+${Math.abs(m.tpMovePct).toFixed(2)}%)`;
     el.metricTp.title = el.metricTp.textContent;
