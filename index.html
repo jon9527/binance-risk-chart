@@ -507,36 +507,29 @@
             </div>
           </div>
 
-          <!-- Clean 4-Tab Bar + Minimize (—/^) & Maximize (□) Deck Controls -->
-          <div class="panel-tabs-bar">
-            <div class="panel-tabs" id="panelTabs">
-              <button class="panel-tab active" data-tab="risk" title="风控与盈亏指标">风控</button>
-              <button class="panel-tab" data-tab="pyramid" title="金字塔滚仓计划">滚仓</button>
-              <button class="panel-tab" data-tab="position" title="本金与仓位设置">仓位</button>
-              <button class="panel-tab" data-tab="settings" title="计算模式与图表辅助线">设置</button>
-            </div>
-            <div class="panel-deck-controls">
-              <button type="button" class="deck-ctrl-btn" id="deckMinBtn" title="收起 / 展开下方功能区">
-                <svg class="ico-min" viewBox="0 0 16 16" width="13" height="13" fill="none">
-                  <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-                </svg>
-                <svg class="ico-expand" viewBox="0 0 16 16" width="13" height="13" fill="none">
-                  <path d="M4 10l4-4 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </button>
-              <button type="button" class="deck-ctrl-btn" id="deckMaxBtn" title="展开铺满右侧栏 / 恢复默认分栏">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
-                  <rect x="2.75" y="4" width="10.5" height="8" rx="1.8" stroke="currentColor" stroke-width="1.55"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-
-          <!-- Fixed-Region Scrollable Panel Body (Switching Tabs Never Shifts Anything) -->
-          <div class="panel-body" id="panelBody">
-            <!-- TAB 1: Live Risk Metrics -->
-            <div class="panel-tab-pane" id="panelPaneRisk">
-              <div class="panel-section">
+          <!-- Scrollable 4-Card Modular Deck (Each Card Has Independent Minimize —/^ & Solo Expand □) -->
+          <div class="panel-body card-deck" id="panelBody">
+            <!-- CARD 1: Live Risk Metrics -->
+            <section class="dock-card" data-card="risk">
+              <div class="dock-card-head">
+                <span class="dock-card-title">风控概览</span>
+                <div class="dock-card-actions">
+                  <button type="button" class="deck-ctrl-btn" data-card-min="risk" title="最小化 / 展开此卡片">
+                    <svg class="ico-min" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                    </svg>
+                    <svg class="ico-expand" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <path d="M4 10l4-4 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <button type="button" class="deck-ctrl-btn" data-card-max="risk" title="独占展开 / 恢复四栏并列">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <rect x="2.75" y="4" width="10.5" height="8" rx="1.8" stroke="currentColor" stroke-width="1.55"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="dock-card-body">
                 <div class="metrics-list">
                   <div class="metric-row">
                     <span>方向 / 赔率</span>
@@ -575,76 +568,30 @@
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
 
-            <!-- TAB 2: Pyramid Rolling Calculator -->
-            <div class="panel-tab-pane hidden" id="panelPanePyramid">
-              <div class="panel-section">
-                <div class="card-title-row">
-                  <span class="card-title">金字塔比例 (+2R / +3R)</span>
-                  <span class="roll-badge locked" id="rollUnlockBadge">🔒 等待 +2R</span>
-                </div>
-
-                <div class="quick-pills" id="pyrRatioPills">
-                  <button class="active" data-ratio="5:3:2">5:3:2</button>
-                  <button data-ratio="5:3:1">5:3:1</button>
-                  <button data-ratio="4:3:2">4:3:2</button>
-                  <button data-ratio="6:3:1">6:3:1</button>
-                </div>
-
-                <!-- 3-Tier Pyramid Execution Table -->
-                <div class="pyr-table">
-                  <div class="pyr-head">
-                    <span>阶段</span>
-                    <span class="right">触发价格</span>
-                    <span class="right">加仓金额</span>
-                    <span class="right">合并均价</span>
-                  </div>
-                  <div class="pyr-row" id="pyrRow1">
-                    <span class="pyr-tag t1" id="pyrTag1">①底仓(5)</span>
-                    <b class="right" id="pyrP1">--</b>
-                    <b class="right" id="pyrN1">--</b>
-                    <b class="right muted" id="pyrAvg1">--</b>
-                  </div>
-                  <div class="pyr-row" id="pyrRow2">
-                    <span class="pyr-tag t2" id="pyrTag2">②2R(3)</span>
-                    <b class="right text-amber" id="pyrP2">--</b>
-                    <b class="right text-amber" id="pyrN2">--</b>
-                    <b class="right" id="pyrAvg2">--</b>
-                  </div>
-                  <div class="pyr-row" id="pyrRow3">
-                    <span class="pyr-tag t3" id="pyrTag3">③3R(2)</span>
-                    <b class="right text-cyan" id="pyrP3">--</b>
-                    <b class="right text-cyan" id="pyrN3">--</b>
-                    <b class="right" id="pyrAvg3">--</b>
-                  </div>
-                </div>
-
-                <!-- Summary Metrics -->
-                <div class="metrics-list">
-                  <div class="metric-row">
-                    <span>满仓总仓位 / 保证金</span>
-                    <strong id="pyrTotalPos">--</strong>
-                  </div>
-                  <div class="metric-row">
-                    <span>满仓保本位 (零风险SL)</span>
-                    <strong class="text-amber" id="pyrBreakeven">--</strong>
-                  </div>
-                  <div class="metric-row">
-                    <span>滚仓吃到 TP 预期盈利</span>
-                    <strong class="text-green" id="pyrCombinedTp">--</strong>
-                  </div>
+            <!-- CARD 2: Account & Position Size Settings -->
+            <section class="dock-card" data-card="position">
+              <div class="dock-card-head">
+                <span class="dock-card-title">本金与仓位</span>
+                <span class="dock-card-meta" id="posNotionalPreview">名义 ≈ -- U</span>
+                <div class="dock-card-actions">
+                  <button type="button" class="deck-ctrl-btn" data-card-min="position" title="最小化 / 展开此卡片">
+                    <svg class="ico-min" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                    </svg>
+                    <svg class="ico-expand" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <path d="M4 10l4-4 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <button type="button" class="deck-ctrl-btn" data-card-max="position" title="独占展开 / 恢复四栏并列">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <rect x="2.75" y="4" width="10.5" height="8" rx="1.8" stroke="currentColor" stroke-width="1.55"/>
+                    </svg>
+                  </button>
                 </div>
               </div>
-            </div>
-
-            <!-- TAB 3: Account & Position Size Settings -->
-            <div class="panel-tab-pane hidden" id="panelPanePosition">
-              <div class="panel-section">
-                <div class="card-title-row">
-                  <span class="card-title">本金与仓位设置</span>
-                  <span class="acc-meta" id="posNotionalPreview">名义 ≈ -- U</span>
-                </div>
+              <div class="dock-card-body">
                 <div class="form-grid-2">
                   <label class="field">
                     <span class="field-head-row">
@@ -724,14 +671,104 @@
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
 
-            <!-- TAB 4: Calculation Mode, Chart Guides & Config Backup -->
-            <div class="panel-tab-pane hidden" id="panelPaneSettings">
-              <div class="panel-section">
-                <div class="card-title-row">
-                  <span class="card-title">计算模式与图表辅助线</span>
+            <!-- CARD 3: Pyramid Rolling Calculator -->
+            <section class="dock-card" data-card="pyramid">
+              <div class="dock-card-head">
+                <span class="dock-card-title">滚仓</span>
+                <span class="roll-badge locked" id="rollUnlockBadge">🔒 等待 +2R</span>
+                <div class="dock-card-actions">
+                  <button type="button" class="deck-ctrl-btn" data-card-min="pyramid" title="最小化 / 展开此卡片">
+                    <svg class="ico-min" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                    </svg>
+                    <svg class="ico-expand" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <path d="M4 10l4-4 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <button type="button" class="deck-ctrl-btn" data-card-max="pyramid" title="独占展开 / 恢复四栏并列">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <rect x="2.75" y="4" width="10.5" height="8" rx="1.8" stroke="currentColor" stroke-width="1.55"/>
+                    </svg>
+                  </button>
                 </div>
+              </div>
+              <div class="dock-card-body">
+                <div class="quick-pills" id="pyrRatioPills">
+                  <button class="active" data-ratio="5:3:2">5:3:2</button>
+                  <button data-ratio="5:3:1">5:3:1</button>
+                  <button data-ratio="4:3:2">4:3:2</button>
+                  <button data-ratio="6:3:1">6:3:1</button>
+                </div>
+
+                <!-- 3-Tier Pyramid Execution Table -->
+                <div class="pyr-table">
+                  <div class="pyr-head">
+                    <span>阶段</span>
+                    <span class="right">触发价格</span>
+                    <span class="right">加仓金额</span>
+                    <span class="right">合并均价</span>
+                  </div>
+                  <div class="pyr-row" id="pyrRow1">
+                    <span class="pyr-tag t1" id="pyrTag1">①底仓(5)</span>
+                    <b class="right" id="pyrP1">--</b>
+                    <b class="right" id="pyrN1">--</b>
+                    <b class="right muted" id="pyrAvg1">--</b>
+                  </div>
+                  <div class="pyr-row" id="pyrRow2">
+                    <span class="pyr-tag t2" id="pyrTag2">②2R(3)</span>
+                    <b class="right text-amber" id="pyrP2">--</b>
+                    <b class="right text-amber" id="pyrN2">--</b>
+                    <b class="right" id="pyrAvg2">--</b>
+                  </div>
+                  <div class="pyr-row" id="pyrRow3">
+                    <span class="pyr-tag t3" id="pyrTag3">③3R(2)</span>
+                    <b class="right text-cyan" id="pyrP3">--</b>
+                    <b class="right text-cyan" id="pyrN3">--</b>
+                    <b class="right" id="pyrAvg3">--</b>
+                  </div>
+                </div>
+
+                <!-- Summary Metrics -->
+                <div class="metrics-list">
+                  <div class="metric-row">
+                    <span>满仓总仓位 / 保证金</span>
+                    <strong id="pyrTotalPos">--</strong>
+                  </div>
+                  <div class="metric-row">
+                    <span>满仓保本位 (零风险SL)</span>
+                    <strong class="text-amber" id="pyrBreakeven">--</strong>
+                  </div>
+                  <div class="metric-row">
+                    <span>滚仓吃到 TP 预期盈利</span>
+                    <strong class="text-green" id="pyrCombinedTp">--</strong>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- CARD 4: Calculation Mode, Chart Guides & Config Backup -->
+            <section class="dock-card" data-card="settings">
+              <div class="dock-card-head">
+                <span class="dock-card-title">模式与辅助线</span>
+                <div class="dock-card-actions">
+                  <button type="button" class="deck-ctrl-btn" data-card-min="settings" title="最小化 / 展开此卡片">
+                    <svg class="ico-min" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                    </svg>
+                    <svg class="ico-expand" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <path d="M4 10l4-4 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <button type="button" class="deck-ctrl-btn" data-card-max="settings" title="独占展开 / 恢复四栏并列">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
+                      <rect x="2.75" y="4" width="10.5" height="8" rx="1.8" stroke="currentColor" stroke-width="1.55"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="dock-card-body">
                 <div class="mode-switch" id="calcModeGroup">
                   <button class="mode-btn active" data-mode="fixed_position">
                     <strong>🔒 锁仓位 · 亏损可变</strong>
@@ -786,7 +823,7 @@
                   <input type="file" id="importBackupInput" accept="application/json,.json" class="hidden" />
                 </div>
               </div>
-            </div>
+            </section>
           </div>
         </div>
       </aside>

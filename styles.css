@@ -1587,53 +1587,72 @@ body[data-theme="light"] .mtf-chip.down {
 .entry-field input:focus { border-color: var(--blue); }
 .sl-field input:focus { border-color: var(--red); }
 
-/* Right Panel 4-Tab Bar + Minimize (—/^) & Maximize (□) Controls */
-.panel-tabs-bar {
+/* Right Panel Modular 4-Card Vertical Deck (Independent Minimize —/^ & Solo Maximize □) */
+.panel-body.card-deck {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  gap: 8px;
+}
+
+.dock-card {
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: border-color 0.14s ease;
+}
+
+.dock-card:hover {
+  border-color: var(--border-light);
+}
+
+.dock-card-head {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 7px 0 10px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 8px 0 10px;
   gap: 6px;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-surface);
+  background: rgba(148, 163, 184, 0.04);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.dock-card.minimized .dock-card-head {
+  border-bottom-color: transparent;
+}
+
+.dock-card-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
   flex-shrink: 0;
 }
 
-.panel-tabs {
-  display: flex;
-  align-items: stretch;
-  height: 100%;
+.dock-card-meta {
   flex: 1;
   min-width: 0;
-  gap: 2px;
-}
-
-.panel-tab {
-  flex: 1;
-  background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
+  text-align: right;
+  font-size: 10.5px;
   color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 0 2px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  cursor: pointer;
-  transition: color 0.14s, border-color 0.14s;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.panel-tab:hover {
-  color: var(--text-primary);
-}
-
-.panel-tab.active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-}
-
-.panel-deck-controls {
+.dock-card-actions {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1641,8 +1660,8 @@ body[data-theme="light"] .mtf-chip.down {
 }
 
 .deck-ctrl-btn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
@@ -1665,42 +1684,41 @@ body[data-theme="light"] .mtf-chip.down {
   border-color: rgba(14, 203, 129, 0.35);
 }
 
-#deckMinBtn .ico-expand {
+.dock-card .ico-expand {
   display: none;
 }
 
-.risk-panel[data-deck="minimized"] #deckMinBtn .ico-min {
+.dock-card.minimized .ico-min {
   display: none;
 }
 
-.risk-panel[data-deck="minimized"] #deckMinBtn .ico-expand {
+.dock-card.minimized .ico-expand {
   display: block;
 }
 
-.risk-panel[data-deck="minimized"] .panel-body {
+.dock-card-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dock-card.minimized .dock-card-body {
   display: none;
 }
 
-.risk-panel[data-deck="maximized"] .risk-hero {
+.dock-card.solo-hidden {
   display: none;
 }
 
-/* Fixed-Region Scrollable Panel Body */
-.panel-body {
+.dock-card.solo-max {
   flex: 1;
   min-height: 0;
+}
+
+.dock-card.solo-max .dock-card-body {
+  flex: 1;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-}
-
-.panel-tab-pane {
-  display: flex;
-  flex-direction: column;
-}
-
-.panel-tab-pane.hidden {
-  display: none;
 }
 
 .panel-body::-webkit-scrollbar {

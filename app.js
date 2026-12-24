@@ -49,8 +49,10 @@
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
     panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // simple 2-state: 'expanded' | 'hidden'
     panelWidth: saved.panelWidth || 312,
-    panelTab: saved.panelTab || 'risk', // 'risk' | 'pyramid' | 'position' | 'settings'
-    panelDeckMode: saved.panelDeckMode || 'normal', // 'normal' | 'minimized' | 'maximized'
+    panelCardsMin: saved.panelCardsMin && typeof saved.panelCardsMin === 'object'
+      ? saved.panelCardsMin
+      : { risk: false, position: false, pyramid: false, settings: true },
+    panelCardSolo: saved.panelCardSolo || null, // null | 'risk' | 'position' | 'pyramid' | 'settings'
     candles: [],
     isLive: false,
     loadingOlder: false,
@@ -543,8 +545,8 @@
           chartTheme: state.chartTheme,
           panelState: state.panelState,
           panelWidth: state.panelWidth,
-          panelTab: state.panelTab,
-          panelDeckMode: state.panelDeckMode,
+          panelCardsMin: state.panelCardsMin,
+          panelCardSolo: state.panelCardSolo,
           pinnedTabs: state.pinnedTabs,
           usPinnedTabs: state.usPinnedTabs,
           ema21: state.showEma[21],
@@ -794,13 +796,7 @@
     miniShortBtn: document.getElementById('miniShortBtn'),
     miniRollBtn: document.getElementById('miniRollBtn'),
     miniSaveBtn: document.getElementById('miniSaveBtn'),
-    panelTabs: document.getElementById('panelTabs'),
-    panelPaneRisk: document.getElementById('panelPaneRisk'),
-    panelPanePyramid: document.getElementById('panelPanePyramid'),
-    panelPanePosition: document.getElementById('panelPanePosition'),
-    panelPaneSettings: document.getElementById('panelPaneSettings'),
-    deckMinBtn: document.getElementById('deckMinBtn'),
-    deckMaxBtn: document.getElementById('deckMaxBtn'),
+    panelBody: document.getElementById('panelBody'),
     liveClock: document.getElementById('liveClock'),
     symbolSearchInput: document.getElementById('symbolSearchInput'),
     symbolModalClose: document.getElementById('symbolModalClose'),
@@ -4774,8 +4770,7 @@
     el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️' : '🌙';
     updateIndicatorCountBadge();
     applyPanelState(state.panelState, false);
-    applyPanelTab(state.panelTab, false);
-    applyPanelDeckMode(state.panelDeckMode, false);
+    applyCardDeckState(false);
     el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
     updateToolControlStates();
 
@@ -5800,36 +5795,28 @@
     requestAnimationFrame(resizeCanvas);
   }
 
-  function applyPanelDeckMode(mode, save = true) {
-    const valid = ['normal', 'minimized', 'maximized'];
-    state.panelDeckMode = valid.includes(mode) ? mode : 'normal';
-    if (el.riskPanel) el.riskPanel.dataset.deck = state.panelDeckMode;
-    if (el.deckMinBtn) {
-      el.deckMinBtn.classList.toggle('active', state.panelDeckMode === 'minimized');
-      el.deckMinBtn.title = state.panelDeckMode === 'minimized' ? '展开下方功能区' : '最小化收起下方功能区';
-    }
-    if (el.deckMaxBtn) {
-      el.deckMaxBtn.classList.toggle('active', state.panelDeckMode === 'maximized');
-      el.deckMaxBtn.title = state.panelDeckMode === 'maximized' ? '恢复默认分栏视图' : '展开铺满右侧栏';
-    }
-    if (save) persistPrefs(false);
-  }
-
-  function applyPanelTab(tabName, save = true) {
-    const validTabs = ['risk', 'pyramid', 'position', 'settings'];
-    state.panelTab = validTabs.includes(tabName) ? tabName : 'risk';
-    if (!el.panelTabs) return;
-    el.panelTabs.querySelectorAll('.panel-tab').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tab === state.panelTab);
+  function applyCardDeckState(save = true) {
+    if (!el.panelBody) return;
+    const solo = state.panelCardSolo;
+    el.panelBody.querySelectorAll('.dock-card').forEach((card) => {
+      const id = card.dataset.card;
+      const isMin = Boolean(state.panelCardsMin && state.panelCardsMin[id]);
+      const isSoloThis = solo === id;
+      const isSoloHidden = Boolean(solo && solo !== id);
+      card.classList.toggle('minimized', !isSoloThis && isMin);
+      card.classList.toggle('solo-max', isSoloThis);
+      card.classList.toggle('solo-hidden', isSoloHidden);
+      const minBtn = card.querySelector('[data-card-min]');
+      const maxBtn = card.querySelector('[data-card-max]');
+      if (minBtn) {
+        minBtn.classList.toggle('active', !isSoloThis && isMin);
+        minBtn.title = !isSoloThis && isMin ? '展开此卡片' : '最小化收起此卡片';
+      }
+      if (maxBtn) {
+        maxBtn.classList.toggle('active', isSoloThis);
+        maxBtn.title = isSoloThis ? '恢复四张卡片并列视图' : '独占展开此卡片';
+      }
     });
-    if (el.panelPaneRisk) el.panelPaneRisk.classList.toggle('hidden', state.panelTab !== 'risk');
-    if (el.panelPanePyramid) el.panelPanePyramid.classList.toggle('hidden', state.panelTab !== 'pyramid');
-    if (el.panelPanePosition) el.panelPanePosition.classList.toggle('hidden', state.panelTab !== 'position');
-    if (el.panelPaneSettings) el.panelPaneSettings.classList.toggle('hidden', state.panelTab !== 'settings');
-    // If the deck was minimized and the user clicks a tab, auto-expand cleanly!
-    if (save && state.panelDeckMode === 'minimized') {
-      applyPanelDeckMode('normal', false);
-    }
     if (save) persistPrefs(false);
   }
 
@@ -6033,23 +6020,39 @@
   }
   if (el.panelRestoreFab) el.panelRestoreFab.addEventListener('click', () => applyPanelState('expanded'));
 
-  if (el.panelTabs) {
-    el.panelTabs.addEventListener('click', (e) => {
-      const btn = e.target.closest('.panel-tab');
-      if (!btn || !btn.dataset.tab) return;
-      applyPanelTab(btn.dataset.tab);
-    });
-  }
-
-  if (el.deckMinBtn) {
-    el.deckMinBtn.addEventListener('click', () => {
-      applyPanelDeckMode(state.panelDeckMode === 'minimized' ? 'normal' : 'minimized');
-    });
-  }
-
-  if (el.deckMaxBtn) {
-    el.deckMaxBtn.addEventListener('click', () => {
-      applyPanelDeckMode(state.panelDeckMode === 'maximized' ? 'normal' : 'maximized');
+  if (el.panelBody) {
+    el.panelBody.addEventListener('click', (e) => {
+      const minBtn = e.target.closest('[data-card-min]');
+      if (minBtn) {
+        e.stopPropagation();
+        const id = minBtn.dataset.cardMin;
+        if (state.panelCardSolo === id) {
+          state.panelCardSolo = null;
+          state.panelCardsMin[id] = true;
+        } else {
+          state.panelCardsMin[id] = !state.panelCardsMin[id];
+        }
+        applyCardDeckState(true);
+        return;
+      }
+      const maxBtn = e.target.closest('[data-card-max]');
+      if (maxBtn) {
+        e.stopPropagation();
+        const id = maxBtn.dataset.cardMax;
+        state.panelCardSolo = state.panelCardSolo === id ? null : id;
+        if (state.panelCardSolo === id) state.panelCardsMin[id] = false;
+        applyCardDeckState(true);
+        return;
+      }
+      const head = e.target.closest('.dock-card-head');
+      if (head) {
+        const card = head.closest('.dock-card');
+        if (!card) return;
+        const id = card.dataset.card;
+        if (state.panelCardSolo === id) return;
+        state.panelCardsMin[id] = !state.panelCardsMin[id];
+        applyCardDeckState(true);
+      }
     });
   }
 
