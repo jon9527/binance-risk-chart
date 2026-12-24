@@ -51,7 +51,7 @@
     panelWidth: saved.panelWidth || 312,
     panelCardsMin: saved.panelCardsMin && typeof saved.panelCardsMin === 'object'
       ? saved.panelCardsMin
-      : { risk: false, position: false, pyramid: false, settings: true },
+      : { risk: false, position: false, pyramid: true, settings: true },
     panelCardSolo: saved.panelCardSolo || null, // null | 'risk' | 'position' | 'pyramid' | 'settings'
     candles: [],
     isLive: false,
@@ -4996,18 +4996,18 @@
     const pyr = m.pyramid;
     el.pyrTag1.textContent = `①底仓(${pyr.s1.share})`;
     el.pyrP1.textContent = fmtPrice(pyr.s1.price);
-    el.pyrN1.textContent = `${fmtUsdt(pyr.s1.addUsdt)}U`;
+    el.pyrN1.textContent = `${fmtUsdtCompact(pyr.s1.addUsdt)}U`;
     el.pyrAvg1.textContent = fmtPrice(pyr.s1.avgPrice);
 
     el.pyrTag2.textContent = `②+${pyr.s2.k}R(${pyr.s2.share})`;
     el.pyrP2.textContent = fmtPrice(pyr.s2.price);
-    el.pyrN2.textContent = `+${fmtUsdt(pyr.s2.addUsdt)}U`;
+    el.pyrN2.textContent = `+${fmtUsdtCompact(pyr.s2.addUsdt)}U`;
     el.pyrAvg2.textContent = fmtPrice(pyr.s2.avgPrice);
     el.pyrRow2.classList.toggle('unlocked', pyr.s2.unlocked);
 
     el.pyrTag3.textContent = `③+${pyr.s3.k}R(${pyr.s3.share})`;
     el.pyrP3.textContent = fmtPrice(pyr.s3.price);
-    el.pyrN3.textContent = `+${fmtUsdt(pyr.s3.addUsdt)}U`;
+    el.pyrN3.textContent = `+${fmtUsdtCompact(pyr.s3.addUsdt)}U`;
     el.pyrAvg3.textContent = fmtPrice(pyr.s3.avgPrice);
     el.pyrRow3.classList.toggle('unlocked', pyr.s3.unlocked);
 
@@ -5022,9 +5022,12 @@
       el.rollUnlockBadge.className = 'roll-badge locked';
     }
 
-    el.pyrTotalPos.textContent = `${fmtUsdt(pyr.totalUsdt)} U (保证金 ${fmtUsdt(pyr.totalMargin)} U)`;
-    el.pyrBreakeven.textContent = `二枪 ${fmtPrice(pyr.s2.avgPrice)} / 三枪 ${fmtPrice(pyr.s3.avgPrice)}`;
-    el.pyrCombinedTp.textContent = `${fmtUsdt(pyr.combinedTpPnl, true)} U · +${pyr.combinedTpR.toFixed(2)}R (${pyr.activeTiersAtTp}枪)`;
+    el.pyrTotalPos.textContent = `${fmtUsdtCompact(pyr.totalUsdt)}U / 保 ${fmtUsdtCompact(pyr.totalMargin)}U`;
+    el.pyrTotalPos.title = `满仓总仓位 ${fmtUsdt(pyr.totalUsdt)} U · 保证金 ${fmtUsdt(pyr.totalMargin)} U`;
+    el.pyrBreakeven.textContent = `${fmtPrice(pyr.s2.avgPrice)} / ${fmtPrice(pyr.s3.avgPrice)}`;
+    el.pyrBreakeven.title = `二枪均价 ${fmtPrice(pyr.s2.avgPrice)} · 三枪均价 ${fmtPrice(pyr.s3.avgPrice)}`;
+    el.pyrCombinedTp.textContent = `${fmtUsdt(pyr.combinedTpPnl, true)}U · +${pyr.combinedTpR.toFixed(1)}R (${pyr.activeTiersAtTp}枪)`;
+    el.pyrCombinedTp.title = el.pyrCombinedTp.textContent;
   }
 
   function setDrawMode(mode) {
