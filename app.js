@@ -49,10 +49,7 @@
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
     panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // simple 2-state: 'expanded' | 'hidden'
     panelWidth: saved.panelWidth || 312,
-    panelCardsMin: saved.panelCardsMin && typeof saved.panelCardsMin === 'object'
-      ? saved.panelCardsMin
-      : { risk: false, position: false, pyramid: true, settings: true },
-    panelCardSolo: saved.panelCardSolo || null, // null | 'risk' | 'position' | 'pyramid' | 'settings'
+    activeRailTab: saved.activeRailTab || 'risk', // 'risk' | 'position' | 'pyramid' | 'settings'
     candles: [],
     isLive: false,
     loadingOlder: false,
@@ -545,8 +542,7 @@
           chartTheme: state.chartTheme,
           panelState: state.panelState,
           panelWidth: state.panelWidth,
-          panelCardsMin: state.panelCardsMin,
-          panelCardSolo: state.panelCardSolo,
+          activeRailTab: state.activeRailTab,
           pinnedTabs: state.pinnedTabs,
           usPinnedTabs: state.usPinnedTabs,
           ema21: state.showEma[21],
@@ -797,6 +793,7 @@
     miniRollBtn: document.getElementById('miniRollBtn'),
     miniSaveBtn: document.getElementById('miniSaveBtn'),
     panelBody: document.getElementById('panelBody'),
+    rightToolRail: document.getElementById('rightToolRail'),
     liveClock: document.getElementById('liveClock'),
     symbolSearchInput: document.getElementById('symbolSearchInput'),
     symbolModalClose: document.getElementById('symbolModalClose'),
@@ -4770,7 +4767,7 @@
     el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️' : '🌙';
     updateIndicatorCountBadge();
     applyPanelState(state.panelState, false);
-    applyCardDeckState(false);
+    applyRailTabState(false);
     el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
     updateToolControlStates();
 
@@ -5786,40 +5783,33 @@
       el.riskDock.style.width = `${Math.max(276, Math.min(440, state.panelWidth || 312))}px`;
       el.riskPanel.classList.remove('hidden');
       el.panelResizer.classList.remove('hidden');
-      el.panelRestoreFab.classList.add('hidden');
-      el.panelToggleBtn.classList.remove('collapsed');
+      if (el.panelRestoreFab) el.panelRestoreFab.classList.add('hidden');
+      if (el.panelToggleBtn) el.panelToggleBtn.classList.remove('collapsed');
     } else {
       el.riskPanel.classList.add('hidden');
       el.panelResizer.classList.add('hidden');
-      el.panelRestoreFab.classList.remove('hidden');
-      el.panelToggleBtn.classList.add('collapsed');
+      if (el.panelRestoreFab) el.panelRestoreFab.classList.add('hidden');
+      if (el.panelToggleBtn) el.panelToggleBtn.classList.add('collapsed');
     }
-    if (save) persistPrefs();
+    applyRailTabState(false);
+    if (save) persistPrefs(false);
     requestAnimationFrame(resizeCanvas);
   }
 
-  function applyCardDeckState(save = true) {
-    if (!el.panelBody) return;
-    const solo = state.panelCardSolo;
-    el.panelBody.querySelectorAll('.dock-card').forEach((card) => {
-      const id = card.dataset.card;
-      const isMin = Boolean(state.panelCardsMin && state.panelCardsMin[id]);
-      const isSoloThis = solo === id;
-      const isSoloHidden = Boolean(solo && solo !== id);
-      card.classList.toggle('minimized', !isSoloThis && isMin);
-      card.classList.toggle('solo-max', isSoloThis);
-      card.classList.toggle('solo-hidden', isSoloHidden);
-      const minBtn = card.querySelector('[data-card-min]');
-      const maxBtn = card.querySelector('[data-card-max]');
-      if (minBtn) {
-        minBtn.classList.toggle('active', !isSoloThis && isMin);
-        minBtn.title = !isSoloThis && isMin ? '展开此卡片' : '最小化收起此卡片';
-      }
-      if (maxBtn) {
-        maxBtn.classList.toggle('active', isSoloThis);
-        maxBtn.title = isSoloThis ? '恢复四张卡片并列视图' : '独占展开此卡片';
-      }
-    });
+  function applyRailTabState(save = true) {
+    const valid = ['risk', 'position', 'pyramid', 'settings'];
+    if (!valid.includes(state.activeRailTab)) state.activeRailTab = 'risk';
+    const isExpanded = state.panelState === 'expanded';
+    if (el.panelBody) {
+      el.panelBody.querySelectorAll('.rail-pane').forEach((pane) => {
+        pane.classList.toggle('hidden', pane.dataset.pane !== state.activeRailTab);
+      });
+    }
+    if (el.rightToolRail) {
+      el.rightToolRail.querySelectorAll('.right-rail-item').forEach((btn) => {
+        btn.classList.toggle('active', isExpanded && btn.dataset.railTab === state.activeRailTab);
+      });
+    }
     if (save) persistPrefs(false);
   }
 
@@ -6023,38 +6013,21 @@
   }
   if (el.panelRestoreFab) el.panelRestoreFab.addEventListener('click', () => applyPanelState('expanded'));
 
-  if (el.panelBody) {
-    el.panelBody.addEventListener('click', (e) => {
-      const minBtn = e.target.closest('[data-card-min]');
-      if (minBtn) {
-        e.stopPropagation();
-        const id = minBtn.dataset.cardMin;
-        if (state.panelCardSolo === id) {
-          state.panelCardSolo = null;
-          state.panelCardsMin[id] = true;
+  if (el.rightToolRail) {
+    el.rightToolRail.addEventListener('click', (e) => {
+      const btn = e.target.closest('.right-rail-item');
+      if (!btn || !btn.dataset.railTab) return;
+      const targetTab = btn.dataset.railTab;
+      if (state.panelState === 'expanded' && state.activeRailTab === targetTab) {
+        // Click active icon again -> hide panel cleanly!
+        applyPanelState('hidden', true);
+      } else {
+        state.activeRailTab = targetTab;
+        if (state.panelState !== 'expanded') {
+          applyPanelState('expanded', true);
         } else {
-          state.panelCardsMin[id] = !state.panelCardsMin[id];
+          applyRailTabState(true);
         }
-        applyCardDeckState(true);
-        return;
-      }
-      const maxBtn = e.target.closest('[data-card-max]');
-      if (maxBtn) {
-        e.stopPropagation();
-        const id = maxBtn.dataset.cardMax;
-        state.panelCardSolo = state.panelCardSolo === id ? null : id;
-        if (state.panelCardSolo === id) state.panelCardsMin[id] = false;
-        applyCardDeckState(true);
-        return;
-      }
-      const head = e.target.closest('.dock-card-head');
-      if (head) {
-        const card = head.closest('.dock-card');
-        if (!card) return;
-        const id = card.dataset.card;
-        if (state.panelCardSolo === id) return;
-        state.panelCardsMin[id] = !state.panelCardsMin[id];
-        applyCardDeckState(true);
       }
     });
   }
@@ -6079,7 +6052,7 @@
     });
     window.addEventListener('mousemove', (e) => {
       if (!resizingPanel) return;
-      const newW = Math.max(276, Math.min(440, window.innerWidth - e.clientX - 6));
+      const newW = Math.max(276, Math.min(440, window.innerWidth - e.clientX - 58));
       state.panelWidth = Math.round(newW);
       el.riskDock.style.width = `${state.panelWidth}px`;
     });

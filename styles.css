@@ -1587,55 +1587,49 @@ body[data-theme="light"] .mtf-chip.down {
 .entry-field input:focus { border-color: var(--blue); }
 .sl-field input:focus { border-color: var(--red); }
 
-/* Right Panel Modular 4-Card Vertical Deck (Independent Minimize —/^ & Solo Maximize □) */
-.panel-body.card-deck {
+/* Single-View Rail Drawer Body (Zero Scrollbar — Switched via Far-Right Icon Rail) */
+.panel-body.rail-deck {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  padding: 6px;
-  gap: 6px;
 }
 
-.dock-card {
-  background: var(--bg-surface-2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+.rail-pane {
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
-  overflow: hidden;
-  transition: border-color 0.14s ease;
 }
 
-.dock-card:hover {
-  border-color: var(--border-light);
+.rail-pane.hidden {
+  display: none;
 }
 
-.dock-card-head {
-  height: 29px;
-  min-height: 29px;
-  padding: 0 6px 0 9px;
+.rail-pane-head {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   border-bottom: 1px solid var(--border);
-  background: rgba(148, 163, 184, 0.04);
-  cursor: pointer;
-  user-select: none;
+  background: rgba(148, 163, 184, 0.03);
   white-space: nowrap;
 }
 
-.dock-card.minimized .dock-card-head {
-  border-bottom-color: transparent;
-}
-
-.dock-card-title {
+.rail-pane-title {
   font-size: 12px;
   font-weight: 700;
   color: var(--text-primary);
   flex-shrink: 0;
+}
+
+.rail-pane-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
 }
 
 .dock-card-meta {
@@ -1651,74 +1645,67 @@ body[data-theme="light"] .mtf-chip.down {
   text-overflow: ellipsis;
 }
 
-.dock-card-actions {
-  margin-left: auto;
-  display: inline-flex;
+/* Far-Right FastBull-Style Vertical Activity Rail */
+.right-tool-rail {
+  width: 48px;
+  min-width: 48px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 2px;
+  padding: 8px 4px;
+  gap: 6px;
   flex-shrink: 0;
+  z-index: 10;
 }
 
-.deck-ctrl-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
+.right-rail-item {
+  width: 40px;
+  padding: 8px 2px 7px;
+  border-radius: 9px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 3px;
   cursor: pointer;
-  transition: background 0.14s, color 0.14s, border-color 0.14s;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
-.deck-ctrl-btn:hover {
+.right-rail-item span {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.right-rail-item:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.deck-ctrl-btn.active {
-  color: var(--accent);
-  background: var(--accent-soft);
+.right-rail-item.active {
+  background: var(--green-soft);
+  color: var(--green);
   border-color: rgba(14, 203, 129, 0.35);
 }
 
-.dock-card .ico-expand {
-  display: none;
+body[data-theme="light"] .right-rail-item.active {
+  background: rgba(5, 150, 105, 0.12);
+  color: #059669;
+  border-color: rgba(5, 150, 105, 0.3);
 }
 
-.dock-card.minimized .ico-min {
-  display: none;
-}
-
-.dock-card.minimized .ico-expand {
-  display: block;
-}
-
-.dock-card-body {
-  padding: 7px 9px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.dock-card.minimized .dock-card-body {
-  display: none;
-}
-
-.dock-card.solo-hidden {
-  display: none;
-}
-
-.dock-card.solo-max {
-  flex: 1;
-  min-height: 0;
-}
-
-.dock-card.solo-max .dock-card-body {
-  flex: 1;
-  overflow-y: auto;
+.right-rail-sep {
+  width: 22px;
+  height: 1px;
+  background: var(--border);
+  margin: 2px 0;
 }
 
 .panel-body::-webkit-scrollbar {
