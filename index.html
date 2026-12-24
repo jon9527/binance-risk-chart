@@ -507,17 +507,35 @@
             </div>
           </div>
 
-          <!-- Clean 2-Tab Navigation inside Right Panel -->
-          <div class="panel-tabs" id="panelTabs">
-            <button class="panel-tab active" data-tab="risk">风控与仓位</button>
-            <button class="panel-tab" data-tab="pyramid">🔺 金字塔滚仓</button>
+          <!-- Clean 4-Tab Bar + Minimize (—/^) & Maximize (□) Deck Controls -->
+          <div class="panel-tabs-bar">
+            <div class="panel-tabs" id="panelTabs">
+              <button class="panel-tab active" data-tab="risk" title="风控与盈亏指标">风控</button>
+              <button class="panel-tab" data-tab="pyramid" title="金字塔滚仓计划">滚仓</button>
+              <button class="panel-tab" data-tab="position" title="本金与仓位设置">仓位</button>
+              <button class="panel-tab" data-tab="settings" title="计算模式与图表辅助线">设置</button>
+            </div>
+            <div class="panel-deck-controls">
+              <button type="button" class="deck-ctrl-btn" id="deckMinBtn" title="收起 / 展开下方功能区">
+                <svg class="ico-min" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                  <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                </svg>
+                <svg class="ico-expand" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                  <path d="M4 10l4-4 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <button type="button" class="deck-ctrl-btn" id="deckMaxBtn" title="展开铺满右侧栏 / 恢复默认分栏">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
+                  <rect x="2.75" y="4" width="10.5" height="8" rx="1.8" stroke="currentColor" stroke-width="1.55"/>
+                </svg>
+              </button>
+            </div>
           </div>
 
-          <!-- Scrollable Panel Body -->
-          <div class="panel-body">
-            <!-- TAB 1: Risk & Position Controls -->
+          <!-- Fixed-Region Scrollable Panel Body (Switching Tabs Never Shifts Anything) -->
+          <div class="panel-body" id="panelBody">
+            <!-- TAB 1: Live Risk Metrics -->
             <div class="panel-tab-pane" id="panelPaneRisk">
-              <!-- Live Metrics List -->
               <div class="panel-section">
                 <div class="metrics-list">
                   <div class="metric-row">
@@ -554,158 +572,6 @@
                   <div class="metric-row">
                     <span>止损波动比</span>
                     <strong class="muted-val" id="atrStopBadge" title="当前止损距离与 ATR(14) 比值">ATR: --</strong>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Collapsible Accordion 1: Account & Position Size (Open by default) -->
-              <div class="accordion open" id="accPosition">
-                <button class="accordion-head" type="button" data-acc="accPosition">
-                  <span class="acc-title">本金与仓位设置</span>
-                  <span class="acc-meta" id="posNotionalPreview">名义 ≈ -- U</span>
-                  <span class="acc-chevron">⌃</span>
-                </button>
-                <div class="accordion-body">
-                  <div class="form-grid-2">
-                    <label class="field">
-                      <span class="field-head-row">
-                        <span>总本金 (USDT)</span>
-                        <em class="muted-tag" id="balanceAnchorTag">锚定仓位</em>
-                      </span>
-                      <input type="number" id="accountBalance" class="readonly-anchored" value="1000" min="1" step="1" readonly title="自动锚定当前开仓名义价值，调节下方开仓价值自动同步" />
-                    </label>
-                    <label class="field">
-                      <span class="field-head-row"><span>风险上限 (%)</span><em class="text-amber" id="maxRiskUsdtLabel">50 U</em></span>
-                      <input type="number" id="riskLimitPct" value="5" min="0.5" max="100" step="0.5" />
-                    </label>
-                  </div>
-
-                  <div class="quick-pills" id="riskQuickPills">
-                    <button data-risk="1">1%</button>
-                    <button data-risk="2">2%</button>
-                    <button data-risk="3">3%</button>
-                    <button class="active" data-risk="5">5%</button>
-                    <button data-risk="10">10%</button>
-                  </div>
-
-                  <div class="pos-subbox" id="positionConfigCard">
-                    <div class="seg-group full-width" id="sizingTypeGroup">
-                      <button class="seg-btn active" data-sizing="notional">开仓价值 U</button>
-                      <button class="seg-btn" data-sizing="margin">保证金 U</button>
-                      <button class="seg-btn" data-sizing="qty">币数 Qty</button>
-                    </div>
-
-                    <div class="sizing-pane" id="paneNotional">
-                      <label class="field">
-                        <span class="field-head-row">
-                          <span>开仓名义价值 (USDT)</span>
-                          <em class="text-cyan" id="notionalMarginHint">所需保证金 100.00 U</em>
-                        </span>
-                        <input type="number" id="notionalInput" value="1000" min="1" step="1" />
-                      </label>
-                    </div>
-
-                    <div class="sizing-pane hidden" id="paneMargin">
-                      <label class="field">
-                        <span class="field-head-row">
-                          <span>保证金 (USDT)</span>
-                          <em class="text-cyan" id="marginNotionalHint">对应仓位 1,000.00 U</em>
-                        </span>
-                        <input type="number" id="marginInput" value="100" min="1" step="1" />
-                      </label>
-                    </div>
-
-                    <div class="sizing-pane hidden" id="paneQty">
-                      <label class="field">
-                        <span class="field-head-row">
-                          <span>固定开仓数量 (Qty)</span>
-                          <em class="text-cyan" id="qtyNotionalHint">对应仓位 1,000.00 U</em>
-                        </span>
-                        <input type="number" id="qtyInput" value="0.011" min="0.000001" step="0.001" />
-                      </label>
-                    </div>
-
-                    <!-- Shared Leverage Setting -->
-                    <div class="leverage-shared" id="sharedLeverageBox">
-                      <div class="lev-header-row">
-                        <span class="sub-label">合约杠杆倍数</span>
-                        <div class="lev-inline-input">
-                          <input type="number" id="leverageInput" value="10" min="1" max="125" step="1" />
-                          <span>x</span>
-                        </div>
-                      </div>
-                      <div class="quick-pills" id="levQuickPills">
-                        <button data-lev="1">1x</button>
-                        <button data-lev="3">3x</button>
-                        <button data-lev="5">5x</button>
-                        <button class="active" data-lev="10">10x</button>
-                        <button data-lev="20">20x</button>
-                        <button data-lev="50">50x</button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Collapsible Accordion 2: Mode & Display Settings (Collapsed by default for clean look) -->
-              <div class="accordion" id="accAdvanced">
-                <button class="accordion-head" type="button" data-acc="accAdvanced">
-                  <span class="acc-title">计算模式与图表辅助线</span>
-                  <span class="acc-chevron">⌃</span>
-                </button>
-                <div class="accordion-body">
-                  <div class="mode-switch" id="calcModeGroup">
-                    <button class="mode-btn active" data-mode="fixed_position">
-                      <strong>🔒 锁仓位 · 亏损可变</strong>
-                      <small>拖 SL 亏损实时变</small>
-                    </button>
-                    <button class="mode-btn" data-mode="fixed_risk">
-                      <strong>🎯 锁风险 · 变 Qty</strong>
-                      <small>以损定仓，自动缩仓</small>
-                    </button>
-                  </div>
-
-                  <div class="exceed-box" id="exceedBehaviorBox">
-                    <span class="sub-label">止损超过风险上限时：</span>
-                    <div class="seg-group full-width" id="exceedModeGroup">
-                      <button class="seg-btn active" data-exceed="warn">⚠️ 标红预警</button>
-                      <button class="seg-btn" data-exceed="clamp">🛑 硬卡红线</button>
-                    </div>
-                  </div>
-
-                  <div class="check-row">
-                    <label class="check-item">
-                      <input type="checkbox" id="includeFeeToggle" />
-                      <span>计入双边手续费</span>
-                    </label>
-                    <div class="fee-input-wrap">
-                      <input type="number" id="feeRateInput" value="0.05" min="0" max="1" step="0.01" />
-                      <span>%/边</span>
-                    </div>
-                  </div>
-
-                  <div class="check-row">
-                    <label class="check-item">
-                      <input type="checkbox" id="showLiqToggle" checked />
-                      <span>显示预估强平价</span>
-                    </label>
-                    <label class="check-item">
-                      <input type="checkbox" id="showRiskLineToggle" checked />
-                      <span>画风险上限线</span>
-                    </label>
-                  </div>
-
-                  <div class="check-row">
-                    <label class="check-item">
-                      <input type="checkbox" id="showRRulerToggle" checked />
-                      <span>画金字塔加仓线 (+2R / +3R)</span>
-                    </label>
-                  </div>
-
-                  <div class="backup-row">
-                    <button type="button" class="backup-btn" id="exportBackupBtn" title="导出全部交易对的独立仓位、风控框、画线与偏好设置到本地 JSON">⬇ 导出配置备份</button>
-                    <button type="button" class="backup-btn" id="importBackupBtn" title="从本地 JSON 备份恢复全部品种配置并同步到 VPS">⬆ 导入恢复</button>
-                    <input type="file" id="importBackupInput" accept="application/json,.json" class="hidden" />
                   </div>
                 </div>
               </div>
@@ -768,6 +634,156 @@
                     <span>滚仓吃到 TP 预期盈利</span>
                     <strong class="text-green" id="pyrCombinedTp">--</strong>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 3: Account & Position Size Settings -->
+            <div class="panel-tab-pane hidden" id="panelPanePosition">
+              <div class="panel-section">
+                <div class="card-title-row">
+                  <span class="card-title">本金与仓位设置</span>
+                  <span class="acc-meta" id="posNotionalPreview">名义 ≈ -- U</span>
+                </div>
+                <div class="form-grid-2">
+                  <label class="field">
+                    <span class="field-head-row">
+                      <span>总本金 (USDT)</span>
+                      <em class="muted-tag" id="balanceAnchorTag">锚定仓位</em>
+                    </span>
+                    <input type="number" id="accountBalance" class="readonly-anchored" value="1000" min="1" step="1" readonly title="自动锚定当前开仓名义价值，调节下方开仓价值自动同步" />
+                  </label>
+                  <label class="field">
+                    <span class="field-head-row"><span>风险上限 (%)</span><em class="text-amber" id="maxRiskUsdtLabel">50 U</em></span>
+                    <input type="number" id="riskLimitPct" value="5" min="0.5" max="100" step="0.5" />
+                  </label>
+                </div>
+
+                <div class="quick-pills" id="riskQuickPills">
+                  <button data-risk="1">1%</button>
+                  <button data-risk="2">2%</button>
+                  <button data-risk="3">3%</button>
+                  <button class="active" data-risk="5">5%</button>
+                  <button data-risk="10">10%</button>
+                </div>
+
+                <div class="pos-subbox" id="positionConfigCard">
+                  <div class="seg-group full-width" id="sizingTypeGroup">
+                    <button class="seg-btn active" data-sizing="notional">开仓价值 U</button>
+                    <button class="seg-btn" data-sizing="margin">保证金 U</button>
+                    <button class="seg-btn" data-sizing="qty">币数 Qty</button>
+                  </div>
+
+                  <div class="sizing-pane" id="paneNotional">
+                    <label class="field">
+                      <span class="field-head-row">
+                        <span>开仓名义价值 (USDT)</span>
+                        <em class="text-cyan" id="notionalMarginHint">所需保证金 100.00 U</em>
+                      </span>
+                      <input type="number" id="notionalInput" value="1000" min="1" step="1" />
+                    </label>
+                  </div>
+
+                  <div class="sizing-pane hidden" id="paneMargin">
+                    <label class="field">
+                      <span class="field-head-row">
+                        <span>保证金 (USDT)</span>
+                        <em class="text-cyan" id="marginNotionalHint">对应仓位 1,000.00 U</em>
+                      </span>
+                      <input type="number" id="marginInput" value="100" min="1" step="1" />
+                    </label>
+                  </div>
+
+                  <div class="sizing-pane hidden" id="paneQty">
+                    <label class="field">
+                      <span class="field-head-row">
+                        <span>固定开仓数量 (Qty)</span>
+                        <em class="text-cyan" id="qtyNotionalHint">对应仓位 1,000.00 U</em>
+                      </span>
+                      <input type="number" id="qtyInput" value="0.011" min="0.000001" step="0.001" />
+                    </label>
+                  </div>
+
+                  <!-- Shared Leverage Setting -->
+                  <div class="leverage-shared" id="sharedLeverageBox">
+                    <div class="lev-header-row">
+                      <span class="sub-label">合约杠杆倍数</span>
+                      <div class="lev-inline-input">
+                        <input type="number" id="leverageInput" value="10" min="1" max="125" step="1" />
+                        <span>x</span>
+                      </div>
+                    </div>
+                    <div class="quick-pills" id="levQuickPills">
+                      <button data-lev="1">1x</button>
+                      <button data-lev="3">3x</button>
+                      <button data-lev="5">5x</button>
+                      <button class="active" data-lev="10">10x</button>
+                      <button data-lev="20">20x</button>
+                      <button data-lev="50">50x</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 4: Calculation Mode, Chart Guides & Config Backup -->
+            <div class="panel-tab-pane hidden" id="panelPaneSettings">
+              <div class="panel-section">
+                <div class="card-title-row">
+                  <span class="card-title">计算模式与图表辅助线</span>
+                </div>
+                <div class="mode-switch" id="calcModeGroup">
+                  <button class="mode-btn active" data-mode="fixed_position">
+                    <strong>🔒 锁仓位 · 亏损可变</strong>
+                    <small>拖 SL 亏损实时变</small>
+                  </button>
+                  <button class="mode-btn" data-mode="fixed_risk">
+                    <strong>🎯 锁风险 · 变 Qty</strong>
+                    <small>以损定仓，自动缩仓</small>
+                  </button>
+                </div>
+
+                <div class="exceed-box" id="exceedBehaviorBox">
+                  <span class="sub-label">止损超过风险上限时：</span>
+                  <div class="seg-group full-width" id="exceedModeGroup">
+                    <button class="seg-btn active" data-exceed="warn">⚠️ 标红预警</button>
+                    <button class="seg-btn" data-exceed="clamp">🛑 硬卡红线</button>
+                  </div>
+                </div>
+
+                <div class="check-row">
+                  <label class="check-item">
+                    <input type="checkbox" id="includeFeeToggle" />
+                    <span>计入双边手续费</span>
+                  </label>
+                  <div class="fee-input-wrap">
+                    <input type="number" id="feeRateInput" value="0.05" min="0" max="1" step="0.01" />
+                    <span>%/边</span>
+                  </div>
+                </div>
+
+                <div class="check-row">
+                  <label class="check-item">
+                    <input type="checkbox" id="showLiqToggle" checked />
+                    <span>显示预估强平价</span>
+                  </label>
+                  <label class="check-item">
+                    <input type="checkbox" id="showRiskLineToggle" checked />
+                    <span>画风险上限线</span>
+                  </label>
+                </div>
+
+                <div class="check-row">
+                  <label class="check-item">
+                    <input type="checkbox" id="showRRulerToggle" checked />
+                    <span>画金字塔加仓线 (+2R / +3R)</span>
+                  </label>
+                </div>
+
+                <div class="backup-row">
+                  <button type="button" class="backup-btn" id="exportBackupBtn" title="导出全部交易对的独立仓位、风控框、画线与偏好设置到本地 JSON">⬇ 导出配置备份</button>
+                  <button type="button" class="backup-btn" id="importBackupBtn" title="从本地 JSON 备份恢复全部品种配置并同步到 VPS">⬆ 导入恢复</button>
+                  <input type="file" id="importBackupInput" accept="application/json,.json" class="hidden" />
                 </div>
               </div>
             </div>

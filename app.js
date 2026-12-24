@@ -49,7 +49,8 @@
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
     panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // simple 2-state: 'expanded' | 'hidden'
     panelWidth: saved.panelWidth || 312,
-    panelTab: saved.panelTab || 'risk', // 'risk' | 'pyramid'
+    panelTab: saved.panelTab || 'risk', // 'risk' | 'pyramid' | 'position' | 'settings'
+    panelDeckMode: saved.panelDeckMode || 'normal', // 'normal' | 'minimized' | 'maximized'
     candles: [],
     isLive: false,
     loadingOlder: false,
@@ -543,6 +544,7 @@
           panelState: state.panelState,
           panelWidth: state.panelWidth,
           panelTab: state.panelTab,
+          panelDeckMode: state.panelDeckMode,
           pinnedTabs: state.pinnedTabs,
           usPinnedTabs: state.usPinnedTabs,
           ema21: state.showEma[21],
@@ -795,6 +797,10 @@
     panelTabs: document.getElementById('panelTabs'),
     panelPaneRisk: document.getElementById('panelPaneRisk'),
     panelPanePyramid: document.getElementById('panelPanePyramid'),
+    panelPanePosition: document.getElementById('panelPanePosition'),
+    panelPaneSettings: document.getElementById('panelPaneSettings'),
+    deckMinBtn: document.getElementById('deckMinBtn'),
+    deckMaxBtn: document.getElementById('deckMaxBtn'),
     liveClock: document.getElementById('liveClock'),
     symbolSearchInput: document.getElementById('symbolSearchInput'),
     symbolModalClose: document.getElementById('symbolModalClose'),
@@ -4769,6 +4775,7 @@
     updateIndicatorCountBadge();
     applyPanelState(state.panelState, false);
     applyPanelTab(state.panelTab, false);
+    applyPanelDeckMode(state.panelDeckMode, false);
     el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
     updateToolControlStates();
 
@@ -5793,15 +5800,37 @@
     requestAnimationFrame(resizeCanvas);
   }
 
+  function applyPanelDeckMode(mode, save = true) {
+    const valid = ['normal', 'minimized', 'maximized'];
+    state.panelDeckMode = valid.includes(mode) ? mode : 'normal';
+    if (el.riskPanel) el.riskPanel.dataset.deck = state.panelDeckMode;
+    if (el.deckMinBtn) {
+      el.deckMinBtn.classList.toggle('active', state.panelDeckMode === 'minimized');
+      el.deckMinBtn.title = state.panelDeckMode === 'minimized' ? '展开下方功能区' : '最小化收起下方功能区';
+    }
+    if (el.deckMaxBtn) {
+      el.deckMaxBtn.classList.toggle('active', state.panelDeckMode === 'maximized');
+      el.deckMaxBtn.title = state.panelDeckMode === 'maximized' ? '恢复默认分栏视图' : '展开铺满右侧栏';
+    }
+    if (save) persistPrefs(false);
+  }
+
   function applyPanelTab(tabName, save = true) {
-    state.panelTab = tabName === 'pyramid' ? 'pyramid' : 'risk';
+    const validTabs = ['risk', 'pyramid', 'position', 'settings'];
+    state.panelTab = validTabs.includes(tabName) ? tabName : 'risk';
     if (!el.panelTabs) return;
     el.panelTabs.querySelectorAll('.panel-tab').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === state.panelTab);
     });
-    el.panelPaneRisk.classList.toggle('hidden', state.panelTab !== 'risk');
-    el.panelPanePyramid.classList.toggle('hidden', state.panelTab !== 'pyramid');
-    if (save) persistPrefs();
+    if (el.panelPaneRisk) el.panelPaneRisk.classList.toggle('hidden', state.panelTab !== 'risk');
+    if (el.panelPanePyramid) el.panelPanePyramid.classList.toggle('hidden', state.panelTab !== 'pyramid');
+    if (el.panelPanePosition) el.panelPanePosition.classList.toggle('hidden', state.panelTab !== 'position');
+    if (el.panelPaneSettings) el.panelPaneSettings.classList.toggle('hidden', state.panelTab !== 'settings');
+    // If the deck was minimized and the user clicks a tab, auto-expand cleanly!
+    if (save && state.panelDeckMode === 'minimized') {
+      applyPanelDeckMode('normal', false);
+    }
+    if (save) persistPrefs(false);
   }
 
   function updateLiveClock() {
@@ -6009,6 +6038,18 @@
       const btn = e.target.closest('.panel-tab');
       if (!btn || !btn.dataset.tab) return;
       applyPanelTab(btn.dataset.tab);
+    });
+  }
+
+  if (el.deckMinBtn) {
+    el.deckMinBtn.addEventListener('click', () => {
+      applyPanelDeckMode(state.panelDeckMode === 'minimized' ? 'normal' : 'minimized');
+    });
+  }
+
+  if (el.deckMaxBtn) {
+    el.deckMaxBtn.addEventListener('click', () => {
+      applyPanelDeckMode(state.panelDeckMode === 'maximized' ? 'normal' : 'maximized');
     });
   }
 

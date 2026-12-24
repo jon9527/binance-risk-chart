@@ -1587,23 +1587,39 @@ body[data-theme="light"] .mtf-chip.down {
 .entry-field input:focus { border-color: var(--blue); }
 .sl-field input:focus { border-color: var(--red); }
 
-/* Right Panel 2-Tab Navigation */
-.panel-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  padding: 6px 10px 0;
+/* Right Panel 4-Tab Bar + Minimize (—/^) & Maximize (□) Controls */
+.panel-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 8px 0 10px;
   gap: 6px;
   border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.panel-tabs {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
 }
 
 .panel-tab {
+  flex: 1;
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
-  padding: 6px 4px 8px;
+  padding: 0 2px;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 0.14s, border-color 0.14s;
 }
@@ -1617,12 +1633,74 @@ body[data-theme="light"] .mtf-chip.down {
   border-bottom-color: var(--accent);
 }
 
-/* Scrollable Panel Body */
+.panel-deck-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.deck-ctrl-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.deck-ctrl-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.deck-ctrl-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: rgba(14, 203, 129, 0.35);
+}
+
+#deckMinBtn .ico-expand {
+  display: none;
+}
+
+.risk-panel[data-deck="minimized"] #deckMinBtn .ico-min {
+  display: none;
+}
+
+.risk-panel[data-deck="minimized"] #deckMinBtn .ico-expand {
+  display: block;
+}
+
+.risk-panel[data-deck="minimized"] .panel-body {
+  display: none;
+}
+
+.risk-panel[data-deck="maximized"] .risk-hero {
+  display: none;
+}
+
+/* Fixed-Region Scrollable Panel Body */
 .panel-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
+}
+
+.panel-tab-pane {
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-tab-pane.hidden {
+  display: none;
 }
 
 .panel-body::-webkit-scrollbar {
@@ -1635,11 +1713,10 @@ body[data-theme="light"] .mtf-chip.down {
 }
 
 .panel-section {
-  padding: 11px 12px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 9px;
-  border-bottom: 1px solid var(--border);
 }
 
 /* FastBull-Style Collapsible Accordions */
