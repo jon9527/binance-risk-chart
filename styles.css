@@ -965,7 +965,7 @@ body[data-theme="light"] .boll-text { color: #0e7490; }
 .mtf-strip {
   position: absolute;
   top: 8px;
-  right: 96px;
+  right: 100px;
   display: flex;
   align-items: center;
   gap: 4px;
