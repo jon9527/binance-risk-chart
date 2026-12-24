@@ -1989,24 +1989,71 @@
     c.stroke();
   }
 
-  function drawPriceAxisTag(c, plotW, y, price, bg, fg = '#fff', subText = null, alpha = 1) {
+  function getLiveCandleColors(isUp) {
+    const isLight = state.chartTheme === 'light';
+    if (state.candleStyle === 'mono') {
+      return isUp
+        ? { fill: isLight ? '#334155' : '#475569', line: isLight ? '#475569' : '#94a3b8' }
+        : { fill: '#d96b52', line: '#d96b52' };
+    }
+    if (state.candleStyle === 'classic') {
+      return isUp
+        ? { fill: isLight ? '#059669' : '#0ea870', line: isLight ? '#059669' : '#0ecb81' }
+        : { fill: isLight ? '#e11d48' : '#e54258', line: isLight ? '#e11d48' : '#f6465d' };
+    }
+    // Default 'hollow' style: matches exact K-line Teal-Green (#12a87e) & Coral-Red (#ec4858)
+    return isUp
+      ? { fill: isLight ? '#0d9670' : '#12a87e', line: isLight ? '#0d9670' : '#12a87e' }
+      : { fill: isLight ? '#dc3c50' : '#ec4858', line: isLight ? '#dc3c50' : '#ec4858' };
+  }
+
+  function drawPriceAxisTag(c, plotW, y, price, accentDark, accentLight = null, solid = false) {
+    const isLight = state.chartTheme === 'light';
     const label = fmtPrice(price);
-    const h = subText ? 31 : 18;
-    const py = Math.round(y - (subText ? 11 : h / 2));
+    const h = 18;
+    const py = Math.round(y - h / 2);
+    const rx = plotW + 1;
+    const rw = AXIS_RIGHT_W - 2;
+
     c.save();
-    if (alpha < 1) c.globalAlpha = alpha;
-    c.fillStyle = bg;
-    c.fillRect(plotW + 1, py, AXIS_RIGHT_W - 2, h);
-    c.fillStyle = fg;
+    if (solid) {
+      // Used only for crosshair hover tag
+      c.fillStyle = accentDark;
+      c.fillRect(rx, py, rw, h);
+      c.fillStyle = accentLight || '#ffffff';
+      c.font = '600 10px "SF Mono", Menlo, monospace';
+      c.textAlign = 'left';
+      c.textBaseline = 'middle';
+      c.fillText(label, rx + 5, py + h / 2 + 0.5);
+      c.restore();
+      return;
+    }
+
+    // Refined secondary outlined axis pill — cleanly masks grid labels without competing with Live Price
+    const color = isLight ? (accentLight || accentDark) : accentDark;
+    c.fillStyle = isLight ? '#f8fafc' : '#121722';
+    c.fillRect(rx, py, rw, h);
+
+    c.fillStyle = color;
+    c.globalAlpha = isLight ? 0.09 : 0.14;
+    c.fillRect(rx, py, rw, h);
+
+    c.globalAlpha = isLight ? 0.5 : 0.45;
+    c.strokeStyle = color;
+    c.lineWidth = 1;
+    c.strokeRect(rx + 0.5, py + 0.5, rw - 1, h - 1);
+
+    // Crisp 2.5px left color accent strip
+    c.globalAlpha = 0.95;
+    c.fillStyle = color;
+    c.fillRect(rx, py, 2.5, h);
+
+    c.globalAlpha = 1;
+    c.fillStyle = color;
     c.font = '600 10px "SF Mono", Menlo, monospace';
     c.textAlign = 'left';
     c.textBaseline = 'middle';
-    c.fillText(label, plotW + 5, subText ? py + 9 : py + h / 2 + 0.5);
-    if (subText) {
-      c.font = '500 9.5px "SF Mono", Menlo, monospace';
-      c.fillStyle = 'rgba(255,255,255,0.78)';
-      c.fillText(subText, plotW + 5, py + 22);
-    }
+    c.fillText(label, rx + 6, py + h / 2 + 0.5);
     c.restore();
   }
 
@@ -2014,88 +2061,56 @@
     const isLight = state.chartTheme === 'light';
     const label = fmtPrice(price);
     const hasSub = Boolean(countdown);
-    const h = hasSub ? 36 : 24;
-    const py = Math.max(2, Math.min(plotH - h - 2, Math.round(y - (hasSub ? 13 : h / 2))));
+    const h = hasSub ? 34 : 22;
+    const py = Math.max(2, Math.min(plotH - h - 2, Math.round(y - (hasSub ? 12 : h / 2))));
     const rx = plotW + 1;
     const rw = AXIS_RIGHT_W - 2;
-    const accent = isUp
-      ? (isLight ? '#10b981' : '#10e899')
-      : (isLight ? '#ef4444' : '#ff5c77');
-    const cardBg = isLight ? '#0f172a' : '#f8fafc';
-    const priceFg = isLight ? '#ffffff' : '#0b1220';
-    const subFg = isUp
-      ? (isLight ? '#6ee7b7' : '#047857')
-      : (isLight ? '#fda4af' : '#be123c');
-    const arrowTipX = plotW - 6;
+    const { fill } = getLiveCandleColors(isUp);
+    const arrowTipX = plotW - 4.5;
     const arrowY = Math.max(py + 5, Math.min(py + h - 5, Math.round(y) + 0.5));
 
     c.save();
-    // Subtle outer halo mask so underlying grid tick labels never clash with top/bottom border
-    c.fillStyle = isLight ? '#ffffff' : '#0b0e14';
-    c.fillRect(plotW + 1, py - 2, rw, h + 4);
+    // Clean outer halo mask so background grid tick text never touches the tag edge
+    c.fillStyle = isLight ? '#ffffff' : '#0d1118';
+    c.fillRect(rx, py - 2, rw, h + 4);
 
-    // Soft elevation shadow
-    c.shadowColor = isLight ? 'rgba(15, 23, 42, 0.28)' : 'rgba(0, 0, 0, 0.65)';
-    c.shadowBlur = 10;
+    // Subtle elevation shadow for effortless visual priority
+    c.shadowColor = isLight ? 'rgba(15, 23, 42, 0.18)' : 'rgba(0, 0, 0, 0.45)';
+    c.shadowBlur = 7;
     c.shadowOffsetX = 0;
-    c.shadowOffsetY = 2;
+    c.shadowOffsetY = 1.5;
 
-    // Main high-contrast inverted pill body
-    c.fillStyle = cardBg;
+    // Unified solid K-line-colored pill with sleek left pointer notch
+    c.fillStyle = fill;
     c.beginPath();
-    c.moveTo(rx + 4, py);
+    c.moveTo(rx, py);
     c.lineTo(rx + rw - 2, py);
     c.quadraticCurveTo(rx + rw, py, rx + rw, py + 2);
     c.lineTo(rx + rw, py + h - 2);
     c.quadraticCurveTo(rx + rw, py + h, rx + rw - 2, py + h);
-    c.lineTo(rx + 4, py + h);
     c.lineTo(rx, py + h);
-    c.lineTo(rx, py);
+    c.lineTo(rx, Math.min(py + h, arrowY + 4.5));
+    c.lineTo(arrowTipX, arrowY);
+    c.lineTo(rx, Math.max(py, arrowY - 4.5));
     c.closePath();
     c.fill();
 
-    // Clear shadow before crisp accent strokes and text
     c.shadowColor = 'transparent';
     c.shadowBlur = 0;
 
-    // Left vivid directional stripe + left-pointing pointer arrow straight to the live line
-    c.fillStyle = accent;
-    c.beginPath();
-    c.moveTo(rx, py);
-    c.lineTo(rx + 4.5, py);
-    c.lineTo(rx + 4.5, py + h);
-    c.lineTo(rx, py + h);
-    c.lineTo(rx, Math.min(py + h, arrowY + 5));
-    c.lineTo(arrowTipX, arrowY);
-    c.lineTo(rx, Math.max(py, arrowY - 5));
-    c.closePath();
-    c.fill();
-
-    // Crisp outer accent border around the whole live badge
-    c.strokeStyle = accent;
-    c.lineWidth = 1.4;
-    c.strokeRect(rx + 0.7, py + 0.7, rw - 1.4, h - 1.4);
-
-    // Bold high-contrast live price text
-    c.fillStyle = priceFg;
-    c.font = '700 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif';
+    // Crisp pure-white bold live price
+    c.fillStyle = '#ffffff';
+    c.font = '700 11.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif';
     c.textAlign = 'left';
     c.textBaseline = 'middle';
-    const textX = rx + 8;
-    const priceY = hasSub ? py + 11.5 : py + h / 2 + 0.5;
+    const textX = rx + 6;
+    const priceY = hasSub ? py + 11 : py + h / 2 + 0.5;
     c.fillText(label, textX, priceY);
 
     if (hasSub) {
-      // Live pulsing-style dot + countdown timer
-      const subY = py + 26;
-      c.fillStyle = accent;
-      c.beginPath();
-      c.arc(textX + 2.5, subY, 2.2, 0, Math.PI * 2);
-      c.fill();
-
-      c.fillStyle = subFg;
-      c.font = '700 9.5px "SF Mono", Menlo, monospace';
-      c.fillText(countdown, textX + 8, subY + 0.5);
+      c.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      c.font = '600 9.5px "SF Mono", Menlo, monospace';
+      c.fillText(countdown, textX, py + 24.5);
     }
     c.restore();
   }
@@ -2270,7 +2285,7 @@
     state.hlines.forEach((hl) => {
       const y = priceToY(hl.price, plotH);
       if (y >= 0 && y <= plotH) {
-        drawPriceAxisTag(ctx, plotW, y, hl.price, '#1e3a5f', '#93c5fd', null, 0.84);
+        drawPriceAxisTag(ctx, plotW, y, hl.price, '#60a5fa', '#2563eb');
       }
     });
 
@@ -2278,7 +2293,7 @@
       if (al.triggered) return;
       const y = priceToY(al.price, plotH);
       if (y >= 0 && y <= plotH) {
-        drawPriceAxisTag(ctx, plotW, y, al.price, '#a16207', '#fef08a', null, 0.86);
+        drawPriceAxisTag(ctx, plotW, y, al.price, '#facc15', '#b45309');
       }
     });
 
@@ -2290,7 +2305,7 @@
       if (state.showRiskLine && metrics.riskLimitPrice !== null) {
         const rlY = priceToY(metrics.riskLimitPrice, plotH);
         if (rlY >= 0 && rlY <= plotH) {
-          drawPriceAxisTag(ctx, plotW, rlY, metrics.riskLimitPrice, '#8a6807', '#fff', null, 0.8);
+          drawPriceAxisTag(ctx, plotW, rlY, metrics.riskLimitPrice, '#eab308', '#a16207');
         }
       }
       if (state.showRRuler && metrics.pyramid) {
@@ -2302,25 +2317,25 @@
         const isFree = (y) => y >= 10 && y <= plotH - 10 && busyY.every((by) => Math.abs(y - by) > 20);
 
         if (isFree(yBe2)) {
-          drawPriceAxisTag(ctx, plotW, yBe2, metrics.pyramid.s2.avgPrice, '#b45309', '#fef08a', null, 0.78);
+          drawPriceAxisTag(ctx, plotW, yBe2, metrics.pyramid.s2.avgPrice, '#f59e0b', '#b45309');
           busyY.push(yBe2);
         }
         if (isFree(yBe3)) {
-          drawPriceAxisTag(ctx, plotW, yBe3, metrics.pyramid.s3.avgPrice, '#6d28d9', '#f3e8ff', null, 0.78);
+          drawPriceAxisTag(ctx, plotW, yBe3, metrics.pyramid.s3.avgPrice, '#a78bfa', '#6d28d9');
         }
-        if (yS2 >= 0 && yS2 <= plotH) drawPriceAxisTag(ctx, plotW, yS2, metrics.pyramid.s2.price, '#d97706', '#fff', null, 0.82);
-        if (yS3 >= 0 && yS3 <= plotH) drawPriceAxisTag(ctx, plotW, yS3, metrics.pyramid.s3.price, '#7c3aed', '#fff', null, 0.82);
+        if (yS2 >= 0 && yS2 <= plotH) drawPriceAxisTag(ctx, plotW, yS2, metrics.pyramid.s2.price, '#fbbf24', '#b45309');
+        if (yS3 >= 0 && yS3 <= plotH) drawPriceAxisTag(ctx, plotW, yS3, metrics.pyramid.s3.price, '#c084fc', '#7c3aed');
       }
-      if (tpY >= 0 && tpY <= plotH) drawPriceAxisTag(ctx, plotW, tpY, state.tool.tp, '#0284c7', '#fff', null, 0.92);
+      if (tpY >= 0 && tpY <= plotH) drawPriceAxisTag(ctx, plotW, tpY, state.tool.tp, '#38bdf8', '#0284c7');
       if (entryY >= 0 && entryY <= plotH && Math.abs(entryY - lastPriceY) > 24) {
-        drawPriceAxisTag(ctx, plotW, entryY, state.tool.entry, '#475569', '#fff', null, 0.88);
+        drawPriceAxisTag(ctx, plotW, entryY, state.tool.entry, '#94a3b8', '#475569');
       }
       if (slY >= 0 && slY <= plotH) {
-        drawPriceAxisTag(ctx, plotW, slY, state.tool.sl, metrics.isOverRisk ? '#dc2626' : '#d55e00', '#fff', null, 0.92);
+        drawPriceAxisTag(ctx, plotW, slY, state.tool.sl, metrics.isOverRisk ? '#f87171' : '#fb923c', metrics.isOverRisk ? '#dc2626' : '#c2410c');
       }
     }
 
-    // Draw high-contrast live last price + countdown badge ALWAYS on top with arrow pointer
+    // Draw solid K-line-colored live price + countdown badge ALWAYS on top
     if (state.candles.length && lastPriceY >= 0 && lastPriceY <= plotH) {
       const last = state.candles[state.candles.length - 1];
       const barMs = window.BinanceIntervalMs(state.interval);
@@ -2341,7 +2356,7 @@
     if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= 0 && state.mouseY <= totalPlotH) {
       if (state.mouseY <= plotH) {
         const hoverPrice = yToPrice(state.mouseY, plotH);
-        drawPriceAxisTag(ctx, plotW, state.mouseY, hoverPrice, '#2a3444', '#f8fafc');
+        drawPriceAxisTag(ctx, plotW, state.mouseY, hoverPrice, '#2a3444', '#f8fafc', true);
       }
 
       const barIdx = Math.round(xToIdx(state.mouseX, plotW));
@@ -3538,19 +3553,15 @@
     const y = Math.round(priceToY(last.close, plotH)) + 0.5;
     if (y < 0 || y > plotH) return;
     const isUp = last.close >= last.open;
-    const isLight = state.chartTheme === 'light';
     const lastX = idxToX(lastIdx, plotW);
-    const accent = isUp
-      ? (isLight ? '#059669' : '#10e899')
-      : (isLight ? '#dc2626' : '#ff5c77');
+    const { line } = getLiveCandleColors(isUp);
 
     ctx.save();
-    // Subtle reference extension across historical bars to the left of latest candle
     const startX = Math.max(0, Math.min(plotW, lastX));
+    // Subtle historical extension to the left of latest candle
     if (startX > 0) {
-      ctx.strokeStyle = isUp
-        ? (isLight ? 'rgba(5, 150, 105, 0.25)' : 'rgba(16, 232, 153, 0.26)')
-        : (isLight ? 'rgba(220, 38, 38, 0.25)' : 'rgba(255, 92, 119, 0.26)');
+      ctx.globalAlpha = 0.24;
+      ctx.strokeStyle = line;
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 4]);
       ctx.beginPath();
@@ -3559,33 +3570,29 @@
       ctx.stroke();
     }
 
-    // Crisp prominent live price guide from latest candle straight to right Y-axis badge
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([6, 3]);
+    // Clean crisp K-line-colored live guide from latest candle to right price tag
+    ctx.globalAlpha = 0.85;
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([5, 3]);
     ctx.beginPath();
     ctx.moveTo(startX, y);
     ctx.lineTo(plotW, y);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Live beacon dot right on the latest candle close price
+    // Clean subtle dot right on the latest candle close price
     if (lastX >= 0 && lastX <= plotW) {
-      ctx.fillStyle = isUp
-        ? (isLight ? 'rgba(5, 150, 105, 0.22)' : 'rgba(16, 232, 153, 0.28)')
-        : (isLight ? 'rgba(220, 38, 38, 0.22)' : 'rgba(255, 92, 119, 0.28)');
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = line;
       ctx.beginPath();
-      ctx.arc(lastX, y, 6.2, 0, Math.PI * 2);
+      ctx.arc(lastX, y, 5, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = accent;
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = line;
       ctx.beginPath();
-      ctx.arc(lastX, y, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(lastX, y, 1.3, 0, Math.PI * 2);
+      ctx.arc(lastX, y, 2.6, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
