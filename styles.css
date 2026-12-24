@@ -1737,8 +1737,8 @@ body[data-theme="light"] .hero-roll-pill.tier-3r {
 }
 
 .rail-card[data-card="risk"] .metric-row {
-  height: 31px;
-  min-height: 31px;
+  height: 30px;
+  min-height: 30px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.08);
 }
 

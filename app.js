@@ -735,6 +735,7 @@
     slPriceInput: document.getElementById('slPriceInput'),
     metricSideRR: document.getElementById('metricSideRR'),
     metricQty: document.getElementById('metricQty'),
+    metricLev: document.getElementById('metricLev'),
     metricTp: document.getElementById('metricTp'),
     metricSl: document.getElementById('metricSl'),
     riskLinePriceLabel: document.getElementById('riskLinePriceLabel'),
@@ -4861,6 +4862,7 @@
       el.slPriceInput.value = '';
       el.metricSideRR.textContent = '--';
       el.metricQty.textContent = '--';
+      if (el.metricLev) el.metricLev.textContent = '--';
       el.metricTp.textContent = '--';
       el.metricSl.textContent = '--';
       el.metricRiskPrice.textContent = '--';
@@ -4960,8 +4962,15 @@
     }
     if (el.fabRiskText) el.fabRiskText.textContent = `-${m.slAccPct.toFixed(1)}% · ${m.rr.toFixed(1)}R`;
     if (el.panelRestoreFab) el.panelRestoreFab.classList.toggle('danger', Boolean(m.isOverRisk || m.liqBeforeSl));
-    el.metricQty.textContent = `${fmtUsdtCompact(m.notional)} U (保证金 ${fmtUsdtCompact(m.requiredMargin)} U)`;
-    el.metricQty.title = `名义仓位 ${fmtUsdt(m.notional)} U · 保证金 ${fmtUsdt(m.requiredMargin)} U`;
+    el.metricQty.textContent = `${fmtUsdtCompact(m.notional)} U`;
+    el.metricQty.title = `名义仓位 ${fmtUsdt(m.notional)} U · 数量 ${fmtQty(m.qty)}`;
+    if (el.metricLev) {
+      const levVal = state.market === 'spot' ? 1 : m.leverage;
+      el.metricLev.textContent = state.market === 'spot'
+        ? `1x 现货 (保证金 ${fmtUsdtCompact(m.requiredMargin)} U)`
+        : `${levVal}x (保证金 ${fmtUsdtCompact(m.requiredMargin)} U)`;
+      el.metricLev.title = `杠杆 ${levVal}x · 所需保证金 ${fmtUsdt(m.requiredMargin)} U`;
+    }
     el.metricTp.textContent = `${fmtUsdt(m.tpNet, true)}U · ${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R (+${Math.abs(m.tpMovePct).toFixed(2)}%)`;
     el.metricTp.title = el.metricTp.textContent;
     el.metricSl.textContent = `-${fmtUsdt(m.slLossNet)}U · -${m.slInR.toFixed(2)}R (-${Math.abs(m.slMovePct).toFixed(2)}%)`;
