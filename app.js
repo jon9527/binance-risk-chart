@@ -49,7 +49,10 @@
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
     panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // simple 2-state: 'expanded' | 'hidden'
     panelWidth: saved.panelWidth || 312,
-    activeRailTab: saved.activeRailTab || 'risk', // 'risk' | 'position' | 'pyramid' | 'settings'
+    activeRailTab: saved.activeRailTab === 'tools' ? 'tools' : 'main', // 'main' (风控+仓位) | 'tools' (滚仓+设置)
+    railCardsMin: saved.railCardsMin && typeof saved.railCardsMin === 'object'
+      ? saved.railCardsMin
+      : { risk: false, position: false, pyramid: false, settings: false },
     candles: [],
     isLive: false,
     loadingOlder: false,
@@ -543,6 +546,7 @@
           panelState: state.panelState,
           panelWidth: state.panelWidth,
           activeRailTab: state.activeRailTab,
+          railCardsMin: state.railCardsMin,
           pinnedTabs: state.pinnedTabs,
           usPinnedTabs: state.usPinnedTabs,
           ema21: state.showEma[21],
@@ -5797,12 +5801,20 @@
   }
 
   function applyRailTabState(save = true) {
-    const valid = ['risk', 'position', 'pyramid', 'settings'];
-    if (!valid.includes(state.activeRailTab)) state.activeRailTab = 'risk';
+    if (state.activeRailTab !== 'main' && state.activeRailTab !== 'tools') {
+      state.activeRailTab = 'main';
+    }
     const isExpanded = state.panelState === 'expanded';
     if (el.panelBody) {
-      el.panelBody.querySelectorAll('.rail-pane').forEach((pane) => {
-        pane.classList.toggle('hidden', pane.dataset.pane !== state.activeRailTab);
+      el.panelBody.querySelectorAll('.rail-group').forEach((grp) => {
+        grp.classList.toggle('hidden', grp.dataset.railGroup !== state.activeRailTab);
+      });
+      el.panelBody.querySelectorAll('.rail-card').forEach((card) => {
+        const id = card.dataset.card;
+        const isMin = Boolean(state.railCardsMin && state.railCardsMin[id]);
+        card.classList.toggle('minimized', isMin);
+        const btn = card.querySelector('[data-card-min]');
+        if (btn) btn.title = isMin ? '展开此栏' : '收起此栏';
       });
     }
     if (el.rightToolRail) {
@@ -6012,6 +6024,21 @@
     });
   }
   if (el.panelRestoreFab) el.panelRestoreFab.addEventListener('click', () => applyPanelState('expanded'));
+
+  if (el.panelBody) {
+    el.panelBody.addEventListener('click', (e) => {
+      const head = e.target.closest('.rail-card-head');
+      if (!head) return;
+      const card = head.closest('.rail-card');
+      if (!card || !card.dataset.card) return;
+      const id = card.dataset.card;
+      if (!state.railCardsMin || typeof state.railCardsMin !== 'object') {
+        state.railCardsMin = { risk: false, position: false, pyramid: false, settings: false };
+      }
+      state.railCardsMin[id] = !state.railCardsMin[id];
+      applyRailTabState(true);
+    });
+  }
 
   if (el.rightToolRail) {
     el.rightToolRail.addEventListener('click', (e) => {
