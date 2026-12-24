@@ -1640,11 +1640,6 @@ body[data-theme="light"] .mtf-chip.down {
   max-height: 360px;
 }
 
-.rail-card.minimized {
-  flex: 0 0 auto;
-  max-height: none;
-}
-
 .rail-card:hover {
   border-color: var(--border-light);
 }
@@ -1652,19 +1647,15 @@ body[data-theme="light"] .mtf-chip.down {
 .rail-card-head {
   height: 31px;
   min-height: 31px;
-  padding: 0 7px 0 11px;
+  padding: 0 11px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   border-bottom: 1px solid var(--border);
   background: rgba(148, 163, 184, 0.04);
-  cursor: pointer;
   user-select: none;
   white-space: nowrap;
-}
-
-.rail-card.minimized .rail-card-head {
-  border-bottom-color: transparent;
 }
 
 .rail-card-title {
@@ -1672,45 +1663,6 @@ body[data-theme="light"] .mtf-chip.down {
   font-weight: 700;
   color: var(--text-primary);
   flex-shrink: 0;
-}
-
-.card-min-btn {
-  margin-left: auto;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background 0.14s, color 0.14s, border-color 0.14s;
-}
-
-.card-min-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.rail-card.minimized .card-min-btn {
-  color: var(--green);
-  background: var(--green-soft);
-  border-color: rgba(14, 203, 129, 0.28);
-}
-
-.rail-card .ico-expand {
-  display: none;
-}
-
-.rail-card.minimized .ico-min {
-  display: none;
-}
-
-.rail-card.minimized .ico-expand {
-  display: block;
 }
 
 .rail-card-body {
@@ -1734,10 +1686,6 @@ body[data-theme="light"] .mtf-chip.down {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-}
-
-.rail-card.minimized .rail-card-body {
-  display: none;
 }
 
 .dock-card-meta {
