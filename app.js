@@ -3896,19 +3896,24 @@
       return;
     }
 
+    // If an unlocked measurement is following the mouse, ANY click immediately locks & releases it!
+    if (state.measureBox && !state.measureBox.locked) {
+      const clampedY = Math.min(plotH, Math.max(0, y));
+      state.measureBox.idx2 = xToIdx(x, plotW);
+      state.measureBox.p2 = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(clampedY, plotH), x, plotW, plotH));
+      state.measureBox.locked = true;
+      state.drag = null;
+      setDrawMode('pointer');
+      render();
+      return;
+    }
+
     // TradingView-style instant measure: Shift + Click/Drag anytime, OR Ruler tool ('measure', shortcut M)
     if ((e.shiftKey || state.drawMode === 'measure') && y <= plotH) {
       const idx = xToIdx(x, plotW);
       const price = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
-      if (!state.measureBox || state.measureBox.locked) {
-        state.measureBox = { idx1: idx, p1: price, idx2: idx, p2: price, locked: false };
-        state.drag = { type: 'measure', startX: x, startY: y };
-      } else {
-        state.measureBox.idx2 = idx;
-        state.measureBox.p2 = price;
-        state.measureBox.locked = true;
-        setDrawMode('pointer');
-      }
+      state.measureBox = { idx1: idx, p1: price, idx2: idx, p2: price, locked: false };
+      state.drag = { type: 'measure', startX: x, startY: y };
       render();
       return;
     }
@@ -4050,6 +4055,15 @@
   });
 
   canvas.addEventListener('contextmenu', (e) => {
+    if (state.measureBox || state.pendingDraw) {
+      e.preventDefault();
+      state.measureBox = null;
+      state.pendingDraw = null;
+      state.drag = null;
+      setDrawMode('pointer');
+      render();
+      return;
+    }
     const { x, y } = getMousePos(e);
     const { plotW, plotH } = getChartDims();
     const hitDraw = hitTestDrawing(x, y, plotW, plotH);
@@ -4296,9 +4310,10 @@
     }
   });
 
-  window.addEventListener('mouseup', () => {
+  window.addEventListener('mouseup', (e) => {
     if (state.drag && state.drag.type === 'measure' && state.measureBox) {
-      const dist = Math.hypot(state.mouseX - state.drag.startX, state.mouseY - state.drag.startY);
+      const { x, y } = getMousePos(e);
+      const dist = Math.hypot(x - state.drag.startX, y - state.drag.startY);
       if (dist >= 8) {
         state.measureBox.locked = true;
         setDrawMode('pointer');
