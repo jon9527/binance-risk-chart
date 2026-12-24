@@ -747,6 +747,8 @@
     copyPlanBtn: document.getElementById('copyPlanBtn'),
 
     rollUnlockBadge: document.getElementById('rollUnlockBadge'),
+    heroRollBadge: document.getElementById('heroRollBadge'),
+    railRollBadge: document.getElementById('railRollBadge'),
     pyrRatioPills: document.getElementById('pyrRatioPills'),
     pyrRow1: document.getElementById('pyrRow1'),
     pyrRow2: document.getElementById('pyrRow2'),
@@ -3414,8 +3416,8 @@
       `-${Math.abs(m.slMovePct).toFixed(2)}%`,
     ];
 
-    const s2Tag = '+2R加';
-    const s3Tag = '+3R加';
+    const s2Tag = pyr.s2.unlocked ? '✓2R已触' : '+2R加';
+    const s3Tag = pyr.s3.unlocked ? '✓3R已触' : '+3R加';
     const s2Cells = [
       fmtPrice(pyr.s2.price),
       `+${fmtUsdtCompact(pyr.s2.addUsdt)}U`,
@@ -4884,6 +4886,8 @@
         el.pyrRow3.classList.remove('unlocked');
         el.rollUnlockBadge.textContent = '未画框';
         el.rollUnlockBadge.className = 'roll-badge locked';
+        if (el.heroRollBadge) el.heroRollBadge.className = 'hero-roll-pill hidden';
+        if (el.railRollBadge) el.railRollBadge.className = 'rail-badge hidden';
         el.pyrTotalPos.textContent = '--';
         el.pyrBreakeven.textContent = '--';
         el.pyrCombinedTp.textContent = '--';
@@ -5011,12 +5015,30 @@
     if (pyr.s3.unlocked) {
       el.rollUnlockBadge.textContent = `🔓 已触及 +${pyr.s3.k}R`;
       el.rollUnlockBadge.className = 'roll-badge unlocked';
+      if (el.heroRollBadge) {
+        el.heroRollBadge.textContent = `🔓 +${pyr.s3.k}R可加`;
+        el.heroRollBadge.className = 'hero-roll-pill tier-3r';
+      }
+      if (el.railRollBadge) {
+        el.railRollBadge.textContent = `${pyr.s3.k}R`;
+        el.railRollBadge.className = 'rail-badge tier-3r';
+      }
     } else if (pyr.s2.unlocked) {
       el.rollUnlockBadge.textContent = `🔓 已触及 +${pyr.s2.k}R`;
       el.rollUnlockBadge.className = 'roll-badge unlocked';
+      if (el.heroRollBadge) {
+        el.heroRollBadge.textContent = `🔓 +${pyr.s2.k}R可加`;
+        el.heroRollBadge.className = 'hero-roll-pill tier-2r';
+      }
+      if (el.railRollBadge) {
+        el.railRollBadge.textContent = `${pyr.s2.k}R`;
+        el.railRollBadge.className = 'rail-badge tier-2r';
+      }
     } else {
       el.rollUnlockBadge.textContent = `🔒 等待 +${pyr.s2.k}R`;
       el.rollUnlockBadge.className = 'roll-badge locked';
+      if (el.heroRollBadge) el.heroRollBadge.className = 'hero-roll-pill hidden';
+      if (el.railRollBadge) el.railRollBadge.className = 'rail-badge hidden';
     }
 
     el.pyrTotalPos.textContent = `${fmtUsdtCompact(pyr.totalUsdt)}U / 保 ${fmtUsdtCompact(pyr.totalMargin)}U`;
@@ -6013,6 +6035,13 @@
     });
   }
   if (el.panelRestoreFab) el.panelRestoreFab.addEventListener('click', () => applyPanelState('expanded'));
+
+  if (el.heroRollBadge) {
+    el.heroRollBadge.addEventListener('click', () => {
+      state.activeRailTab = 'tools';
+      applyPanelState('expanded', true);
+    });
+  }
 
   if (el.rightToolRail) {
     el.rightToolRail.addEventListener('click', (e) => {

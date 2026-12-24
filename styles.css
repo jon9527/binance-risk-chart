@@ -1465,9 +1465,65 @@ body[data-theme="light"] .mtf-chip.down {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   height: 22px;
   min-height: 22px;
   white-space: nowrap;
+}
+
+.hero-status-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.hero-roll-pill {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: filter 0.12s ease;
+  white-space: nowrap;
+}
+
+.hero-roll-pill:hover {
+  filter: brightness(1.12);
+}
+
+.hero-roll-pill.hidden {
+  display: none;
+}
+
+.hero-roll-pill.tier-2r {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.hero-roll-pill.tier-3r {
+  background: rgba(14, 203, 129, 0.16);
+  color: var(--green);
+  border-color: rgba(14, 203, 129, 0.45);
+}
+
+body[data-theme="light"] .hero-roll-pill.tier-2r {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.38);
+}
+
+body[data-theme="light"] .hero-roll-pill.tier-3r {
+  background: rgba(5, 150, 105, 0.12);
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.35);
 }
 
 .hero-label {
@@ -1587,7 +1643,7 @@ body[data-theme="light"] .mtf-chip.down {
 .entry-field input:focus { border-color: var(--blue); }
 .sl-field input:focus { border-color: var(--red); }
 
-/* Dual-View Paired-Card Rail Drawer (2 Cards per View — Evenly Distributed, Zero Scrollbar) */
+/* Dual-View Paired-Card Rail Drawer (Strict 50/50 Equal Width & Height Cards Across Both Views) */
 .panel-body.rail-deck {
   flex: 1;
   min-height: 0;
@@ -1600,8 +1656,8 @@ body[data-theme="light"] .mtf-chip.down {
 .rail-group {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: minmax(282px, 1fr) minmax(282px, 1fr);
   gap: 8px;
 }
 
@@ -1610,34 +1666,16 @@ body[data-theme="light"] .mtf-chip.down {
 }
 
 .rail-card {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   background: var(--bg-surface-2);
   border: 1px solid var(--border);
   border-radius: 8px;
   display: flex;
   flex-direction: column;
-  flex: 1 0 auto;
   overflow: hidden;
   transition: border-color 0.14s ease;
-}
-
-.rail-card[data-card="risk"] {
-  flex: 1 0 auto;
-  max-height: 330px;
-}
-
-.rail-card[data-card="position"] {
-  flex: 1.35 0 auto;
-  max-height: 430px;
-}
-
-.rail-card[data-card="pyramid"] {
-  flex: 1.05 0 auto;
-  max-height: 360px;
-}
-
-.rail-card[data-card="settings"] {
-  flex: 1 0 auto;
-  max-height: 360px;
 }
 
 .rail-card:hover {
@@ -1645,8 +1683,8 @@ body[data-theme="light"] .mtf-chip.down {
 }
 
 .rail-card-head {
-  height: 31px;
-  min-height: 31px;
+  height: 30px;
+  min-height: 30px;
   padding: 0 11px;
   display: flex;
   align-items: center;
@@ -1667,11 +1705,12 @@ body[data-theme="light"] .mtf-chip.down {
 
 .rail-card-body {
   flex: 1;
-  padding: 11px 11px;
+  min-height: 0;
+  padding: 9px 11px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
 .rail-card[data-card="risk"] .metrics-list {
@@ -1683,9 +1722,11 @@ body[data-theme="light"] .mtf-chip.down {
 
 .rail-card[data-card="position"] .pos-subbox {
   flex: 1;
+  padding: 7px 8px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: 6px;
 }
 
 .dock-card-meta {
@@ -1718,6 +1759,7 @@ body[data-theme="light"] .mtf-chip.down {
 }
 
 .right-rail-item {
+  position: relative;
   width: 40px;
   padding: 8px 2px 7px;
   border-radius: 9px;
@@ -1731,6 +1773,36 @@ body[data-theme="light"] .mtf-chip.down {
   gap: 3px;
   cursor: pointer;
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 18px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
+  font-family: var(--font-mono);
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.rail-badge.hidden {
+  display: none;
+}
+
+.rail-badge.tier-2r {
+  background: #d97706;
+}
+
+.rail-badge.tier-3r {
+  background: #059669;
 }
 
 .right-rail-item span {
