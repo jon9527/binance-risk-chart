@@ -3208,48 +3208,105 @@
     const rw = Math.max(2, Math.abs(x2 - x1));
     const rh = Math.max(2, Math.abs(y2 - y1));
     const isUp = m.p2 >= m.p1;
-    const fillCol = isUp ? 'rgba(59, 130, 246, 0.16)' : 'rgba(246, 70, 93, 0.16)';
-    const strokeCol = isUp ? '#3b82f6' : '#f6465d';
+    const isLight = state.chartTheme === 'light';
+    const fillCol = isUp
+      ? (isLight ? 'rgba(2, 132, 199, 0.14)' : 'rgba(14, 165, 233, 0.18)')
+      : (isLight ? 'rgba(220, 38, 38, 0.14)' : 'rgba(239, 68, 68, 0.19)');
+    const strokeCol = isUp ? (isLight ? '#0284c7' : '#38bdf8') : (isLight ? '#dc2626' : '#f87171');
 
+    ctx.save();
     ctx.fillStyle = fillCol;
     ctx.fillRect(rx, ry, rw, rh);
+
+    // Crisp start/end horizontal boundary lines
     ctx.strokeStyle = strokeCol;
-    ctx.lineWidth = 1.25;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(rx, y1);
+    ctx.lineTo(rx + rw, y1);
+    ctx.moveTo(rx, y2);
+    ctx.lineTo(rx + rw, y2);
+    ctx.stroke();
+
+    // Subtle side box border
+    ctx.strokeStyle = isUp ? 'rgba(56, 189, 248, 0.42)' : 'rgba(248, 113, 113, 0.42)';
+    ctx.lineWidth = 1;
     ctx.strokeRect(rx, ry, rw, rh);
 
+    // Directional vertical & horizontal guide arrows inside box
+    const midX = rx + rw / 2;
+    const midY = ry + rh / 2;
     ctx.strokeStyle = strokeCol;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(x1, (y1 + y2) / 2);
-    ctx.lineTo(x2, (y1 + y2) / 2);
-    ctx.moveTo((x1 + x2) / 2, y1);
-    ctx.lineTo((x1 + x2) / 2, y2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.fillStyle = strokeCol;
+    ctx.lineWidth = 1.5;
+
+    if (rh > 14) {
+      ctx.beginPath();
+      ctx.moveTo(midX, y1);
+      ctx.lineTo(midX, y2);
+      ctx.stroke();
+      const vy = y2 > y1 ? 1 : -1;
+      ctx.beginPath();
+      ctx.moveTo(midX, y2);
+      ctx.lineTo(midX - 4.5, y2 - vy * 7);
+      ctx.lineTo(midX + 4.5, y2 - vy * 7);
+      ctx.closePath();
+      ctx.fill();
+    }
+    if (rw > 20) {
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x1, midY);
+      ctx.lineTo(x2, midY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const hx = x2 >= x1 ? 1 : -1;
+      ctx.beginPath();
+      ctx.moveTo(x2, midY);
+      ctx.lineTo(x2 - hx * 6, midY - 3.5);
+      ctx.lineTo(x2 - hx * 6, midY + 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
 
     const diff = m.p2 - m.p1;
     const pct = (diff / Math.max(1e-9, m.p1)) * 100;
     const bars = Math.round(Math.abs(m.idx2 - m.idx1));
-    const line1 = `${diff >= 0 ? '+' : '-'}${fmtPrice(Math.abs(diff))} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
-    const line2 = `${bars} 根 K 线 · ${fmtBarSpan(bars)}`;
+    const pctStr = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+    const deltaStr = `(${diff >= 0 ? '+' : '-'}${fmtPrice(Math.abs(diff))})`;
+    const line1 = `${pctStr}  ${deltaStr}`;
+    const line2 = bars > 0
+      ? `${fmtPrice(m.p1)} → ${fmtPrice(m.p2)} · ${bars}根 (${fmtBarSpan(bars)})`
+      : `${fmtPrice(m.p1)} → ${fmtPrice(m.p2)}`;
 
-    ctx.font = '600 11px "SF Mono", Menlo, monospace';
-    const tw = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + 18;
-    const th = 36;
-    const bx = Math.max(6, Math.min(plotW - tw - 6, (x1 + x2) / 2 - tw / 2));
-    const by = isUp ? Math.max(8, ry - th - 6) : Math.min(plotH - th - 8, ry + rh + 6);
+    ctx.font = '700 12.5px "SF Mono", Menlo, Consolas, monospace';
+    const w1 = ctx.measureText(line1).width;
+    ctx.font = '500 10px "SF Mono", Menlo, Consolas, monospace';
+    const w2 = ctx.measureText(line2).width;
+    const tw = Math.max(w1, w2) + 22;
+    const th = 40;
+    const bx = Math.max(6, Math.min(plotW - tw - 6, midX - tw / 2));
+    const by = isUp ? Math.max(8, ry - th - 8) : Math.min(plotH - th - 8, ry + rh + 8);
 
-    drawRoundRect(ctx, bx, by, tw, th, 6);
-    ctx.fillStyle = isUp ? 'rgba(29, 78, 216, 0.94)' : 'rgba(190, 18, 60, 0.94)';
+    drawRoundRect(ctx, bx, by, tw, th, 7);
+    ctx.fillStyle = isUp ? 'rgba(3, 105, 161, 0.96)' : 'rgba(185, 28, 28, 0.96)';
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = isUp ? 'rgba(125, 211, 252, 0.55)' : 'rgba(252, 165, 165, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(line1, bx + tw / 2, by + 11);
-    ctx.font = '500 10px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.fillText(line2, bx + tw / 2, by + 26);
+    ctx.font = '700 12.5px "SF Mono", Menlo, Consolas, monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(line1, bx + tw / 2, by + 13);
+    ctx.font = '500 10px "SF Mono", Menlo, Consolas, monospace';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.fillText(line2, bx + tw / 2, by + 29);
+    ctx.restore();
   }
 
   function drawUserDrawings(plotW, plotH, pal) {
@@ -3839,22 +3896,27 @@
       return;
     }
 
-    // 2-Point TradingView Drawing Modes (Trendline / Fib / Rect / Measure)
-    if (['trendline', 'fib', 'rect', 'measure'].includes(state.drawMode) && y <= plotH) {
+    // TradingView-style instant measure: Shift + Click/Drag anytime, OR Ruler tool ('measure', shortcut M)
+    if ((e.shiftKey || state.drawMode === 'measure') && y <= plotH) {
       const idx = xToIdx(x, plotW);
       const price = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
-      if (state.drawMode === 'measure') {
-        if (!state.measureBox || state.measureBox.locked) {
-          state.measureBox = { idx1: idx, p1: price, idx2: idx, p2: price, locked: false };
-        } else {
-          state.measureBox.idx2 = idx;
-          state.measureBox.p2 = price;
-          state.measureBox.locked = true;
-          setDrawMode('pointer');
-        }
-        render();
-        return;
+      if (!state.measureBox || state.measureBox.locked) {
+        state.measureBox = { idx1: idx, p1: price, idx2: idx, p2: price, locked: false };
+        state.drag = { type: 'measure', startX: x, startY: y };
+      } else {
+        state.measureBox.idx2 = idx;
+        state.measureBox.p2 = price;
+        state.measureBox.locked = true;
+        setDrawMode('pointer');
       }
+      render();
+      return;
+    }
+
+    // 2-Point TradingView Drawing Modes (Trendline / Fib / Rect)
+    if (['trendline', 'fib', 'rect'].includes(state.drawMode) && y <= plotH) {
+      const idx = xToIdx(x, plotW);
+      const price = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
       if (!state.pendingDraw) {
         state.pendingDraw = {
           id: Date.now() + Math.random(),
@@ -4077,6 +4139,13 @@
 
     const d = state.drag;
 
+    if (d.type === 'measure' && state.measureBox) {
+      state.measureBox.idx2 = xToIdx(x, plotW);
+      state.measureBox.p2 = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(Math.min(plotH, Math.max(0, y)), plotH), x, plotW, plotH));
+      render();
+      return;
+    }
+
     if (d.type === 'pan') {
       const dx = x - d.startX;
       state.scrollRightIdx = d.origScrollRightIdx - dx / state.barSpacing;
@@ -4228,6 +4297,16 @@
   });
 
   window.addEventListener('mouseup', () => {
+    if (state.drag && state.drag.type === 'measure' && state.measureBox) {
+      const dist = Math.hypot(state.mouseX - state.drag.startX, state.mouseY - state.drag.startY);
+      if (dist >= 8) {
+        state.measureBox.locked = true;
+        setDrawMode('pointer');
+      }
+      state.drag = null;
+      render();
+      return;
+    }
     if (
       state.drag &&
       ['tp', 'sl', 'entry', 'move', 'right', 'hline', 'drawing', 's2_be', 's2_entry', 's2_sl'].includes(state.drag.type)
@@ -6014,6 +6093,11 @@
     } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'h' && !isTyping) {
       e.preventDefault();
       toggleToolHidden();
+    } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'm' && !isTyping) {
+      e.preventDefault();
+      const next = state.drawMode === 'measure' ? 'pointer' : 'measure';
+      setDrawMode(next);
+      if (next === 'measure') showToast('📏 标尺测距：直接拖动或点两点速算区间涨跌幅（按住 Shift 随时拖动也可测距）');
     }
   });
 
@@ -6230,7 +6314,7 @@
     el.railMeasureBtn.addEventListener('click', () => {
       const next = state.drawMode === 'measure' ? 'pointer' : 'measure';
       setDrawMode(next);
-      if (next === 'measure') showToast('标尺测量：点击起点 → 点击终点测涨跌幅与K线根数');
+      if (next === 'measure') showToast('📏 标尺测距：按下拖动或点两点速算涨跌幅%（平时按住 Shift 拖动也能秒测）');
     });
   }
   if (el.railTextBtn) {
