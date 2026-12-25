@@ -368,6 +368,22 @@ body[data-theme="light"] .seg-btn.active {
   gap: 3px;
 }
 
+.grid-toggle-btn {
+  color: var(--text-muted);
+  opacity: 0.72;
+}
+
+.grid-toggle-btn.active {
+  color: var(--text-primary);
+  opacity: 1;
+  border-color: var(--border-strong);
+  background: var(--bg-surface-2);
+}
+
+.grid-toggle-btn:hover {
+  opacity: 1;
+}
+
 .compact-bar-btn {
   padding: 4px 8px;
   font-size: 11.5px;

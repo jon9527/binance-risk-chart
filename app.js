@@ -110,6 +110,7 @@
     interval: saved.interval || '1h',
     candleStyle: saved.candleStyleV3 || 'hollow', // 'hollow' (绿空心涨/红实心跌) | 'classic' | 'mono'
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
+    showGrid: saved.showGrid !== undefined ? Boolean(saved.showGrid) : true,
     panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // simple 2-state: 'expanded' | 'hidden'
     panelWidth: saved.panelWidth || 312,
     activeRailTab: ['main', 'tools', 'watchlist'].includes(saved.activeRailTab) ? saved.activeRailTab : 'main', // 'main' | 'tools' | 'watchlist'
@@ -643,6 +644,7 @@
           interval: state.interval,
           candleStyleV3: state.candleStyle,
           chartTheme: state.chartTheme,
+          showGrid: state.showGrid,
           panelState: state.panelState,
           panelWidth: state.panelWidth,
           activeRailTab: state.activeRailTab,
@@ -766,6 +768,7 @@
     createShortBtn: document.getElementById('createShortBtn'),
     magnetBtn: document.getElementById('magnetBtn'),
     candleStyleBtn: document.getElementById('candleStyleBtn'),
+    gridToggleBtn: document.getElementById('gridToggleBtn'),
     themeToggleBtn: document.getElementById('themeToggleBtn'),
     fitViewBtn: document.getElementById('fitViewBtn'),
     clearToolBtn: document.getElementById('clearToolBtn'),
@@ -2776,10 +2779,12 @@
     const mid = (hi + lo) / 2;
     [hi - pad, mid, lo + pad].forEach((val) => {
       const y = Math.round(valToY(val)) + 0.5;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(plotW, y);
-      ctx.stroke();
+      if (state.showGrid) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(plotW, y);
+        ctx.stroke();
+      }
       ctx.fillStyle = pal.axisText;
       ctx.font = '10px "SF Mono", Menlo, monospace';
       ctx.textAlign = 'left';
@@ -3084,10 +3089,12 @@
     [hi - pad, mid, lo + pad].forEach((val) => {
       const y = Math.round(valToY(val)) + 0.5;
       if (y > top + 14 && y < bottom - 4) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(plotW, y);
-        ctx.stroke();
+        if (state.showGrid) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(plotW, y);
+          ctx.stroke();
+        }
         ctx.fillStyle = pal.axisText;
         ctx.font = '10px "SF Mono", Menlo, monospace';
         ctx.textAlign = 'left';
@@ -3231,10 +3238,12 @@
     for (const p of ticks) {
       const y = Math.round(priceToY(p, plotH)) + 0.5;
       if (y < 8 || y > plotH - 8) continue;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(plotW, y);
-      ctx.stroke();
+      if (state.showGrid) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(plotW, y);
+        ctx.stroke();
+      }
       ctx.fillText(fmtPrice(p), plotW + 6, y);
     }
 
@@ -3252,10 +3261,12 @@
       if (!c) continue;
       const x = Math.round(idxToX(i, plotW)) + 0.5;
       if (x < 24 || x > plotW - 24) continue;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, totalPlotH);
-      ctx.stroke();
+      if (state.showGrid) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, totalPlotH);
+        ctx.stroke();
+      }
 
       const dt = new Date(c.time);
       const label =
@@ -6237,6 +6248,10 @@
     el.candleStyleBtn.textContent = styleLabels[state.candleStyle] || '空心K';
     document.body.dataset.theme = state.chartTheme;
     el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️' : '🌙';
+    if (el.gridToggleBtn) {
+      el.gridToggleBtn.classList.toggle('active', state.showGrid);
+      el.gridToggleBtn.title = state.showGrid ? '隐藏 K 线背景网格线' : '显示 K 线背景网格线';
+    }
     updateIndicatorCountBadge();
     applyPanelState(state.panelState, false);
     applyRailTabState(false);
@@ -7469,6 +7484,13 @@
             document.body.dataset.theme = state.chartTheme;
             el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️' : '🌙';
           }
+          if (p.showGrid !== undefined) {
+            state.showGrid = Boolean(p.showGrid);
+            if (el.gridToggleBtn) {
+              el.gridToggleBtn.classList.toggle('active', state.showGrid);
+              el.gridToggleBtn.title = state.showGrid ? '隐藏 K 线背景网格线' : '显示 K 线背景网格线';
+            }
+          }
           if (p.candleStyleV3) state.candleStyle = p.candleStyleV3;
           if (p.toolLayer === 'behind' || p.toolLayer === 'front') state.toolLayer = p.toolLayer;
           if (p.bollParams) state.bollParams = p.bollParams;
@@ -8611,10 +8633,25 @@
     render();
   });
 
+  if (el.gridToggleBtn) {
+    el.gridToggleBtn.addEventListener('click', () => {
+      state.showGrid = !state.showGrid;
+      el.gridToggleBtn.classList.toggle('active', state.showGrid);
+      el.gridToggleBtn.title = state.showGrid ? '隐藏 K 线背景网格线' : '显示 K 线背景网格线';
+      persistPrefs();
+      showToast(state.showGrid ? '已显示背景网格线' : '已隐藏背景网格线');
+      render();
+    });
+  }
+
   el.themeToggleBtn.addEventListener('click', () => {
     state.chartTheme = state.chartTheme === 'dark' ? 'light' : 'dark';
     document.body.dataset.theme = state.chartTheme;
     el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️' : '🌙';
+    if (el.gridToggleBtn) {
+      el.gridToggleBtn.classList.toggle('active', state.showGrid);
+      el.gridToggleBtn.title = state.showGrid ? '隐藏 K 线背景网格线' : '显示 K 线背景网格线';
+    }
     persistPrefs();
     render();
   });
