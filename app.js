@@ -6743,37 +6743,48 @@
     el.tgPushPreviewChips.appendChild(frag);
   }
 
-  function renderTgStatus(cfg, stats) {
-    const isRunning = Boolean(cfg && cfg.enabled && cfg.hasToken && cfg.chatId);
-    if (el.tgTabDot) {
-      el.tgTabDot.classList.toggle('active', isRunning);
-    }
-    if (el.tgModeBadge) {
-      el.tgModeBadge.classList.toggle('on', isRunning);
-      el.tgModeBadge.textContent = isRunning ? '运行中' : '已暂停';
+  function renderTgStatus(cfg, stats, customMsg = null, customType = null) {
+    if (cfg) {
+      const isRunning = Boolean(cfg.enabled && cfg.hasToken && cfg.chatId);
+      if (el.tgTabDot) {
+        el.tgTabDot.classList.toggle('active', isRunning);
+      }
+      if (el.tgModeBadge) {
+        el.tgModeBadge.classList.toggle('on', isRunning);
+        el.tgModeBadge.textContent = isRunning ? '运行中' : '已暂停';
+      }
     }
     if (!el.tgStatusBar) return;
+    if (customMsg) {
+      el.tgStatusBar.className = `tg-footer-status ${customType || ''}`.trim();
+      el.tgStatusBar.textContent = customMsg;
+      el.tgStatusBar.title = customMsg;
+      return;
+    }
     if (!cfg || !cfg.hasToken || !cfg.chatId) {
-      el.tgStatusBar.className = 'tg-status-bar';
-      el.tgStatusBar.textContent = '状态：未配置（填入 Bot Token 与 Chat ID 后保存即可开启 24h VPS 推送）';
+      el.tgStatusBar.className = 'tg-footer-status';
+      el.tgStatusBar.textContent = '未配置 · 填入 Token 与 Chat ID 后保存';
+      el.tgStatusBar.title = el.tgStatusBar.textContent;
       return;
     }
     if (!cfg.enabled) {
-      el.tgStatusBar.className = 'tg-status-bar';
-      el.tgStatusBar.textContent = `状态：已保存配置（已暂停）· 活跃预警 ${stats?.activeAlerts ?? 0} 条 · 推送列表 ${state.pushList.length} 品种`;
+      el.tgStatusBar.className = 'tg-footer-status';
+      el.tgStatusBar.textContent = `已暂停 · 预警 ${stats?.activeAlerts ?? 0} 条 · 监控 ${state.pushList.length} 品种`;
+      el.tgStatusBar.title = el.tgStatusBar.textContent;
       return;
     }
     if (stats?.lastError) {
-      el.tgStatusBar.className = 'tg-status-bar err';
-      el.tgStatusBar.textContent = `状态：推送异常（${stats.lastError}）`;
+      el.tgStatusBar.className = 'tg-footer-status err';
+      el.tgStatusBar.textContent = `推送异常：${stats.lastError}`;
+      el.tgStatusBar.title = el.tgStatusBar.textContent;
       return;
     }
     const lastCheckStr = stats?.lastCheckTs
       ? new Date(stats.lastCheckTs).toLocaleTimeString('zh-CN', { hour12: false })
-      : '等待首轮巡检';
-    const lastSig = stats?.lastSignalText ? ` · 最近推送：${stats.lastSignalText}` : '';
-    el.tgStatusBar.className = 'tg-status-bar ok';
-    el.tgStatusBar.textContent = `状态：VPS 24h 运行中 · 活跃预警 ${stats?.activeAlerts ?? 0} 条 · 推送列表 ${state.pushList.length} 品种 · 上次巡检 ${lastCheckStr}${lastSig}`;
+      : '就绪';
+    el.tgStatusBar.className = 'tg-footer-status ok';
+    el.tgStatusBar.textContent = `运行中 · 上次巡检 ${lastCheckStr} · 监控 ${state.pushList.length} 品种`;
+    el.tgStatusBar.title = `${el.tgStatusBar.textContent}${stats?.lastSignalText ? ` · 最近推送：${stats.lastSignalText}` : ''}`;
   }
 
   async function loadTelegramConfig(silent = false) {
@@ -6825,11 +6836,17 @@
     };
   }
 
+  let tgSaveBtnTimer = null;
+  let tgTestBtnTimer = null;
+
   async function saveTelegramConfig() {
     const payload = collectTgFormPayload();
-    if (el.tgSaveBtn) el.tgSaveBtn.disabled = true;
+    if (el.tgSaveBtn) {
+      el.tgSaveBtn.disabled = true;
+      el.tgSaveBtn.classList.remove('saved');
+      el.tgSaveBtn.textContent = '保存中...';
+    }
     try {
-      // Immediately persist latest Push List & Alerts to VPS before saving TG config
       savePushListAndSync();
       await fetch('/api/profiles', {
         method: 'POST',
@@ -6845,8 +6862,21 @@
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
       await loadTelegramConfig(true);
-      showToast('✅ Telegram 24h 推送配置与推送列表已同步到 VPS！');
+      const tNow = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      renderTgStatus(data.config, null, `✓ 已保存并同步至 VPS (${tNow})`, 'ok');
+      if (el.tgSaveBtn) {
+        el.tgSaveBtn.classList.add('saved');
+        el.tgSaveBtn.textContent = '✓ 已保存';
+        clearTimeout(tgSaveBtnTimer);
+        tgSaveBtnTimer = setTimeout(() => {
+          el.tgSaveBtn.classList.remove('saved');
+          el.tgSaveBtn.textContent = '保存配置';
+        }, 2200);
+      }
+      showToast('✅ Telegram 推送配置已保存到 VPS');
     } catch (err) {
+      renderTgStatus(null, null, `保存失败：${err.message}`, 'err');
+      if (el.tgSaveBtn) el.tgSaveBtn.textContent = '保存配置';
       showToast(`保存失败：${err.message}`, true);
     } finally {
       if (el.tgSaveBtn) el.tgSaveBtn.disabled = false;
@@ -6868,8 +6898,10 @@
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
       if (el.tgChatIdInput) el.tgChatIdInput.value = data.chatId;
-      showToast(`✅ 已自动识别 Chat ID: ${data.chatId} (${data.label})`);
+      renderTgStatus(null, null, `✓ 已识别 Chat ID：${data.chatId} (${data.label})`, 'ok');
+      showToast(`✅ 已自动识别 Chat ID: ${data.chatId}`);
     } catch (err) {
+      renderTgStatus(null, null, err.message, 'err');
       showToast(err.message, true);
     } finally {
       if (el.tgDetectChatBtn) {
@@ -6883,6 +6915,7 @@
     const payload = collectTgFormPayload();
     if (el.tgTestBtn) {
       el.tgTestBtn.disabled = true;
+      el.tgTestBtn.classList.remove('sent');
       el.tgTestBtn.textContent = '发送中...';
     }
     try {
@@ -6893,14 +6926,23 @@
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      showToast('✈️ 测试消息已发送，请查看你的 Telegram！');
+      renderTgStatus(null, null, '✓ 测试消息已发送，请查看 Telegram', 'ok');
+      if (el.tgTestBtn) {
+        el.tgTestBtn.classList.add('sent');
+        el.tgTestBtn.textContent = '✓ 已发送';
+        clearTimeout(tgTestBtnTimer);
+        tgTestBtnTimer = setTimeout(() => {
+          el.tgTestBtn.classList.remove('sent');
+          el.tgTestBtn.textContent = '发送测试';
+        }, 2200);
+      }
+      showToast('✈️ 测试消息已发送，请查看 Telegram');
     } catch (err) {
+      renderTgStatus(null, null, `发送失败：${err.message}`, 'err');
+      if (el.tgTestBtn) el.tgTestBtn.textContent = '发送测试';
       showToast(`测试发送失败：${err.message}`, true);
     } finally {
-      if (el.tgTestBtn) {
-        el.tgTestBtn.disabled = false;
-        el.tgTestBtn.textContent = '发送测试消息';
-      }
+      if (el.tgTestBtn) el.tgTestBtn.disabled = false;
     }
   }
 

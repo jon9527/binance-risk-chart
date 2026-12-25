@@ -975,18 +975,25 @@
 
   <!-- Price Alerts & 24/7 Telegram Push Manager Modal -->
   <div class="modal-backdrop hidden" id="alertsModalBackdrop">
-    <div class="alerts-modal" role="dialog" aria-label="到价预警与 Telegram 推送">
-      <div class="modal-header">
-        <div class="card-title-row">
-          <span class="modal-title">🔔 到价预警与 24h Telegram 推送</span>
+    <div class="alerts-modal" role="dialog" aria-label="预警与 Telegram 推送">
+      <div class="alerts-modal-head">
+        <div class="alerts-head-top">
+          <div class="seg-group alerts-seg-tabs" id="alertsModalTabs">
+            <button type="button" class="seg-btn active" data-alert-tab="alerts">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
+                <path d="M8 2a4 4 0 00-4 4v2.6L2.7 11h10.6L12 8.6V6a4 4 0 00-4-4zM6.5 13a1.5 1.5 0 003 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>价格预警</span>
+            </button>
+            <button type="button" class="seg-btn" data-alert-tab="telegram">
+              <span class="tg-tab-dot" id="tgTabDot"></span>
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
+                <path d="M14.2 2.4L1.8 7.2l4.1 1.5 1.6 4.4 2.3-2.5 3.4 2.5 1-10.7z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+              </svg>
+              <span>Telegram 推送</span>
+            </button>
+          </div>
           <button class="modal-close-btn" id="alertsModalClose" title="关闭 (ESC)">✕</button>
-        </div>
-        <div class="modal-tabs" id="alertsModalTabs">
-          <button type="button" class="modal-tab active" data-alert-tab="alerts">🔔 价格预警</button>
-          <button type="button" class="modal-tab" data-alert-tab="telegram">
-            <span class="tg-tab-dot" id="tgTabDot"></span>
-            ✈️ Telegram 24h 推送
-          </button>
         </div>
       </div>
 
@@ -1012,95 +1019,132 @@
         </div>
       </div>
 
-      <!-- TAB 2: Telegram 24/7 VPS Push Settings -->
+      <!-- TAB 2: Telegram 24/7 VPS Push Settings (Clean Linear/Apple Sheet Style) -->
       <div class="alerts-tab-pane hidden" id="telegramTabPane">
-        <div class="tg-form-body">
-          <label class="tg-switch-row">
-            <div>
+        <div class="tg-sheet-body">
+          <!-- Master Power Row -->
+          <div class="tg-section tg-master-row">
+            <div class="tg-row-text">
               <div class="tg-switch-head">
-                <strong>开启 VPS 24 小时后台推送</strong>
+                <strong>VPS 24h 后台推送</strong>
                 <span class="tg-live-pill" id="tgModeBadge">已暂停</span>
               </div>
-              <small>电脑关机/关闭网页照常监测，Token 仅加密保存在你自己的 VPS</small>
+              <small>关闭网页或电脑休眠时仍独立运行，密钥仅保存在你自己的 VPS</small>
             </div>
-            <input type="checkbox" id="tgEnabledToggle" />
-          </label>
+            <label class="ui-switch" aria-label="开启 VPS 24h 后台推送">
+              <input type="checkbox" id="tgEnabledToggle" />
+              <span class="ui-switch-track"></span>
+            </label>
+          </div>
 
-          <div class="tg-card-box">
-            <span class="tg-section-label">机器人连接</span>
-            <div class="tg-field-group">
-              <label class="param-field">
-                <span>Bot Token（来自 @BotFather）</span>
-                <input type="password" id="tgTokenInput" placeholder="粘贴 7123456789:AAHxxx...（已保存时留空即保留）" autocomplete="off" />
+          <!-- Bot Credentials Section -->
+          <div class="tg-section">
+            <div class="tg-sec-head">
+              <span class="tg-section-label">机器人凭证</span>
+            </div>
+            <div class="tg-cred-grid">
+              <label class="tg-input-field">
+                <span>Bot Token</span>
+                <input type="password" id="tgTokenInput" placeholder="来自 @BotFather，已保存时留空即不变" autocomplete="off" />
               </label>
-
-              <label class="param-field">
-                <span>Chat ID（你的 Telegram 接收 ID）</span>
+              <label class="tg-input-field">
+                <span>Chat ID</span>
                 <div class="tg-chat-row">
-                  <input type="text" id="tgChatIdInput" placeholder="如 123456789，或给机器人发句 hi 后点右侧获取" autocomplete="off" />
-                  <button type="button" class="tg-sub-btn" id="tgDetectChatBtn" title="读取机器人最近收到的消息自动填入 Chat ID">自动获取</button>
+                  <input type="text" id="tgChatIdInput" placeholder="先发句 hi 后点右侧获取" autocomplete="off" />
+                  <button type="button" class="tg-sub-btn" id="tgDetectChatBtn" title="自动识别最近向机器人发消息的账号 ID">自动获取</button>
                 </div>
               </label>
             </div>
           </div>
 
-          <div class="tg-card-box">
-            <div class="tg-card-head-row">
-              <span class="tg-section-label">推送信号与周期分色模板</span>
-              <span class="tg-dir-legend"><b class="tg-dir-long">🔵 ▲多</b> / <b class="tg-dir-short">🟠 ▼空</b></span>
+          <!-- Signals & Timeframes Section -->
+          <div class="tg-section">
+            <div class="tg-sec-head">
+              <span class="tg-section-label">推送信号与周期分色</span>
+              <span class="tg-dir-legend">
+                <em class="tg-dir-pill long">▲ 做多</em>
+                <em class="tg-dir-pill short">▼ 做空</em>
+              </span>
             </div>
-            <label class="param-check-row">
-              <input type="checkbox" id="tgPriceAlertsToggle" checked />
-              <span>价格预警触发推送（手动预警线 · 每 10 秒监测）</span>
-            </label>
-            <label class="param-check-row">
-              <input type="checkbox" id="tgEmaCrossToggle" checked />
-              <span>EMA21 × EMA200 多空交叉信号（收线确认 · 分周期模板推送）</span>
-            </label>
+
+            <div class="tg-rule-list">
+              <div class="tg-rule-item">
+                <div class="tg-rule-copy">
+                  <span>价格预警触发</span>
+                  <small>手动预警线 · 每 10 秒监测</small>
+                </div>
+                <label class="ui-switch sm">
+                  <input type="checkbox" id="tgPriceAlertsToggle" checked />
+                  <span class="ui-switch-track"></span>
+                </label>
+              </div>
+
+              <div class="tg-rule-item">
+                <div class="tg-rule-copy">
+                  <span>EMA21 × EMA200 多空交叉</span>
+                  <small>已收线确认 · 按下方周期分色推送</small>
+                </div>
+                <label class="ui-switch sm">
+                  <input type="checkbox" id="tgEmaCrossToggle" checked />
+                  <span class="ui-switch-track"></span>
+                </label>
+              </div>
+            </div>
+
             <div class="tg-tf-grid">
-              <label class="tg-tf-card tf-15m" title="⚪️ 简洁银灰短线模板（每30秒巡检）">
+              <label class="tg-tf-card tf-15m" title="银灰短线模板（每30秒巡检）">
                 <input type="checkbox" id="tgTf15m" value="15m" checked />
-                <span class="tg-tf-dot">⚪️</span>
+                <span class="tg-tf-dot"></span>
                 <span class="tg-tf-main"><b>15m</b><small>短线</small></span>
               </label>
-              <label class="tg-tf-card tf-1h" title="🩵 冰蓝分隔线模板">
+              <label class="tg-tf-card tf-1h" title="冰蓝日内模板">
                 <input type="checkbox" id="tgTf1h" value="1h" checked />
-                <span class="tg-tf-dot">🩵</span>
+                <span class="tg-tf-dot"></span>
                 <span class="tg-tf-main"><b>1h</b><small>日内</small></span>
               </label>
-              <label class="tg-tf-card tf-4h" title="🟣 亮紫双框核心波段模板">
+              <label class="tg-tf-card tf-4h" title="亮紫波段模板">
                 <input type="checkbox" id="tgTf4h" value="4h" checked />
-                <span class="tg-tf-dot">🟣</span>
+                <span class="tg-tf-dot"></span>
                 <span class="tg-tf-main"><b>4h</b><small>波段</small></span>
               </label>
-              <label class="tg-tf-card tf-1d" title="🟨 金色星标大趋势方框模板">
+              <label class="tg-tf-card tf-1d" title="金色日线大趋势模板">
                 <input type="checkbox" id="tgTf1d" value="1d" checked />
-                <span class="tg-tf-dot">🟨</span>
-                <span class="tg-tf-main"><b>1d</b><small>趋势</small></span>
+                <span class="tg-tf-dot"></span>
+                <span class="tg-tf-main"><b>1d</b><small>日线</small></span>
               </label>
             </div>
-            <label class="param-check-row">
-              <input type="checkbox" id="tgPreAlertToggle" />
-              <span>附加：● 连续 3 根站稳 / 跌破 EMA200 先行预警（蓝/橙圆点）</span>
-            </label>
+
+            <div class="tg-rule-item subtle">
+              <div class="tg-rule-copy">
+                <span>EMA200 三连 K 先行预警</span>
+                <small>连续 3 根站稳或跌破 EMA200 时提前提醒（可选）</small>
+              </div>
+              <label class="ui-switch sm">
+                <input type="checkbox" id="tgPreAlertToggle" />
+                <span class="ui-switch-track"></span>
+              </label>
+            </div>
           </div>
 
-          <div class="tg-card-box">
-            <div class="tg-card-head-row">
-              <span class="tg-section-label">当前推送列表（<b id="tgPushCountLabel">0</b> 个品种）</span>
+          <!-- Linked Push List Section -->
+          <div class="tg-section tg-section-last">
+            <div class="tg-sec-head">
+              <span class="tg-section-label">监控品种 <em class="tg-cnt-pill" id="tgPushCountLabel">0</em></span>
               <button type="button" class="tg-link-btn" id="tgManagePushListBtn">去自选管理 →</button>
             </div>
             <div class="tg-push-chips" id="tgPushPreviewChips">
-              <span class="tg-push-empty">暂无品种，请在右侧「自选」点击交易对前的 🔔 加入</span>
+              <span class="tg-push-empty">暂无品种，请在右侧「自选」点击交易对前的铃铛加入</span>
             </div>
           </div>
+        </div>
 
-          <div class="tg-actions-row">
+        <!-- Clean Sticky Footer with Instant Visible Feedback + Compact Buttons -->
+        <div class="tg-sheet-footer">
+          <div class="tg-footer-status" id="tgStatusBar">未配置</div>
+          <div class="tg-footer-actions">
+            <button type="button" class="tg-secondary-btn" id="tgTestBtn">发送测试</button>
             <button type="button" class="tg-primary-btn" id="tgSaveBtn">保存配置</button>
-            <button type="button" class="tg-secondary-btn" id="tgTestBtn">发送测试消息</button>
           </div>
-
-          <div class="tg-status-bar" id="tgStatusBar">状态：未配置</div>
         </div>
       </div>
     </div>
