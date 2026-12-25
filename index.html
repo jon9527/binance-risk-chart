@@ -137,13 +137,18 @@
                 <button class="param-reset-btn" id="vwapResetBtn" type="button">重置</button>
               </div>
               <label class="param-field">
-                <span>锚定重置周期</span>
+                <span>计算模式 / 重置周期</span>
                 <select id="vwapAnchorSelect">
-                  <option value="auto">自动（日内按日 / 日线按月）</option>
+                  <option value="auto">自动锚定（日内按日 / 日线按月）</option>
+                  <option value="rolling">滚动平滑 (Rolling · 无跳空)</option>
                   <option value="D">按日重置 (Session D)</option>
                   <option value="W">按周重置 (Weekly W)</option>
                   <option value="M">按月重置 (Monthly M)</option>
                 </select>
+              </label>
+              <label class="param-field hidden" id="vwapPeriodField">
+                <span>滚动周期 (根数 N)</span>
+                <input type="number" id="vwapPeriodInput" value="20" min="2" max="500" step="1" />
               </label>
               <label class="param-check-row">
                 <input type="checkbox" id="vwapBand1Toggle" />

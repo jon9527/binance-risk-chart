@@ -150,7 +150,7 @@
     showBoll: Boolean(saved.showBoll),
     bollParams: saved.bollParams || { period: 20, mult: 2 },
     showVwap: Boolean(saved.showVwap),
-    vwapParams: saved.vwapParams || { anchor: 'auto', band1: false, band2: false },
+    vwapParams: saved.vwapParams || { anchor: 'auto', period: 20, band1: false, band2: false },
     usPrePost: Boolean(saved.usPrePost),
     showObv: Boolean(saved.showObv),
     showRsi: Boolean(saved.showRsi),
@@ -691,6 +691,8 @@
     vwapCfgBtn: document.getElementById('vwapCfgBtn'),
     vwapParamMenu: document.getElementById('vwapParamMenu'),
     vwapAnchorSelect: document.getElementById('vwapAnchorSelect'),
+    vwapPeriodField: document.getElementById('vwapPeriodField'),
+    vwapPeriodInput: document.getElementById('vwapPeriodInput'),
     vwapBand1Toggle: document.getElementById('vwapBand1Toggle'),
     vwapBand2Toggle: document.getElementById('vwapBand2Toggle'),
     vwapResetBtn: document.getElementById('vwapResetBtn'),
@@ -1282,14 +1284,52 @@
 
   function computeVWAP(candles, params, market, interval) {
     const n = candles.length;
-    const anchor = getEffectiveVwapAnchor(params, interval);
+    const rawAnchor = params?.anchor || 'auto';
     const line = new Array(n).fill(null);
     const up1 = new Array(n).fill(null);
     const dn1 = new Array(n).fill(null);
     const up2 = new Array(n).fill(null);
     const dn2 = new Array(n).fill(null);
-    const resets = new Set();
 
+    if (rawAnchor === 'rolling') {
+      const p = Math.max(2, Math.min(500, Math.round(Number(params?.period) || 20)));
+      let sumPV = 0;
+      let sumV = 0;
+      let sumP2V = 0;
+      const pvArr = new Array(n);
+      const vArr = new Array(n);
+      const p2vArr = new Array(n);
+
+      for (let i = 0; i < n; i++) {
+        const c = candles[i];
+        const tp = (c.high + c.low + c.close) / 3;
+        const v = Math.max(0, Number(c.volume) || 0);
+        const pv = tp * v;
+        const p2v = tp * tp * v;
+        pvArr[i] = pv;
+        vArr[i] = v;
+        p2vArr[i] = p2v;
+        sumPV += pv;
+        sumV += v;
+        sumP2V += p2v;
+        if (i >= p) {
+          sumPV -= pvArr[i - p];
+          sumV -= vArr[i - p];
+          sumP2V -= p2vArr[i - p];
+        }
+        const vw = sumV > 0 ? sumPV / sumV : tp;
+        const variance = sumV > 0 ? Math.max(0, sumP2V / sumV - vw * vw) : 0;
+        const sd = Math.sqrt(variance);
+        line[i] = vw;
+        up1[i] = vw + sd;
+        dn1[i] = Math.max(1e-9, vw - sd);
+        up2[i] = vw + 2 * sd;
+        dn2[i] = Math.max(1e-9, vw - 2 * sd);
+      }
+      return { line, up1, dn1, up2, dn2, anchorLabel: `R${p}` };
+    }
+
+    const anchor = getEffectiveVwapAnchor(params, interval);
     let prevKey = null;
     let cumPV = 0;
     let cumV = 0;
@@ -1299,7 +1339,6 @@
       const c = candles[i];
       const key = getVwapBucketKey(c.time, anchor, market);
       if (key !== prevKey) {
-        if (prevKey !== null) resets.add(i);
         prevKey = key;
         cumPV = 0;
         cumV = 0;
@@ -1320,7 +1359,7 @@
       up2[i] = vw + 2 * sd;
       dn2[i] = Math.max(1e-9, vw - 2 * sd);
     }
-    return { line, up1, dn1, up2, dn2, resets, anchorLabel: anchor };
+    return { line, up1, dn1, up2, dn2, anchorLabel: anchor };
   }
 
   let oiFetchReqId = 0;
@@ -3276,7 +3315,6 @@
           started = false;
           continue;
         }
-        if (vw.resets && vw.resets.has(i)) started = false;
         const x = idxToX(i, plotW);
         const y = priceToY(val, plotH);
         if (!started) {
@@ -5892,6 +5930,8 @@
     if (el.bollMultInput) el.bollMultInput.value = state.bollParams?.mult || 2;
     if (el.vwapToggle) el.vwapToggle.checked = state.showVwap;
     if (el.vwapAnchorSelect) el.vwapAnchorSelect.value = state.vwapParams?.anchor || 'auto';
+    if (el.vwapPeriodInput) el.vwapPeriodInput.value = state.vwapParams?.period || 20;
+    if (el.vwapPeriodField) el.vwapPeriodField.classList.toggle('hidden', (state.vwapParams?.anchor || 'auto') !== 'rolling');
     if (el.vwapBand1Toggle) el.vwapBand1Toggle.checked = Boolean(state.vwapParams?.band1);
     if (el.vwapBand2Toggle) el.vwapBand2Toggle.checked = Boolean(state.vwapParams?.band2);
     if (el.oiWrap) el.oiWrap.classList.toggle('hidden', state.market !== 'futures');
@@ -7604,11 +7644,15 @@
   }
   const onVwapParamChange = () => {
     const anchor = el.vwapAnchorSelect ? el.vwapAnchorSelect.value : 'auto';
+    const validAnchor = ['auto', 'rolling', 'D', 'W', 'M'].includes(anchor) ? anchor : 'auto';
+    const period = Math.max(2, Math.min(500, Math.round(Number(el.vwapPeriodInput?.value) || 20)));
     state.vwapParams = {
-      anchor: ['auto', 'D', 'W', 'M'].includes(anchor) ? anchor : 'auto',
+      anchor: validAnchor,
+      period,
       band1: Boolean(el.vwapBand1Toggle && el.vwapBand1Toggle.checked),
       band2: Boolean(el.vwapBand2Toggle && el.vwapBand2Toggle.checked),
     };
+    if (el.vwapPeriodField) el.vwapPeriodField.classList.toggle('hidden', validAnchor !== 'rolling');
     if (!state.showVwap && el.vwapToggle) {
       state.showVwap = true;
       el.vwapToggle.checked = true;
@@ -7619,17 +7663,18 @@
     render();
   };
   if (el.vwapAnchorSelect) el.vwapAnchorSelect.addEventListener('change', onVwapParamChange);
+  if (el.vwapPeriodInput) el.vwapPeriodInput.addEventListener('input', onVwapParamChange);
   if (el.vwapBand1Toggle) el.vwapBand1Toggle.addEventListener('change', onVwapParamChange);
   if (el.vwapBand2Toggle) el.vwapBand2Toggle.addEventListener('change', onVwapParamChange);
   if (el.vwapResetBtn) {
     el.vwapResetBtn.addEventListener('click', () => {
-      state.vwapParams = { anchor: 'auto', band1: false, band2: false };
+      state.vwapParams = { anchor: 'auto', period: 20, band1: false, band2: false };
       syncInputsFromState();
       state.vwap = computeVWAP(state.candles, state.vwapParams, state.market, state.interval);
       persistPrefs();
       updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
       render();
-      showToast('VWAP 参数已重置为默认（自动周期）');
+      showToast('VWAP 参数已重置为默认');
     });
   }
 
