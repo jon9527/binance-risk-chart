@@ -725,6 +725,35 @@ def search_us_symbols(query):
     return out
 
 
+def is_compatible_backfill(older_bars, primary_bars, interval):
+    """
+    Guard against ticker reuse (e.g., old delisted crypto Spot ANTUSDT ~$7 in 2024
+    vs newly listed TradFi Futures ANTUSDT ~$97 in 2026).
+    Backfill is only valid if its tail is contiguous in time AND price with primary's head.
+    """
+    if not older_bars or not primary_bars:
+        return False
+    cutoff = primary_bars[0][0]
+    prefix = [b for b in older_bars if b[0] < cutoff]
+    if not prefix:
+        return False
+    last_old = prefix[-1]
+    first_prim = primary_bars[0]
+    iv_ms = INTERVAL_MS.get(interval, 3600_000)
+    gap_ms = first_prim[0] - last_old[0]
+    max_gap_ms = max(iv_ms * 5, 14 * 86400_000)
+    if gap_ms > max_gap_ms:
+        return False
+    old_close = float(last_old[4] or 0)
+    prim_open = float(first_prim[1] or 0)
+    if old_close <= 0 or prim_open <= 0:
+        return False
+    ratio = old_close / prim_open
+    if ratio < 0.45 or ratio > 2.25:
+        return False
+    return True
+
+
 def stitch_bars(older_bars, primary_bars):
     """Stitch older bars strictly before primary_bars[0], sorted & deduplicated."""
     if not older_bars:
@@ -785,7 +814,7 @@ def build_full_history(market, symbol, interval):
             )
             if spot_bars:
                 save_disk_cache(spot_cache_key, spot_bars)
-        if spot_bars:
+        if spot_bars and is_compatible_backfill(spot_bars, primary, interval):
             primary = stitch_bars(spot_bars, primary)
             sources.insert(0, f'Binance Spot {spot_sym}')
 

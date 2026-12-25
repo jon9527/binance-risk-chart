@@ -2147,7 +2147,7 @@
     el.historyLoader.classList.remove('hidden');
     try {
       const oldestTime = state.candles[0].time;
-      const older = await feed.fetchOlderKlines(state.market, state.symbol, state.interval, oldestTime - 1, 400);
+      const older = await feed.fetchOlderKlines(state.market, state.symbol, state.interval, oldestTime - 1, 400, state.candles[0]);
       if (!older.length) {
         state.noMoreHistory = true;
       } else {

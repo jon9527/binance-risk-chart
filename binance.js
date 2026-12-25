@@ -528,7 +528,7 @@
       };
     }
 
-    async fetchOlderKlines(market, symbol, interval, endTimeMs, limit = 400) {
+    async fetchOlderKlines(market, symbol, interval, endTimeMs, limit = 400, refFirstCandle = null) {
       if (market === 'us') {
         // US full history is loaded in full on initial /api/history call (IPO-to-present daily / 2y hourly / 60d intraday)
         return [];
@@ -540,13 +540,29 @@
         return parseKlines(raw);
       }
       // If futures hit its listing date, seamlessly continue loading older candles from Binance Spot
+      // ONLY if the Spot history is contiguous in time & price (prevents ticker-reuse mismatches like ANTUSDT)
       if (market === 'futures') {
         const spotSym = symbol === 'XAUUSDT' || symbol === 'XAUTUSDT' ? 'PAXGUSDT' : symbol;
         const spotQuery = `api/v3/klines?symbol=${encodeURIComponent(spotSym)}&interval=${encodeURIComponent(interval)}&endTime=${Math.floor(endTimeMs)}&limit=${limit}`;
         try {
           const spotRaw = await fetchMarketEndpoint('spot', spotQuery, 8000);
           if (Array.isArray(spotRaw) && spotRaw.length > 0) {
-            return parseKlines(spotRaw);
+            const spotBars = parseKlines(spotRaw).filter((b) => b.time <= endTimeMs);
+            if (spotBars.length > 0) {
+              const lastSpot = spotBars[spotBars.length - 1];
+              const refTime = refFirstCandle && Number.isFinite(refFirstCandle.time) ? refFirstCandle.time : endTimeMs + 1;
+              const maxGapMs = Math.max(intervalToMs(interval) * 5, 14 * 86400_000);
+              if (refTime - lastSpot.time > maxGapMs) {
+                return [];
+              }
+              if (refFirstCandle && refFirstCandle.open > 0 && lastSpot.close > 0) {
+                const ratio = lastSpot.close / refFirstCandle.open;
+                if (ratio < 0.45 || ratio > 2.25) {
+                  return [];
+                }
+              }
+              return spotBars;
+            }
           }
         } catch (_) {}
       }
