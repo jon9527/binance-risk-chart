@@ -972,23 +972,100 @@
     </div>
   </div>
 
-  <!-- Price Alerts Manager Modal -->
+  <!-- Price Alerts & 24/7 Telegram Push Manager Modal -->
   <div class="modal-backdrop hidden" id="alertsModalBackdrop">
-    <div class="alerts-modal" role="dialog" aria-label="到价预警管理">
+    <div class="alerts-modal" role="dialog" aria-label="到价预警与 Telegram 推送">
       <div class="modal-header">
         <div class="card-title-row">
-          <span class="modal-title">🔔 到价预警（45ms 实时监测 · 声音 + 桌面通知）</span>
+          <span class="modal-title">🔔 到价预警与 24h Telegram 推送</span>
           <button class="modal-close-btn" id="alertsModalClose" title="关闭 (ESC)">✕</button>
         </div>
-        <div class="alert-quick-add">
-          <input type="number" id="alertPriceInput" step="any" placeholder="输入目标预警价位..." />
-          <button class="mini-btn" id="addAlertPriceBtn">+ 添加预警</button>
-          <button class="mini-btn" id="addEntryAlertBtn" title="一键对当前开仓价设预警">预警Entry</button>
-          <button class="mini-btn" id="add2RAlertBtn" title="一键对当前 +2R 加仓价设预警">预警+2R</button>
+        <div class="modal-tabs" id="alertsModalTabs">
+          <button type="button" class="modal-tab active" data-alert-tab="alerts">🔔 价格预警</button>
+          <button type="button" class="modal-tab" data-alert-tab="telegram">
+            <span class="tg-tab-dot" id="tgTabDot"></span>
+            ✈️ Telegram 24h 推送
+          </button>
         </div>
       </div>
-      <div class="alerts-list" id="alertsListContainer">
-        <div class="symbol-list-empty">当前币种暂无到价预警，可点左侧 🔔 在图表直接放线</div>
+
+      <!-- TAB 1: Price Alerts List & Quick Add -->
+      <div class="alerts-tab-pane" id="alertsTabPane">
+        <div class="alerts-pane-top">
+          <div class="alert-quick-add">
+            <input type="number" id="alertPriceInput" step="any" placeholder="输入目标预警价位..." />
+            <button class="mini-btn" id="addAlertPriceBtn">+ 添加</button>
+            <button class="mini-btn" id="addEntryAlertBtn" title="一键对当前开仓价设预警">Entry</button>
+            <button class="mini-btn" id="add2RAlertBtn" title="一键对当前 +2R 加仓价设预警">+2R</button>
+          </div>
+          <div class="alerts-scope-row">
+            <span class="alerts-scope-hint">自动同步到 VPS 24h 后台监测</span>
+            <div class="seg-group" id="alertsScopeGroup">
+              <button type="button" class="seg-btn active" data-scope="current">当前品种</button>
+              <button type="button" class="seg-btn" data-scope="all">全部品种</button>
+            </div>
+          </div>
+        </div>
+        <div class="alerts-list" id="alertsListContainer">
+          <div class="symbol-list-empty">当前币种暂无到价预警，可点左侧 🔔 在图表直接放线</div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Telegram 24/7 VPS Push Settings -->
+      <div class="alerts-tab-pane hidden" id="telegramTabPane">
+        <div class="tg-form-body">
+          <label class="tg-switch-row">
+            <div>
+              <strong>开启 VPS 24 小时后台推送</strong>
+              <small>电脑关机/关闭网页照常监测，配置仅保存在你自己的 VPS</small>
+            </div>
+            <input type="checkbox" id="tgEnabledToggle" />
+          </label>
+
+          <div class="tg-field-group">
+            <label class="param-field">
+              <span>Bot Token（来自 @BotFather）</span>
+              <input type="password" id="tgTokenInput" placeholder="粘贴 7123456789:AAHxxx...（已保存时留空即保留）" autocomplete="off" />
+            </label>
+
+            <label class="param-field">
+              <span>Chat ID（你的 Telegram 接收 ID）</span>
+              <div class="tg-chat-row">
+                <input type="text" id="tgChatIdInput" placeholder="如 123456789，或先给机器人发句 hi 后点右侧获取" autocomplete="off" />
+                <button type="button" class="tg-sub-btn" id="tgDetectChatBtn" title="读取机器人最近收到的消息自动填入 Chat ID">自动获取</button>
+              </div>
+            </label>
+          </div>
+
+          <div class="tg-rules-box">
+            <span class="tg-section-label">推送规则</span>
+            <label class="param-check-row">
+              <input type="checkbox" id="tgPriceAlertsToggle" checked />
+              <span>价格预警触发推送（手动预警线 · 每 10 秒监测）</span>
+            </label>
+            <label class="param-check-row">
+              <input type="checkbox" id="tgEmaCrossToggle" checked />
+              <span>EMA21 × EMA200 均线交叉多空信号（监控自选全部品种 · 收线确认防假突破）</span>
+            </label>
+            <div class="tg-tf-row">
+              <span class="tg-tf-label">交叉监控周期：</span>
+              <label class="tg-tf-chip"><input type="checkbox" id="tgTf1h" value="1h" /><span>1h</span></label>
+              <label class="tg-tf-chip"><input type="checkbox" id="tgTf4h" value="4h" checked /><span>4h</span></label>
+              <label class="tg-tf-chip"><input type="checkbox" id="tgTf1d" value="1d" checked /><span>1d</span></label>
+            </div>
+            <label class="param-check-row">
+              <input type="checkbox" id="tgPreAlertToggle" />
+              <span>附加：连续 3 根站稳 / 跌破 EMA200 先行预警（可选）</span>
+            </label>
+          </div>
+
+          <div class="tg-actions-row">
+            <button type="button" class="tg-primary-btn" id="tgSaveBtn">保存配置</button>
+            <button type="button" class="tg-secondary-btn" id="tgTestBtn">发送测试消息</button>
+          </div>
+
+          <div class="tg-status-bar" id="tgStatusBar">状态：未配置</div>
+        </div>
       </div>
     </div>
   </div>

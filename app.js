@@ -920,11 +920,29 @@
 
     alertsModalBackdrop: document.getElementById('alertsModalBackdrop'),
     alertsModalClose: document.getElementById('alertsModalClose'),
+    alertsModalTabs: document.getElementById('alertsModalTabs'),
+    tgTabDot: document.getElementById('tgTabDot'),
+    alertsTabPane: document.getElementById('alertsTabPane'),
+    telegramTabPane: document.getElementById('telegramTabPane'),
+    alertsScopeGroup: document.getElementById('alertsScopeGroup'),
     alertPriceInput: document.getElementById('alertPriceInput'),
     addAlertPriceBtn: document.getElementById('addAlertPriceBtn'),
     addEntryAlertBtn: document.getElementById('addEntryAlertBtn'),
     add2RAlertBtn: document.getElementById('add2RAlertBtn'),
     alertsListContainer: document.getElementById('alertsListContainer'),
+    tgEnabledToggle: document.getElementById('tgEnabledToggle'),
+    tgTokenInput: document.getElementById('tgTokenInput'),
+    tgChatIdInput: document.getElementById('tgChatIdInput'),
+    tgDetectChatBtn: document.getElementById('tgDetectChatBtn'),
+    tgPriceAlertsToggle: document.getElementById('tgPriceAlertsToggle'),
+    tgEmaCrossToggle: document.getElementById('tgEmaCrossToggle'),
+    tgTf1h: document.getElementById('tgTf1h'),
+    tgTf4h: document.getElementById('tgTf4h'),
+    tgTf1d: document.getElementById('tgTf1d'),
+    tgPreAlertToggle: document.getElementById('tgPreAlertToggle'),
+    tgSaveBtn: document.getElementById('tgSaveBtn'),
+    tgTestBtn: document.getElementById('tgTestBtn'),
+    tgStatusBar: document.getElementById('tgStatusBar'),
   };
 
   // ---------------- Formatting Helpers ----------------
@@ -4820,6 +4838,7 @@
       e.preventDefault();
       state.alerts = state.alerts.filter((item) => item.id !== al.id);
       persistPrefs();
+      syncAlertsToVps();
       updateAlertBadge();
       showToast('已删除该到价预警线');
       render();
@@ -4975,6 +4994,7 @@
       d.alertObj.dir = nextP >= curLast ? 'above' : 'below';
       d.alertObj.triggered = false;
       persistPrefs();
+      syncAlertsToVps();
       render();
       return;
     }
@@ -6417,6 +6437,61 @@
     } catch (_) {}
   }
 
+  let alertsSyncTimer = null;
+  let alertsViewScope = 'current'; // 'current' | 'all'
+
+  function syncAlertsToVps() {
+    if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+    clearTimeout(alertsSyncTimer);
+    alertsSyncTimer = setTimeout(() => {
+      fetch('/api/alerts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: state.alerts }),
+      }).catch(() => {});
+    }, 200);
+  }
+
+  async function pullAlertsFromVps() {
+    if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+    try {
+      const res = await fetch('/api/alerts');
+      if (!res.ok) return;
+      const data = await res.json();
+      const remote = Array.isArray(data?.items) ? data.items : null;
+      if (!remote) return;
+      if (remote.length === 0 && state.alerts.length > 0) {
+        // First migration: push existing local alerts up to VPS
+        syncAlertsToVps();
+        return;
+      }
+      // Merge: VPS is authoritative for triggered state when browser was closed
+      const map = new Map();
+      state.alerts.forEach((a) => map.set(a.id, a));
+      remote.forEach((r) => {
+        const prev = map.get(r.id);
+        if (!prev || r.triggered) {
+          map.set(r.id, r);
+        }
+      });
+      // Keep remote deletions if remote already had entries
+      const remoteIds = new Set(remote.map((r) => r.id));
+      state.alerts = remote.map((r) => {
+        const local = map.get(r.id);
+        return local && local.triggered && !r.triggered ? local : r;
+      });
+      if (state.alerts.some((a) => a.triggered && !remote.find((r) => r.id === a.id && r.triggered))) {
+        syncAlertsToVps();
+      }
+      if (remoteIds.size >= 0) {
+        persistPrefs(false);
+        updateAlertBadge();
+        if (!el.alertsModalBackdrop.classList.contains('hidden')) renderAlertsList();
+        render();
+      }
+    } catch (_) {}
+  }
+
   function addPriceAlert(price, note = '') {
     if (!Number.isFinite(price) || price <= 0) return;
     if ('Notification' in window && Notification.permission === 'default') {
@@ -6434,6 +6509,7 @@
       note,
     });
     persistPrefs();
+    syncAlertsToVps();
     updateAlertBadge();
     showToast(`🔔 已设预警：${state.symbol} ${dir === 'above' ? '涨破' : '跌破'} ${fmtPrice(price)}`);
     render();
@@ -6462,6 +6538,7 @@
     }
     if (changed) {
       persistPrefs();
+      syncAlertsToVps();
       updateAlertBadge();
       if (!el.alertsModalBackdrop.classList.contains('hidden')) renderAlertsList();
       scheduleRender();
@@ -6469,27 +6546,40 @@
   }
 
   function renderAlertsList() {
-    const list = getActiveSymbolAlerts();
+    const list = alertsViewScope === 'all' ? state.alerts : getActiveSymbolAlerts();
     if (!list.length) {
-      el.alertsListContainer.innerHTML =
-        '<div class="symbol-list-empty">当前币种暂无到价预警，可在上方输入价位或点左侧 🔔 在图表放线</div>';
+      el.alertsListContainer.innerHTML = alertsViewScope === 'all'
+        ? '<div class="symbol-list-empty">暂无任何到价预警，可在上方输入价位或点左侧 🔔 在图表放线</div>'
+        : '<div class="symbol-list-empty">当前品种暂无到价预警，可在上方输入价位或点左侧 🔔 在图表放线</div>';
       return;
     }
     const frag = document.createDocumentFragment();
     list.forEach((al) => {
       const row = document.createElement('div');
       row.className = `alert-row ${al.triggered ? 'triggered' : ''}`;
+      const symTag = alertsViewScope === 'all'
+        ? `<span class="wl-mkt-tag ${al.market}" style="margin-right:6px">${getMarketDisplayLabel(al.market)}</span><strong style="margin-right:6px;cursor:pointer" data-jump="1" title="点击切换到该品种">${getTabDisplayLabel(al.symbol)}</strong>`
+        : '';
       row.innerHTML = `
-        <div>
+        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:2px">
+          ${symTag}
           <strong>${al.dir === 'above' ? '↗ 涨破' : '↘ 跌破'} ${fmtPrice(al.price)}</strong>
           ${al.note ? `<span style="color:#94a3b8;margin-left:6px;font-size:11px">${al.note}</span>` : ''}
           ${al.triggered ? '<span style="color:#0ecb81;margin-left:6px;font-size:11px">✓ 已触发</span>' : ''}
         </div>
         <button class="j-btn" data-del="${al.id}">删除</button>
       `;
+      const jumpEl = row.querySelector('[data-jump]');
+      if (jumpEl) {
+        jumpEl.addEventListener('click', () => {
+          switchMarketAndSymbol(al.market, al.symbol);
+          el.alertsModalBackdrop.classList.add('hidden');
+        });
+      }
       row.querySelector('[data-del]').addEventListener('click', () => {
         state.alerts = state.alerts.filter((x) => x.id !== al.id);
         persistPrefs();
+        syncAlertsToVps();
         updateAlertBadge();
         renderAlertsList();
         render();
@@ -6498,6 +6588,152 @@
     });
     el.alertsListContainer.innerHTML = '';
     el.alertsListContainer.appendChild(frag);
+  }
+
+  function renderTgStatus(cfg, stats) {
+    if (el.tgTabDot) {
+      el.tgTabDot.classList.toggle('active', Boolean(cfg && cfg.enabled && cfg.hasToken && cfg.chatId));
+    }
+    if (!el.tgStatusBar) return;
+    if (!cfg || !cfg.hasToken || !cfg.chatId) {
+      el.tgStatusBar.className = 'tg-status-bar';
+      el.tgStatusBar.textContent = '状态：未配置（填入 Bot Token 与 Chat ID 后保存即可开启 24h VPS 推送）';
+      return;
+    }
+    if (!cfg.enabled) {
+      el.tgStatusBar.className = 'tg-status-bar';
+      el.tgStatusBar.textContent = `状态：已保存配置（已暂停）· 活跃预警 ${stats?.activeAlerts ?? 0} 条 · 自选 ${stats?.watchlistCount ?? 0} 品种`;
+      return;
+    }
+    if (stats?.lastError) {
+      el.tgStatusBar.className = 'tg-status-bar err';
+      el.tgStatusBar.textContent = `状态：推送异常（${stats.lastError}）`;
+      return;
+    }
+    const lastCheckStr = stats?.lastCheckTs
+      ? new Date(stats.lastCheckTs).toLocaleTimeString('zh-CN', { hour12: false })
+      : '等待首轮巡检';
+    const lastSig = stats?.lastSignalText ? ` · 最近推送：${stats.lastSignalText}` : '';
+    el.tgStatusBar.className = 'tg-status-bar ok';
+    el.tgStatusBar.textContent = `状态：VPS 24h 运行中 · 活跃预警 ${stats?.activeAlerts ?? 0} 条 · 监控自选 ${stats?.watchlistCount ?? 0} 品种 · 上次巡检 ${lastCheckStr}${lastSig}`;
+  }
+
+  async function loadTelegramConfig(silent = false) {
+    if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
+    try {
+      const res = await fetch('/api/telegram/config');
+      if (!res.ok) return;
+      const data = await res.json();
+      const cfg = data?.config;
+      const stats = data?.stats;
+      if (!cfg) return;
+      if (el.tgEnabledToggle) el.tgEnabledToggle.checked = Boolean(cfg.enabled);
+      if (el.tgTokenInput) {
+        el.tgTokenInput.value = '';
+        el.tgTokenInput.placeholder = cfg.hasToken
+          ? `已保存 (${cfg.maskedToken})，留空即保持不变`
+          : '粘贴 7123456789:AAHxxx...（来自 @BotFather）';
+      }
+      if (el.tgChatIdInput) el.tgChatIdInput.value = cfg.chatId || '';
+      if (el.tgPriceAlertsToggle) el.tgPriceAlertsToggle.checked = Boolean(cfg.priceAlerts);
+      if (el.tgEmaCrossToggle) el.tgEmaCrossToggle.checked = Boolean(cfg.emaCross);
+      if (el.tgPreAlertToggle) el.tgPreAlertToggle.checked = Boolean(cfg.includePreAlert);
+      const tfs = Array.isArray(cfg.emaTimeframes) ? cfg.emaTimeframes : ['4h', '1d'];
+      if (el.tgTf1h) el.tgTf1h.checked = tfs.includes('1h');
+      if (el.tgTf4h) el.tgTf4h.checked = tfs.includes('4h');
+      if (el.tgTf1d) el.tgTf1d.checked = tfs.includes('1d');
+      renderTgStatus(cfg, stats);
+    } catch (err) {
+      if (!silent) showToast(`读取 Telegram 配置失败: ${err.message}`, true);
+    }
+  }
+
+  function collectTgFormPayload() {
+    const tfs = [];
+    if (el.tgTf1h && el.tgTf1h.checked) tfs.push('1h');
+    if (el.tgTf4h && el.tgTf4h.checked) tfs.push('4h');
+    if (el.tgTf1d && el.tgTf1d.checked) tfs.push('1d');
+    return {
+      enabled: Boolean(el.tgEnabledToggle && el.tgEnabledToggle.checked),
+      botToken: (el.tgTokenInput?.value || '').trim(),
+      chatId: (el.tgChatIdInput?.value || '').trim(),
+      priceAlerts: Boolean(el.tgPriceAlertsToggle && el.tgPriceAlertsToggle.checked),
+      emaCross: Boolean(el.tgEmaCrossToggle && el.tgEmaCrossToggle.checked),
+      emaTimeframes: tfs.length ? tfs : ['4h', '1d'],
+      includePreAlert: Boolean(el.tgPreAlertToggle && el.tgPreAlertToggle.checked),
+    };
+  }
+
+  async function saveTelegramConfig() {
+    const payload = collectTgFormPayload();
+    if (el.tgSaveBtn) el.tgSaveBtn.disabled = true;
+    try {
+      const res = await fetch('/api/telegram/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      syncAlertsToVps();
+      await loadTelegramConfig(true);
+      showToast('✅ Telegram 24h 推送配置已保存到 VPS！');
+    } catch (err) {
+      showToast(`保存失败：${err.message}`, true);
+    } finally {
+      if (el.tgSaveBtn) el.tgSaveBtn.disabled = false;
+    }
+  }
+
+  async function detectTelegramChatId() {
+    const tok = (el.tgTokenInput?.value || '').trim();
+    if (el.tgDetectChatBtn) {
+      el.tgDetectChatBtn.disabled = true;
+      el.tgDetectChatBtn.textContent = '获取中...';
+    }
+    try {
+      const res = await fetch('/api/telegram/detect-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ botToken: tok }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (el.tgChatIdInput) el.tgChatIdInput.value = data.chatId;
+      showToast(`✅ 已自动识别 Chat ID: ${data.chatId} (${data.label})`);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      if (el.tgDetectChatBtn) {
+        el.tgDetectChatBtn.disabled = false;
+        el.tgDetectChatBtn.textContent = '自动获取';
+      }
+    }
+  }
+
+  async function sendTelegramTestMsg() {
+    const payload = collectTgFormPayload();
+    if (el.tgTestBtn) {
+      el.tgTestBtn.disabled = true;
+      el.tgTestBtn.textContent = '发送中...';
+    }
+    try {
+      const res = await fetch('/api/telegram/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ botToken: payload.botToken, chatId: payload.chatId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      showToast('✈️ 测试消息已发送，请查看你的 Telegram！');
+    } catch (err) {
+      showToast(`测试发送失败：${err.message}`, true);
+    } finally {
+      if (el.tgTestBtn) {
+        el.tgTestBtn.disabled = false;
+        el.tgTestBtn.textContent = '发送测试消息';
+      }
+    }
   }
 
   // ---------------- MTF Trend Status Strip + PDH/PDL ----------------
@@ -6961,7 +7197,10 @@
           if (p.showOi !== undefined) state.showOi = Boolean(p.showOi);
           if (p.obvParams) state.obvParams = p.obvParams;
           if (p.rsiParams) state.rsiParams = p.rsiParams;
-          if (Array.isArray(p.alerts)) state.alerts = p.alerts;
+          if (Array.isArray(p.alerts)) {
+            state.alerts = p.alerts;
+            syncAlertsToVps();
+          }
         }
         applySymbolProfileSettings(state.market, state.symbol);
         if (state.candles.length) {
@@ -7883,11 +8122,36 @@
     if (state.drawMode === 'alert') showToast('🔔 点击图表任意价位放置到价预警线（到价自动响铃+弹窗）');
   });
 
-  // Alerts Modal Events
+  // Alerts & Telegram Modal Events
   el.alertListBtn.addEventListener('click', () => {
     el.alertsModalBackdrop.classList.remove('hidden');
+    pullAlertsFromVps();
     renderAlertsList();
+    loadTelegramConfig(true);
   });
+  if (el.alertsModalTabs) {
+    el.alertsModalTabs.addEventListener('click', (e) => {
+      const tab = e.target.closest('button[data-alert-tab]');
+      if (!tab) return;
+      const which = tab.dataset.alertTab;
+      el.alertsModalTabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === tab));
+      if (el.alertsTabPane) el.alertsTabPane.classList.toggle('hidden', which !== 'alerts');
+      if (el.telegramTabPane) el.telegramTabPane.classList.toggle('hidden', which !== 'telegram');
+      if (which === 'telegram') loadTelegramConfig(true);
+    });
+  }
+  if (el.alertsScopeGroup) {
+    el.alertsScopeGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-scope]');
+      if (!btn) return;
+      alertsViewScope = btn.dataset.scope === 'all' ? 'all' : 'current';
+      el.alertsScopeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+      renderAlertsList();
+    });
+  }
+  if (el.tgDetectChatBtn) el.tgDetectChatBtn.addEventListener('click', detectTelegramChatId);
+  if (el.tgSaveBtn) el.tgSaveBtn.addEventListener('click', saveTelegramConfig);
+  if (el.tgTestBtn) el.tgTestBtn.addEventListener('click', sendTelegramTestMsg);
   el.alertsModalClose.addEventListener('click', () => el.alertsModalBackdrop.classList.add('hidden'));
   el.alertsModalBackdrop.addEventListener('click', (e) => {
     if (e.target === el.alertsModalBackdrop) el.alertsModalBackdrop.classList.add('hidden');
@@ -8382,4 +8646,6 @@
   syncInputsFromState();
   loadMarket();
   pullProfilesFromVps();
+  pullAlertsFromVps();
+  loadTelegramConfig(true);
 })();

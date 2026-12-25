@@ -10,7 +10,9 @@ Binance RiskChart Pro Server v3
   * All other Binance Futures: auto-backfills pre-futures history from Binance Spot seamlessly!
 """
 import argparse
+import datetime
 import gzip
+import html
 import json
 import mimetypes
 import os
@@ -26,9 +28,21 @@ DATA_DIR = os.environ.get('DATA_DIR') or ROOT_DIR
 CACHE_DIR = os.path.join(DATA_DIR, 'cache')
 JOURNAL_FILE = os.path.join(DATA_DIR, 'journal.json')
 PROFILES_FILE = os.path.join(DATA_DIR, 'profiles.json')
+ALERTS_FILE = os.path.join(DATA_DIR, 'alerts.json')
+TG_CONFIG_FILE = os.path.join(DATA_DIR, 'telegram.json')
+TG_STATE_FILE = os.path.join(DATA_DIR, 'tg_state.json')
 os.makedirs(CACHE_DIR, exist_ok=True)
 _journal_lock = threading.Lock()
 _profiles_lock = threading.Lock()
+_alerts_lock = threading.Lock()
+_tg_lock = threading.Lock()
+_tg_wakeup = threading.Event()
+_tg_runtime = {
+    'lastCheckTs': 0,
+    'lastEmaScanTs': 0,
+    'lastSignalText': '',
+    'lastError': '',
+}
 
 ALLOWED_PREFIXES = {
     '/api/binance/futures/': [
@@ -894,6 +908,497 @@ def save_profiles(incoming):
         return current
 
 
+# ==========================================================================
+# Alerts Persistence + 24/7 VPS Telegram Push Monitor (Price Alerts + 4h/1d EMA Cross)
+# ==========================================================================
+def load_alerts():
+    with _alerts_lock:
+        try:
+            if os.path.isfile(ALERTS_FILE):
+                with open(ALERTS_FILE, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    if isinstance(data, list):
+                        return data
+        except Exception:
+            pass
+        return []
+
+
+def save_alerts(items):
+    if not isinstance(items, list):
+        return []
+    cleaned = []
+    seen_ids = set()
+    for it in items[:200]:
+        if not isinstance(it, dict):
+            continue
+        aid = str(it.get('id') or '').strip()
+        sym = str(it.get('symbol') or '').upper().strip()
+        mkt = str(it.get('market') or 'futures').lower().strip()
+        if mkt not in ('futures', 'spot', 'us') or not sym or not aid or aid in seen_ids:
+            continue
+        try:
+            price = float(it.get('price', 0))
+        except Exception:
+            continue
+        if price <= 0:
+            continue
+        seen_ids.add(aid)
+        cleaned.append({
+            'id': aid[:64],
+            'symbol': sym[:24],
+            'market': mkt,
+            'price': price,
+            'dir': 'below' if it.get('dir') == 'below' else 'above',
+            'triggered': bool(it.get('triggered', False)),
+            'triggeredAt': it.get('triggeredAt') or None,
+            'note': str(it.get('note') or '')[:120],
+        })
+    with _alerts_lock:
+        tmp = ALERTS_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(cleaned, f, ensure_ascii=False, separators=(',', ':'))
+        os.replace(tmp, ALERTS_FILE)
+    _tg_wakeup.set()
+    return cleaned
+
+
+DEFAULT_TG_CONFIG = {
+    'enabled': False,
+    'botToken': '',
+    'chatId': '',
+    'priceAlerts': True,
+    'emaCross': True,
+    'emaTimeframes': ['4h', '1d'],
+    'includePreAlert': False,
+}
+
+
+def load_tg_config():
+    with _tg_lock:
+        cfg = dict(DEFAULT_TG_CONFIG)
+        try:
+            if os.path.isfile(TG_CONFIG_FILE):
+                with open(TG_CONFIG_FILE, 'r', encoding='utf-8') as f:
+                    raw = json.load(f)
+                    if isinstance(raw, dict):
+                        cfg.update(raw)
+        except Exception:
+            pass
+        tfs = [tf for tf in (cfg.get('emaTimeframes') or []) if tf in ('1h', '4h', '1d')]
+        cfg['emaTimeframes'] = tfs if tfs else ['4h', '1d']
+        return cfg
+
+
+def save_tg_config(incoming):
+    if not isinstance(incoming, dict):
+        return load_tg_config()
+    with _tg_lock:
+        cur = dict(DEFAULT_TG_CONFIG)
+        try:
+            if os.path.isfile(TG_CONFIG_FILE):
+                with open(TG_CONFIG_FILE, 'r', encoding='utf-8') as f:
+                    raw = json.load(f)
+                    if isinstance(raw, dict):
+                        cur.update(raw)
+        except Exception:
+            pass
+        if 'enabled' in incoming:
+            cur['enabled'] = bool(incoming['enabled'])
+        if 'botToken' in incoming:
+            tok = str(incoming['botToken'] or '').strip()
+            if tok:
+                cur['botToken'] = tok
+            elif incoming.get('clearToken'):
+                cur['botToken'] = ''
+        if 'chatId' in incoming:
+            cur['chatId'] = str(incoming['chatId'] or '').strip()
+        if 'priceAlerts' in incoming:
+            cur['priceAlerts'] = bool(incoming['priceAlerts'])
+        if 'emaCross' in incoming:
+            cur['emaCross'] = bool(incoming['emaCross'])
+        if 'includePreAlert' in incoming:
+            cur['includePreAlert'] = bool(incoming['includePreAlert'])
+        if 'emaTimeframes' in incoming and isinstance(incoming['emaTimeframes'], list):
+            tfs = [tf for tf in incoming['emaTimeframes'] if tf in ('1h', '4h', '1d')]
+            cur['emaTimeframes'] = tfs if tfs else ['4h', '1d']
+        tmp = TG_CONFIG_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(cur, f, ensure_ascii=False, separators=(',', ':'))
+        os.replace(tmp, TG_CONFIG_FILE)
+    _tg_wakeup.set()
+    return cur
+
+
+def mask_tg_token(tok):
+    if not tok:
+        return ''
+    if len(tok) <= 12:
+        return tok[:3] + '***'
+    return f'{tok[:6]}...{tok[-4:]}'
+
+
+def load_tg_seen():
+    try:
+        if os.path.isfile(TG_STATE_FILE):
+            with open(TG_STATE_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                if isinstance(data, dict) and isinstance(data.get('seen'), dict):
+                    return data['seen']
+    except Exception:
+        pass
+    return {}
+
+
+def save_tg_seen(seen_map):
+    if len(seen_map) > 600:
+        ordered = sorted(seen_map.items(), key=lambda kv: kv[1], reverse=True)[:500]
+        seen_map = dict(ordered)
+    tmp = TG_STATE_FILE + '.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump({'seen': seen_map}, f, separators=(',', ':'))
+        os.replace(tmp, TG_STATE_FILE)
+    except Exception:
+        pass
+
+
+def tg_api_call(token, method, payload=None, timeout=10):
+    url = f'https://api.telegram.org/bot{urllib.parse.quote(token, safe=":")}/{method}'
+    if payload is not None:
+        body = json.dumps(payload).encode('utf-8')
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={'Content-Type': 'application/json', 'User-Agent': 'RiskChartPro/3.0'},
+            method='POST',
+        )
+    else:
+        req = urllib.request.Request(url, headers={'User-Agent': 'RiskChartPro/3.0'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode('utf-8', errors='replace')
+        try:
+            err_json = json.loads(raw)
+            raise RuntimeError(err_json.get('description') or f'HTTP {e.code}')
+        except Exception:
+            raise RuntimeError(f'HTTP {e.code}: {raw[:140]}')
+
+
+def send_telegram_text(token, chat_id, text_html):
+    res = tg_api_call(token, 'sendMessage', {
+        'chat_id': str(chat_id),
+        'text': text_html,
+        'parse_mode': 'HTML',
+        'disable_web_page_preview': True,
+    }, timeout=10)
+    if not res.get('ok'):
+        raise RuntimeError(res.get('description') or 'Telegram sendMessage failed')
+    return res
+
+
+def detect_telegram_chat(token):
+    res = tg_api_call(token, 'getUpdates?limit=25', None, timeout=10)
+    if not res.get('ok'):
+        raise RuntimeError(res.get('description') or 'getUpdates failed')
+    updates = res.get('result') or []
+    for upd in reversed(updates):
+        msg = upd.get('message') or upd.get('edited_message') or upd.get('channel_post') or (upd.get('my_chat_member') or {})
+        chat = msg.get('chat') if isinstance(msg, dict) else None
+        if chat and chat.get('id') is not None:
+            cid = str(chat['id'])
+            name = chat.get('username') or chat.get('first_name') or chat.get('title') or cid
+            return cid, str(name)
+    raise RuntimeError('未检测到对话记录，请先在 Telegram 中打开你的机器人并发送一句 hi，然后再点自动获取')
+
+
+def _fmt_price_str(p):
+    try:
+        v = float(p)
+    except Exception:
+        return '--'
+    if v >= 1000:
+        return f'{v:,.2f}'
+    if v >= 100:
+        return f'{v:.2f}'
+    if v >= 1:
+        return f'{v:.4f}'
+    return f'{v:.6f}'
+
+
+def _fmt_bj_time(ts_ms=None):
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    dt = datetime.datetime.fromtimestamp((ts_ms / 1000.0) if ts_ms else time.time(), tz=tz)
+    return dt.strftime('%Y-%m-%d %H:%M:%S UTC+8')
+
+
+def _mkt_cn(mkt):
+    return '永续' if mkt == 'futures' else ('美股' if mkt == 'us' else '现货')
+
+
+def _compute_ema_series(closes, period):
+    n = len(closes)
+    out = [None] * n
+    if n < period:
+        return out
+    seed = sum(closes[:period]) / float(period)
+    out[period - 1] = seed
+    k = 2.0 / (period + 1.0)
+    prev = seed
+    for i in range(period, n):
+        prev = closes[i] * k + prev * (1.0 - k)
+        out[i] = prev
+    return out
+
+
+def _get_monitored_watchlist():
+    profs = load_profiles()
+    wl = profs.get('__watchlist__')
+    items = wl.get('items') if isinstance(wl, dict) else None
+    out = []
+    seen = set()
+    if isinstance(items, list):
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            mkt = it.get('market') if it.get('market') in ('futures', 'spot', 'us') else 'futures'
+            sym = str(it.get('symbol') or '').upper().strip()
+            if not sym:
+                continue
+            k = (mkt, sym)
+            if k not in seen:
+                seen.add(k)
+                out.append(k)
+    if not out:
+        out = [('futures', 'BTCUSDT'), ('futures', 'ETHUSDT'), ('futures', 'SOLUSDT'), ('futures', 'XAUUSDT')]
+    return out[:60]
+
+
+def _fetch_bars_for_ema(market, symbol, tf):
+    if market == 'us':
+        if tf == '1d':
+            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=2y'
+            data = fetch_json(url, timeout=10)
+            res = data['chart']['result'][0]
+            return parse_yahoo_chart_result(res, normalize_day=True)
+        # 1h or 4h US bars
+        rng = '120d' if tf == '4h' else '60d'
+        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=60m&range={rng}'
+        data = fetch_json(url, timeout=10)
+        res = data['chart']['result'][0]
+        bars = parse_yahoo_chart_result(res, normalize_day=False)
+        if tf == '4h':
+            return resample_intraday(bars, 4 * 3600_000)
+        return bars
+
+    if market == 'futures':
+        url = f'https://fapi.binance.com/fapi/v1/klines?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(tf)}&limit=260'
+        raw = fetch_json([url], timeout=8)
+    else:
+        urls = [
+            f'https://api.binance.com/api/v3/klines?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(tf)}&limit=260',
+            f'https://data-api.binance.vision/api/v3/klines?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(tf)}&limit=260',
+        ]
+        raw = fetch_json(urls, timeout=8)
+    return parse_binance_klines(raw) if isinstance(raw, list) else []
+
+
+def _check_price_alerts_once(cfg):
+    alerts = load_alerts()
+    active = [a for a in alerts if not a.get('triggered')]
+    if not active:
+        return
+
+    needed_mkts = set(a['market'] for a in active)
+    price_map = {}
+
+    if 'futures' in needed_mkts:
+        try:
+            raw = fetch_json(['https://fapi.binance.com/fapi/v1/ticker/price'], timeout=6)
+            if isinstance(raw, list):
+                for r in raw:
+                    if r.get('symbol') and r.get('price'):
+                        price_map[('futures', r['symbol'])] = float(r['price'])
+        except Exception:
+            pass
+
+    if 'spot' in needed_mkts:
+        try:
+            raw = fetch_json([
+                'https://api.binance.com/api/v3/ticker/price',
+                'https://data-api.binance.vision/api/v3/ticker/price',
+            ], timeout=6)
+            if isinstance(raw, list):
+                for r in raw:
+                    if r.get('symbol') and r.get('price'):
+                        price_map[('spot', r['symbol'])] = float(r['price'])
+        except Exception:
+            pass
+
+    if 'us' in needed_mkts:
+        us_syms = sorted(set(a['symbol'] for a in active if a['market'] == 'us'))
+        for sym in us_syms:
+            try:
+                m = fetch_us_quote(sym, prepost=True)
+                if m and m.get('lastPrice'):
+                    price_map[('us', sym)] = float(m['lastPrice'])
+            except Exception:
+                pass
+
+    changed = False
+    now_ms = int(time.time() * 1000)
+    for al in alerts:
+        if al.get('triggered'):
+            continue
+        cur_p = price_map.get((al['market'], al['symbol']))
+        if cur_p is None or cur_p <= 0:
+            continue
+        target_p = float(al['price'])
+        hit = (al['dir'] == 'above' and cur_p >= target_p) or (al['dir'] == 'below' and cur_p <= target_p)
+        if not hit:
+            continue
+        al['triggered'] = True
+        al['triggeredAt'] = now_ms
+        changed = True
+        arrow = '↗ 涨破' if al['dir'] == 'above' else '↘ 跌破'
+        note_line = f'\n📝 备注：{html.escape(al["note"])}' if al.get('note') else ''
+        msg = (
+            f'🔔 <b>到价预警触发 · {html.escape(al["symbol"])} ({_mkt_cn(al["market"])})</b>\n'
+            f'方向：{arrow} <code>{_fmt_price_str(target_p)}</code>\n'
+            f'现价：<code>{_fmt_price_str(cur_p)}</code>'
+            f'{note_line}\n'
+            f'时间：{_fmt_bj_time(now_ms)}'
+        )
+        try:
+            send_telegram_text(cfg['botToken'], cfg['chatId'], msg)
+            _tg_runtime['lastSignalText'] = f'到价 {al["symbol"]} {arrow} {_fmt_price_str(target_p)}'
+            _tg_runtime['lastError'] = ''
+        except Exception as e:
+            _tg_runtime['lastError'] = str(e)
+
+    if changed:
+        save_alerts(alerts)
+
+
+def _scan_ema_cross_once(cfg):
+    tfs = [tf for tf in (cfg.get('emaTimeframes') or ['4h', '1d']) if tf in ('1h', '4h', '1d')]
+    if not tfs:
+        return
+    watchlist = _get_monitored_watchlist()
+    seen = load_tg_seen()
+    seen_changed = False
+    now_ms = int(time.time() * 1000)
+    include_pre = bool(cfg.get('includePreAlert', False))
+
+    for mkt, sym in watchlist:
+        for tf in tfs:
+            try:
+                bars = _fetch_bars_for_ema(mkt, sym, tf)
+                if len(bars) < 205:
+                    continue
+                closes = [b[4] for b in bars]
+                e21 = _compute_ema_series(closes, 21)
+                e200 = _compute_ema_series(closes, 200)
+                # Inspect the most recently CLOSED candle (index -2) so signals are 100% confirmed
+                i = len(bars) - 2
+                if e21[i] is None or e200[i] is None or e21[i - 1] is None or e200[i - 1] is None:
+                    continue
+
+                tf_ms = INTERVAL_MS.get(tf, 3600_000)
+                bar_open_ts = int(bars[i][0])
+                bar_close_ts = bar_open_ts + tf_ms
+                max_age = max(3 * tf_ms, 4 * 86400_000 if (mkt == 'us' and tf == '1d') else 2 * tf_ms)
+                if now_ms - bar_close_ts > max_age:
+                    continue
+
+                is_golden = (e21[i - 1] <= e200[i - 1]) and (e21[i] > e200[i])
+                is_dead = (e21[i - 1] >= e200[i - 1]) and (e21[i] < e200[i])
+
+                sig_type = None
+                if is_golden:
+                    sig_type = 'golden'
+                elif is_dead:
+                    sig_type = 'dead'
+                elif include_pre and i >= 3 and e200[i - 3] is not None:
+                    price_up = (
+                        closes[i] > e200[i]
+                        and closes[i - 1] > e200[i - 1]
+                        and closes[i - 2] > e200[i - 2]
+                        and closes[i - 3] <= e200[i - 3]
+                    )
+                    price_dn = (
+                        closes[i] < e200[i]
+                        and closes[i - 1] < e200[i - 1]
+                        and closes[i - 2] < e200[i - 2]
+                        and closes[i - 3] >= e200[i - 3]
+                    )
+                    if price_up:
+                        sig_type = 'dot_up'
+                    elif price_dn:
+                        sig_type = 'dot_down'
+
+                if not sig_type:
+                    continue
+
+                sig_key = f'{mkt}:{sym}:{tf}:{bar_open_ts}:{sig_type}'
+                if sig_key in seen:
+                    continue
+
+                if sig_type == 'golden':
+                    title = f'🟢 <b>均线金叉多头信号 · {html.escape(sym)} ({_mkt_cn(mkt)} · {tf})</b>'
+                    desc = '▲ 多 · EMA21 上穿 EMA200（已收线确认）'
+                elif sig_type == 'dead':
+                    title = f'🔴 <b>均线死叉空头信号 · {html.escape(sym)} ({_mkt_cn(mkt)} · {tf})</b>'
+                    desc = '▼ 空 · EMA21 下穿 EMA200（已收线确认）'
+                elif sig_type == 'dot_up':
+                    title = f'🟡 <b>多头先行预警 · {html.escape(sym)} ({_mkt_cn(mkt)} · {tf})</b>'
+                    desc = '● 连续 3 根收盘站稳 EMA200 上方'
+                else:
+                    title = f'🟠 <b>空头先行预警 · {html.escape(sym)} ({_mkt_cn(mkt)} · {tf})</b>'
+                    desc = '● 连续 3 根收盘跌破 EMA200 下方'
+
+                msg = (
+                    f'{title}\n'
+                    f'信号：{desc}\n'
+                    f'收盘价：<code>{_fmt_price_str(closes[i])}</code>\n'
+                    f'EMA21：<code>{_fmt_price_str(e21[i])}</code>  |  EMA200：<code>{_fmt_price_str(e200[i])}</code>\n'
+                    f'收线时间：{_fmt_bj_time(bar_close_ts)}'
+                )
+                send_telegram_text(cfg['botToken'], cfg['chatId'], msg)
+                seen[sig_key] = now_ms
+                seen_changed = True
+                _tg_runtime['lastSignalText'] = f'{sym} {tf} {sig_type}'
+                _tg_runtime['lastError'] = ''
+            except Exception as e:
+                _tg_runtime['lastError'] = f'{sym} {tf}: {e}'
+            time.sleep(0.22)
+
+    if seen_changed:
+        save_tg_seen(seen)
+
+
+def _telegram_monitor_loop():
+    last_ema_run = 0.0
+    while True:
+        try:
+            cfg = load_tg_config()
+            if cfg.get('enabled') and cfg.get('botToken') and cfg.get('chatId'):
+                now = time.time()
+                _tg_runtime['lastCheckTs'] = int(now * 1000)
+                if cfg.get('priceAlerts'):
+                    _check_price_alerts_once(cfg)
+                if cfg.get('emaCross') and (now - last_ema_run >= 60.0):
+                    last_ema_run = now
+                    _tg_runtime['lastEmaScanTs'] = int(now * 1000)
+                    _scan_ema_cross_once(cfg)
+        except Exception as e:
+            _tg_runtime['lastError'] = str(e)
+        _tg_wakeup.wait(timeout=10.0)
+        _tg_wakeup.clear()
+
+
 def calc_ema_last(closes, period):
     if len(closes) < period:
         return None
@@ -1042,6 +1547,70 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._send_bytes(400, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
             return
+        if parsed.path == '/api/alerts':
+            try:
+                body = self._read_json_body()
+                items = body.get('items') if isinstance(body, dict) else body
+                saved = save_alerts(items)
+                self._send_bytes(200, json.dumps({'ok': True, 'items': saved}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(400, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+        if parsed.path == '/api/telegram/config':
+            try:
+                body = self._read_json_body()
+                cfg = save_tg_config(body)
+                self._send_bytes(200, json.dumps({
+                    'ok': True,
+                    'config': {
+                        'enabled': cfg['enabled'],
+                        'hasToken': bool(cfg['botToken']),
+                        'maskedToken': mask_tg_token(cfg['botToken']),
+                        'chatId': cfg['chatId'],
+                        'priceAlerts': cfg['priceAlerts'],
+                        'emaCross': cfg['emaCross'],
+                        'emaTimeframes': cfg['emaTimeframes'],
+                        'includePreAlert': cfg['includePreAlert'],
+                    },
+                }, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(400, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+        if parsed.path == '/api/telegram/detect-chat':
+            try:
+                body = self._read_json_body()
+                cfg = load_tg_config()
+                tok = str((body or {}).get('botToken') or '').strip() or cfg.get('botToken', '')
+                if not tok:
+                    raise RuntimeError('请先填写 Bot Token')
+                chat_id, label = detect_telegram_chat(tok)
+                self._send_bytes(200, json.dumps({'ok': True, 'chatId': chat_id, 'label': label}, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(400, json.dumps({'error': str(e)}, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
+            return
+        if parsed.path == '/api/telegram/test':
+            try:
+                body = self._read_json_body()
+                cfg = load_tg_config()
+                tok = str((body or {}).get('botToken') or '').strip() or cfg.get('botToken', '')
+                cid = str((body or {}).get('chatId') or '').strip() or cfg.get('chatId', '')
+                if not tok or not cid:
+                    raise RuntimeError('请先填写 Bot Token 和 Chat ID')
+                wl_cnt = len(_get_monitored_watchlist())
+                active_al = len([a for a in load_alerts() if not a.get('triggered')])
+                tfs = ', '.join(cfg.get('emaTimeframes') or ['4h', '1d'])
+                msg = (
+                    f'✅ <b>RiskChart Pro Telegram 推送连接成功！</b>\n'
+                    f'📡 24h VPS 后台监控状态：{"已开启" if cfg.get("enabled") else "已就绪（记得勾选开启）"}\n'
+                    f'🔔 价格预警：活跃 {active_al} 条\n'
+                    f'📈 EMA21×EMA200 交叉：监控 {wl_cnt} 个自选品种（{tfs}）\n'
+                    f'⏰ {_fmt_bj_time()}'
+                )
+                send_telegram_text(tok, cid, msg)
+                self._send_bytes(200, json.dumps({'ok': True}, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(400, json.dumps({'error': str(e)}, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
+            return
         if parsed.path == '/api/journal':
             try:
                 body = self._read_json_body()
@@ -1124,6 +1693,37 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         if path == '/api/profiles':
             data = load_profiles()
             self._send_bytes(200, json.dumps({'profiles': data}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+            return
+
+        if path == '/api/alerts':
+            items = load_alerts()
+            self._send_bytes(200, json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+            return
+
+        if path == '/api/telegram/config':
+            cfg = load_tg_config()
+            active_alerts = len([a for a in load_alerts() if not a.get('triggered')])
+            wl_count = len(_get_monitored_watchlist())
+            self._send_bytes(200, json.dumps({
+                'config': {
+                    'enabled': cfg['enabled'],
+                    'hasToken': bool(cfg['botToken']),
+                    'maskedToken': mask_tg_token(cfg['botToken']),
+                    'chatId': cfg['chatId'],
+                    'priceAlerts': cfg['priceAlerts'],
+                    'emaCross': cfg['emaCross'],
+                    'emaTimeframes': cfg['emaTimeframes'],
+                    'includePreAlert': cfg['includePreAlert'],
+                },
+                'stats': {
+                    'activeAlerts': active_alerts,
+                    'watchlistCount': wl_count,
+                    'lastCheckTs': _tg_runtime['lastCheckTs'],
+                    'lastEmaScanTs': _tg_runtime['lastEmaScanTs'],
+                    'lastSignalText': _tg_runtime['lastSignalText'],
+                    'lastError': _tg_runtime['lastError'],
+                },
+            }, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
             return
 
         if path == '/api/journal':
@@ -1372,6 +1972,8 @@ def main():
     print(f'RiskChart Pro v3 listening on http://{args.host}:{args.port}/', flush=True)
     # Warm US catalog cache asynchronously on startup so search is instant
     threading.Thread(target=build_us_catalog, daemon=True).start()
+    # Start 24/7 Telegram price alert & 4h/1d EMA21xEMA200 cross monitor daemon
+    threading.Thread(target=_telegram_monitor_loop, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

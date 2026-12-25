@@ -3138,7 +3138,242 @@ body[data-theme="light"] .roll-badge.locked {
 
 .symbol-modal { width: min(560px, 94vw); max-height: 76vh; }
 .journal-modal { width: min(720px, 95vw); max-height: 82vh; }
-.alerts-modal { width: min(480px, 94vw); max-height: 70vh; }
+.alerts-modal { width: min(500px, 94vw); max-height: 82vh; }
+
+.tg-tab-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.tg-tab-dot.active {
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+
+.alerts-tab-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.alerts-tab-pane.hidden {
+  display: none;
+}
+
+.alerts-pane-top {
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.alerts-scope-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.alerts-scope-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.alerts-scope-row .seg-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.tg-form-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  overflow-y: auto;
+}
+
+.tg-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.tg-switch-row strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.tg-switch-row small {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.tg-switch-row input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--green);
+  flex-shrink: 0;
+}
+
+.tg-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tg-chat-row {
+  display: flex;
+  gap: 6px;
+}
+
+.tg-chat-row input {
+  flex: 1;
+}
+
+.tg-sub-btn {
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tg-sub-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tg-rules-box {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tg-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.tg-tf-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 20px;
+}
+
+.tg-tf-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.tg-tf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2.5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.tg-tf-chip input {
+  accent-color: var(--green);
+}
+
+.tg-tf-chip:has(input:checked) {
+  border-color: var(--green);
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.tg-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.tg-primary-btn,
+.tg-secondary-btn {
+  height: 32px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.14s ease, border-color 0.14s ease;
+}
+
+.tg-primary-btn {
+  border: 1px solid var(--green);
+  background: var(--green);
+  color: #ffffff;
+}
+
+.tg-primary-btn:hover {
+  filter: brightness(1.08);
+}
+
+.tg-secondary-btn {
+  border: 1px solid var(--border-light);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+}
+
+.tg-secondary-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tg-status-bar {
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 9px;
+  line-height: 1.45;
+}
+
+.tg-status-bar.ok {
+  border-color: rgba(14, 203, 129, 0.38);
+  color: var(--green);
+}
+
+.tg-status-bar.err {
+  border-color: rgba(246, 70, 93, 0.42);
+  color: var(--red);
+}
 
 .modal-header {
   padding: 12px 14px 10px;
