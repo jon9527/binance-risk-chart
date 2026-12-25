@@ -2465,8 +2465,8 @@
     const isLight = state.chartTheme === 'light';
     if (state.candleStyle === 'mono') {
       return isUp
-        ? { fill: isLight ? '#c9543c' : '#d96b52', line: isLight ? '#c9543c' : '#d96b52' }
-        : { fill: isLight ? '#334155' : '#475569', line: isLight ? '#475569' : '#d8dde6' };
+        ? { fill: isLight ? '#d15a3b' : '#df6d4c', line: isLight ? '#d15a3b' : '#df6d4c', text: isLight ? '#ffffff' : '#0f172a' }
+        : { fill: isLight ? '#334155' : '#e2e8f0', line: isLight ? '#475569' : '#d8dde6', text: isLight ? '#ffffff' : '#0f172a' };
     }
     if (state.candleStyle === 'classic') {
       return isUp
@@ -2543,17 +2543,16 @@
     const lx = plotW - lblW;
     const r = 4;
 
-    // Colorblind-safe & 100% distinct from Live Price (coral/green/red/charcoal):
-    // High = Calm Steel-Blue, Low = Crisp Matte Silver-Slate
+    // Exact OpenMarket High/Low pairing: warm copper-terracotta High (white text) + matte silver Low (dark text)
     const bg = isHigh
-      ? (isLight ? '#25589e' : '#3b6fb6')
-      : (isLight ? '#64748b' : '#a6b0bd');
+      ? (isLight ? '#be6c47' : '#b57052')
+      : (isLight ? '#64748b' : '#a8aeb8');
     const txtCol = isHigh
       ? '#ffffff'
-      : (isLight ? '#ffffff' : '#0f172a');
+      : (isLight ? '#ffffff' : '#111827');
     const sepCol = isHigh
-      ? 'rgba(255, 255, 255, 0.28)'
-      : (isLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(15, 23, 42, 0.24)');
+      ? (isLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(15, 23, 42, 0.24)')
+      : (isLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(15, 23, 42, 0.22)');
 
     c.save();
 
@@ -2595,56 +2594,48 @@
     const isLight = state.chartTheme === 'light';
     const label = fmtPrice(price);
     const hasSub = Boolean(countdown);
-    const h = hasSub ? 34 : 22;
-    const py = Math.max(2, Math.min(plotH - h - 2, Math.round(y - (hasSub ? 12 : h / 2))));
-    const rx = plotW + 1;
-    const rw = AXIS_RIGHT_W - 2;
-    const { fill } = getLiveCandleColors(isUp);
-    const arrowTipX = plotW - 4.5;
-    const arrowY = Math.max(py + 5, Math.min(py + h - 5, Math.round(y) + 0.5));
+    const pillH = 21;
+    const totalH = hasSub ? 36 : pillH;
+    const py = Math.max(2, Math.min(plotH - totalH - 2, Math.round(y - pillH / 2)));
+    const rx = plotW + 3;
+    const rw = AXIS_RIGHT_W - 6;
+    const liveColors = getLiveCandleColors(isUp);
+    const fill = liveColors.fill;
+    const textCol = liveColors.text || '#ffffff';
 
     c.save();
-    // Clean outer halo mask so background grid tick text never touches the tag edge
+    // Clean mask behind capsule + countdown so background grid labels never bleed through
     c.fillStyle = isLight ? '#ffffff' : '#0d1118';
-    c.fillRect(rx, py - 2, rw, h + 4);
+    c.fillRect(plotW + 1, py - 2, AXIS_RIGHT_W - 2, totalH + 4);
 
-    // Subtle elevation shadow for effortless visual priority
-    c.shadowColor = isLight ? 'rgba(15, 23, 42, 0.18)' : 'rgba(0, 0, 0, 0.45)';
-    c.shadowBlur = 7;
+    // OpenMarket-style full rounded capsule for Live Price
+    c.shadowColor = isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(0, 0, 0, 0.42)';
+    c.shadowBlur = 6;
     c.shadowOffsetX = 0;
     c.shadowOffsetY = 1.5;
 
-    // Unified solid K-line-colored pill with sleek left pointer notch
     c.fillStyle = fill;
-    c.beginPath();
-    c.moveTo(rx, py);
-    c.lineTo(rx + rw - 2, py);
-    c.quadraticCurveTo(rx + rw, py, rx + rw, py + 2);
-    c.lineTo(rx + rw, py + h - 2);
-    c.quadraticCurveTo(rx + rw, py + h, rx + rw - 2, py + h);
-    c.lineTo(rx, py + h);
-    c.lineTo(rx, Math.min(py + h, arrowY + 4.5));
-    c.lineTo(arrowTipX, arrowY);
-    c.lineTo(rx, Math.max(py, arrowY - 4.5));
-    c.closePath();
+    drawRoundRect(c, rx, py, rw, pillH, pillH / 2);
     c.fill();
 
     c.shadowColor = 'transparent';
     c.shadowBlur = 0;
 
-    // Crisp pure-white bold live price
-    c.fillStyle = '#ffffff';
-    c.font = '700 11.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif';
-    c.textAlign = 'left';
+    // Bold live price centered inside the capsule
+    const fontPx = label.length >= 10 ? 10.5 : 11.5;
+    c.fillStyle = textCol;
+    c.font = `700 ${fontPx}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif`;
+    c.textAlign = 'center';
     c.textBaseline = 'middle';
-    const textX = rx + 6;
-    const priceY = hasSub ? py + 11 : py + h / 2 + 0.5;
-    c.fillText(label, textX, priceY);
+    c.fillText(label, rx + rw / 2, py + pillH / 2 + 0.5);
 
+    // Clean colored countdown directly beneath the capsule (matches OpenMarket layout)
     if (hasSub) {
-      c.fillStyle = 'rgba(255, 255, 255, 0.88)';
-      c.font = '600 9.5px "SF Mono", Menlo, monospace';
-      c.fillText(countdown, textX, py + 24.5);
+      c.fillStyle = liveColors.line || fill;
+      c.font = '700 10.5px "SF Mono", Menlo, monospace';
+      c.textAlign = 'center';
+      c.textBaseline = 'top';
+      c.fillText(countdown, rx + rw / 2, py + pillH + 3);
     }
     c.restore();
   }
