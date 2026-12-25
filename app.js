@@ -4218,14 +4218,28 @@
       `+${Math.abs(pyr.s3.movePct).toFixed(2)}%`,
     ];
 
+    // Always measure across all possible tags & rows (including +2R/+3R & lock/push states)
+    // so toggling 金字塔加仓线 / 锁定 / 推送 / 多空反转 NEVER shifts the bars horizontally.
     ctx.font = '700 11px -apple-system, BlinkMacSystemFont, sans-serif';
-    const smallTags = state.showRRuler ? ['TP', 'SL', s2Tag, s3Tag] : ['TP', 'SL'];
-    let tagW = Math.max(52, ...smallTags.map((t) => Math.ceil(ctx.measureText(t).width) + 14));
+    const allTagCandidates = ['TP', 'SL', '+2R加', '+3R加', '✓2R已触', '✓3R已触'];
+    let tagW = Math.max(58, ...allTagCandidates.map((t) => Math.ceil(ctx.measureText(t).width) + 14));
     ctx.font = '800 13px -apple-system, BlinkMacSystemFont, sans-serif';
-    tagW = Math.max(tagW, Math.ceil(ctx.measureText(sideLabel).width) + 16);
+    tagW = Math.max(
+      tagW,
+      Math.ceil(ctx.measureText('Long').width) + 16,
+      Math.ceil(ctx.measureText('Short').width) + 16
+    );
 
     ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
-    const allRows = state.showRRuler ? [tpCells, entryCells, slCells, s2Cells, s3Cells] : [tpCells, entryCells, slCells];
+    const maxEntryStatus = `🔒 🔔 ${baseEntryTag}`;
+    const measureEntryCells = [
+      entryCells[0],
+      entryCells[1],
+      entryCells[2],
+      entryCells[3],
+      maxEntryStatus,
+    ];
+    const allRows = [tpCells, measureEntryCells, slCells, s2Cells, s3Cells];
     const colWidths = [0, 1, 2, 3, 4].map((colIdx) => {
       let maxW = 0;
       for (const row of allRows) {
