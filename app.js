@@ -120,11 +120,14 @@
       raw: null,
       rawKey: '',
       cache: new Map(), // `${horizon}:${market}:${symbol}` -> { ts, data }
+      inflight: new Map(), // `${horizon}:${market}:${symbol}` -> Promise
+      prefetchTimers: [],
       result: null,
       loading: false,
       error: '',
       pendingFocus: false,
       lastLiveSyncTs: 0,
+      headerClearance: 64,
     },
     candles: [],
     isLive: false,
@@ -1948,8 +1951,9 @@
 
     if (state.sim.showOverlay && state.sim.result && isSimSupportedInterval(state.interval)) {
       const sr = state.sim.result;
-      const openIdx = timeMsToIdx(sr.todayOpenTs);
-      const closeIdx = sr.useBarIndex ? (openIdx + sr.slotsPerDay) : timeMsToIdx(sr.todayOpenTs + sr.slotsPerDay * sr.slotMs);
+      const indices = getSimSlotIndices(sr);
+      const openIdx = indices[0];
+      const closeIdx = indices[sr.slotsPerDay];
       if (closeIdx >= leftIdx - 4 && openIdx <= rightIdx + 4) {
         if (Number.isFinite(sr.targets.hi20Price)) hi = Math.max(hi, sr.targets.hi20Price);
         if (Number.isFinite(sr.targets.lo20Price)) lo = Math.min(lo, sr.targets.lo20Price);
@@ -8293,6 +8297,9 @@
     const btn = e.target.closest('button[data-interval]');
     if (!btn || btn.dataset.interval === state.interval) return;
     feed.prefetchChart(state.market, state.symbol, btn.dataset.interval, state.usPrePost);
+    if (isSimSupportedInterval(btn.dataset.interval) && (state.sim.showOverlay || state.activeRailTab === 'sim')) {
+      prefetchDailySim(state.market, state.symbol, getSimHorizonForInterval(btn.dataset.interval));
+    }
   });
 
   el.coreWatchlist.addEventListener('pointerover', (e) => {
@@ -9485,7 +9492,14 @@
       if (cached.meta) state.tickerMeta = cached.meta;
       recalcIndicators();
       restoreSymbolProfileGeometry(state.market, state.symbol);
-      fitView(true);
+      // Hydrate simulator synchronously from cache BEFORE first paint -> 1 single frame, zero viewport jump!
+      const simHydrated = tryHydrateSimFromCacheSync();
+      if (simHydrated && state.sim.showOverlay && state.sim.result) {
+        state.sim.pendingFocus = false;
+        applySimViewportOnly();
+      } else {
+        fitView(true);
+      }
       updateTickerStrip();
       updateOhlcBar(state.candles.length - 1);
       updateAlertBadge();
@@ -9584,11 +9598,18 @@
       state.candlesSymbolKey = getProfileKey(state.market, state.symbol);
       recalcIndicators();
       restoreSymbolProfileGeometry(state.market, state.symbol);
-      fitView(true);
+      const simHydrated = tryHydrateSimFromCacheSync();
+      if (simHydrated && state.sim.showOverlay && state.sim.result) {
+        state.sim.pendingFocus = false;
+        applySimViewportOnly();
+      } else {
+        fitView(true);
+      }
       updateTickerStrip();
       updateOhlcBar(state.candles.length - 1);
       updateAlertBadge();
       updateHistorySpanBadge(result.sources);
+      render();
     }
 
     // Defer MTF strip slightly so primary chart paint & interaction stay zero-lag
@@ -10166,6 +10187,82 @@
     }
   }
 
+  function measureSimHeaderClearance() {
+    const ohlcBottom = el.ohlcBar ? (el.ohlcBar.offsetTop + el.ohlcBar.offsetHeight) : 46;
+    const mtfBottom = el.mtfStrip ? (el.mtfStrip.offsetTop + el.mtfStrip.offsetHeight) : 34;
+    state.sim.headerClearance = Math.max(54, Math.max(ohlcBottom, mtfBottom) + 18);
+  }
+
+  function fetchDailySimShared(market, symbol, horizon) {
+    const key = `${horizon}:${market}:${symbol}`;
+    const existing = state.sim.inflight.get(key);
+    if (existing) return existing;
+    const p = fetch(`/api/daily_sim?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}&horizon=${encodeURIComponent(horizon)}`)
+      .then((resp) => {
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return resp.json();
+      })
+      .then((data) => {
+        state.sim.cache.set(key, { ts: Date.now(), data });
+        if (state.sim.cache.size > 48) {
+          const firstKey = state.sim.cache.keys().next().value;
+          state.sim.cache.delete(firstKey);
+        }
+        return data;
+      })
+      .finally(() => {
+        state.sim.inflight.delete(key);
+      });
+    state.sim.inflight.set(key, p);
+    return p;
+  }
+
+  function prefetchDailySim(market, symbol, horizon) {
+    const key = `${horizon}:${market}:${symbol}`;
+    const cached = state.sim.cache.get(key);
+    if (cached && (Date.now() - cached.ts) < 240_000) return;
+    fetchDailySimShared(market, symbol, horizon).catch(() => {});
+  }
+
+  function scheduleSimSiblingPrefetch() {
+    if (!state.sim.showOverlay && !(state.panelState === 'expanded' && state.activeRailTab === 'sim')) return;
+    state.sim.prefetchTimers.forEach((id) => clearTimeout(id));
+    state.sim.prefetchTimers = [];
+    const curH = getSimHorizonForInterval(state.interval);
+    const mkt = state.market;
+    const sym = state.symbol;
+    const others = ['day', 'week', '4h', 'month'].filter((h) => h !== curH);
+    others.forEach((h, idx) => {
+      const tid = setTimeout(() => {
+        if (state.market !== mkt || state.symbol !== sym) return;
+        prefetchDailySim(mkt, sym, h);
+      }, 180 + idx * 220);
+      state.sim.prefetchTimers.push(tid);
+    });
+  }
+
+  function tryHydrateSimFromCacheSync() {
+    if (!isSimSupportedInterval(state.interval)) {
+      state.sim.result = null;
+      if (state.panelState === 'expanded' && state.activeRailTab === 'sim') renderSimPanel();
+      return false;
+    }
+    if (!state.sim.showOverlay && !(state.panelState === 'expanded' && state.activeRailTab === 'sim')) {
+      return false;
+    }
+    const horizon = getSimHorizonForInterval(state.interval);
+    const key = `${horizon}:${state.market}:${state.symbol}`;
+    const cached = state.sim.cache.get(key);
+    if (!cached || !cached.data) return false;
+    state.sim.raw = cached.data;
+    state.sim.rawKey = key;
+    state.sim.loading = false;
+    state.sim.error = '';
+    syncSimTodayWithLiveCandles();
+    computeDailySim();
+    return Boolean(state.sim.result);
+  }
+
   async function ensureDailySimLoaded(force = false, silent = false) {
     if (!isSimSupportedInterval(state.interval)) {
       state.sim.result = null;
@@ -10177,42 +10274,43 @@
     const horizon = getSimHorizonForInterval(state.interval);
     const key = `${horizon}:${state.market}:${state.symbol}`;
     const cached = state.sim.cache.get(key);
-    if (!force && cached && (Date.now() - cached.ts) < 120_000) {
-      state.sim.raw = cached.data;
-      state.sim.rawKey = key;
-      state.sim.loading = false;
-      state.sim.error = '';
-      syncSimTodayWithLiveCandles();
-      computeDailySim();
+    const ageMs = cached ? (Date.now() - cached.ts) : Infinity;
+
+    // Stale-While-Revalidate: paint instantaneously from cache (<1ms!) and refresh quietly if stale
+    if (!force && cached && cached.data) {
+      const alreadyRenderedExact = state.sim.rawKey === key && state.sim.result && state.sim.result.horizon === horizon;
+      if (!alreadyRenderedExact) {
+        state.sim.raw = cached.data;
+        state.sim.rawKey = key;
+        state.sim.loading = false;
+        state.sim.error = '';
+        syncSimTodayWithLiveCandles();
+        computeDailySim();
+      }
       if (state.sim.pendingFocus && state.sim.showOverlay) {
         state.sim.pendingFocus = false;
         focusSimView();
-      } else if (state.sim.showOverlay) {
+      } else if (!alreadyRenderedExact && state.sim.showOverlay) {
         if (state.autoScaleY) computeAutoScaleY(false);
         render();
       }
-      return;
+      scheduleSimSiblingPrefetch();
+      if (ageMs < 240_000) return;
+      // Quiet background refresh when warm cache > 4m old
+      silent = true;
     }
 
     if (!silent) {
       state.sim.loading = true;
       state.sim.error = '';
-      state.sim.result = null;
       renderSimPanel();
     }
     const reqMkt = state.market;
     const reqSym = state.symbol;
     const reqHorizon = horizon;
     try {
-      const resp = await fetch(`/api/daily_sim?market=${encodeURIComponent(reqMkt)}&symbol=${encodeURIComponent(reqSym)}&horizon=${encodeURIComponent(reqHorizon)}`);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
+      const data = await fetchDailySimShared(reqMkt, reqSym, reqHorizon);
       if (state.market !== reqMkt || state.symbol !== reqSym || getSimHorizonForInterval(state.interval) !== reqHorizon) return;
-      state.sim.cache.set(key, { ts: Date.now(), data });
-      if (state.sim.cache.size > 40) {
-        const firstKey = state.sim.cache.keys().next().value;
-        state.sim.cache.delete(firstKey);
-      }
       state.sim.raw = data;
       state.sim.rawKey = key;
       state.sim.loading = false;
@@ -10226,11 +10324,14 @@
         if (state.autoScaleY) computeAutoScaleY(false);
         render();
       }
+      scheduleSimSiblingPrefetch();
     } catch (err) {
       if (state.market !== reqMkt || state.symbol !== reqSym || getSimHorizonForInterval(state.interval) !== reqHorizon) return;
       state.sim.loading = false;
-      state.sim.error = err.message || '网络异常';
-      renderSimPanel();
+      if (!state.sim.result) {
+        state.sim.error = err.message || '网络异常';
+        renderSimPanel();
+      }
     }
   }
 
@@ -10277,20 +10378,30 @@
     }
   }
 
-  function simSlotToX(r, s, plotW) {
-    if (r.useBarIndex) {
-      const openIdx = timeMsToIdx(r.todayOpenTs);
-      return idxToX(openIdx + s, plotW);
+  function getSimSlotIndices(r) {
+    const n = state.candles.length;
+    const sig = `${n}:${state.interval}:${r.todayOpenTs}:${r.slotsPerDay}:${r.useBarIndex ? 1 : 0}`;
+    if (r._slotSig === sig && r._slotIndices) return r._slotIndices;
+    const arr = new Float64Array(r.slotsPerDay + 1);
+    const openIdx = timeMsToIdx(r.todayOpenTs);
+    if (r.useBarIndex || r.sessionType === 'crypto') {
+      const stepBars = r.useBarIndex ? 1 : (r.slotMs / Math.max(1, window.BinanceIntervalMs(state.interval)));
+      for (let s = 0; s <= r.slotsPerDay; s++) arr[s] = openIdx + s * stepBars;
+    } else {
+      for (let s = 0; s <= r.slotsPerDay; s++) arr[s] = timeMsToIdx(r.todayOpenTs + s * r.slotMs);
     }
-    return idxToX(timeMsToIdx(r.todayOpenTs + s * r.slotMs), plotW);
+    r._slotSig = sig;
+    r._slotIndices = arr;
+    return arr;
   }
 
-  function focusSimView() {
+  function applySimViewportOnly() {
     const r = state.sim.result;
     if (!r || !state.candles.length || !isSimSupportedInterval(state.interval)) return;
     const { plotW } = getChartDims();
-    const openIdx = timeMsToIdx(r.todayOpenTs);
-    const closeIdx = r.useBarIndex ? (openIdx + r.slotsPerDay) : timeMsToIdx(r.todayOpenTs + r.slotsPerDay * r.slotMs);
+    const indices = getSimSlotIndices(r);
+    const openIdx = indices[0];
+    const closeIdx = indices[r.slotsPerDay];
     const spanBars = Math.max(8, closeIdx - openIdx);
     const leftPad = Math.max(4, spanBars * 0.25);
     const rightPad = Math.max(4, spanBars * 0.22);
@@ -10300,6 +10411,10 @@
     state.autoScaleY = true;
     if (el.autoScaleBtn) el.autoScaleBtn.classList.add('active');
     computeAutoScaleY(false);
+  }
+
+  function focusSimView() {
+    applySimViewportOnly();
     render();
   }
 
@@ -10337,7 +10452,8 @@
 
     const isLight = state.chartTheme === 'light';
     const sp = getSimPalette(r, isLight);
-    const xAtSlot = (s) => simSlotToX(r, s, plotW);
+    const indices = getSimSlotIndices(r);
+    const xAtSlot = (s) => idxToX(indices[s], plotW);
     const yAtRet = (ret) => priceToY(Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + ret)), plotH);
 
     const xOpen = xAtSlot(0);
@@ -10452,7 +10568,8 @@
 
     const isLight = state.chartTheme === 'light';
     const sp = getSimPalette(r, isLight);
-    const xAtSlot = (s) => simSlotToX(r, s, plotW);
+    const indices = getSimSlotIndices(r);
+    const xAtSlot = (s) => idxToX(indices[s], plotW);
     const yAtRet = (ret) => priceToY(Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + ret)), plotH);
 
     const xOpen = xAtSlot(0);
@@ -10503,9 +10620,7 @@
     });
 
     const barW = xClose - xOpen;
-    const ohlcBottom = el.ohlcBar ? (el.ohlcBar.offsetTop + el.ohlcBar.offsetHeight) : 46;
-    const mtfBottom = el.mtfStrip ? (el.mtfStrip.offsetTop + el.mtfStrip.offsetHeight) : 34;
-    const barTop = Math.min(Math.max(54, Math.max(ohlcBottom, mtfBottom) + 18), Math.max(54, plotH * 0.28));
+    const barTop = Math.min(state.sim.headerClearance || 64, Math.max(54, plotH * 0.28));
     if (barW >= 60) {
       const barH = 11;
       const hist = focusDown ? r.loTimeHist : r.hiTimeHist;
@@ -10694,6 +10809,7 @@
     const rect = chartStage.getBoundingClientRect();
     canvas.width = Math.max(1, Math.floor(rect.width * dpr));
     canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    measureSimHeaderClearance();
     render();
   }
 
