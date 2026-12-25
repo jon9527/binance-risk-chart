@@ -8233,11 +8233,6 @@
       syncWatchlistLiveStream();
     }
     if (isExpanded && state.activeRailTab === 'sim') {
-      if (!state.sim._userToggledOverlay && !state.sim.showOverlay) {
-        state.sim.showOverlay = true;
-        if (el.simOverlayToggle) el.simOverlayToggle.checked = true;
-        if (el.railSimDot) el.railSimDot.classList.remove('hidden');
-      }
       ensureDailySimLoaded(false);
     }
     if (save) persistPrefs(false);
@@ -10097,7 +10092,7 @@
     }
   }
 
-  async function ensureDailySimLoaded(force = false) {
+  async function ensureDailySimLoaded(force = false, silent = false) {
     const key = `${state.market}:${state.symbol}`;
     const cached = state.sim.cache.get(key);
     if (!force && cached && (Date.now() - cached.ts) < 120_000) {
@@ -10111,9 +10106,11 @@
       return;
     }
 
-    state.sim.loading = true;
-    state.sim.error = '';
-    renderSimPanel();
+    if (!silent) {
+      state.sim.loading = true;
+      state.sim.error = '';
+      renderSimPanel();
+    }
     const reqMkt = state.market;
     const reqSym = state.symbol;
     try {
@@ -10677,7 +10674,7 @@
     }
   }, 1000);
 
-  // Refresh MTF trend chips every 30s & Futures OI every 25s when enabled
+  // Refresh MTF trend chips every 30s, Futures OI every 25s, and Daily Sim every 3m (auto-rolls across new hours & UTC 00:00)
   setInterval(() => {
     if (state.isLive) loadMtfStatus();
   }, 30_000);
@@ -10686,6 +10683,11 @@
       loadOiData();
     }
   }, 25_000);
+  setInterval(() => {
+    if (!document.hidden && (state.sim.showOverlay || (state.panelState === 'expanded' && state.activeRailTab === 'sim'))) {
+      ensureDailySimLoaded(true, true);
+    }
+  }, 180_000);
 
   // ---------------- Resize Handling ----------------
   function resizeCanvas() {
