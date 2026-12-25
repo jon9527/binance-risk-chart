@@ -942,28 +942,30 @@
                 </div>
 
                 <div class="sim-content" id="simContent">
+                  <div class="sim-status-banner hidden" id="simStatusBanner">正在加载历史轨迹...</div>
+
                   <!-- 1. One-Sentence Probability Conclusion -->
                   <div class="sim-verdict neutral" id="simVerdictBox">
-                    <div class="sim-verdict-main" id="simVerdictMain">正在计算历史相似图形概率...</div>
-                    <div class="sim-verdict-sub" id="simVerdictSub">自动比对历史相似走势，推演未来 12 根 K 线</div>
+                    <div class="sim-verdict-main" id="simVerdictMain">正在计算今日 24h 历史相似概率...</div>
+                    <div class="sim-verdict-sub" id="simVerdictSub">从开盘到收盘完整比对历史相似走势</div>
                   </div>
 
                   <!-- 2. Up vs Down Probability Cards (Click to Filter Branch) -->
-                  <div class="sim-block">
+                  <div class="sim-block sim-outcome-block">
                     <div class="sim-block-head">
-                      <span>未来方向概率</span>
+                      <span id="simOutcomeHead">收盘方向概率</span>
                       <button type="button" class="sim-reset-link hidden" id="simOutcomeResetBtn">看全部</button>
                     </div>
                     <div class="sim-outcome-grid">
                       <button type="button" class="sim-outcome-card side-a" id="simOutcomeBtnA" data-outcome="a">
-                        <span class="sim-oc-label"><i class="sim-oc-dot"></i><em>延续上涨</em></span>
+                        <span class="sim-oc-label"><i class="sim-oc-dot"></i><em id="simOutcomeLabelA">当日收涨</em></span>
                         <strong class="sim-oc-pct" id="simOutcomePctA">--%</strong>
-                        <small class="sim-oc-days" id="simOutcomeDaysA">-- 次</small>
+                        <small class="sim-oc-days" id="simOutcomeDaysA">-- 天</small>
                       </button>
                       <button type="button" class="sim-outcome-card side-b" id="simOutcomeBtnB" data-outcome="b">
-                        <span class="sim-oc-label"><i class="sim-oc-dot"></i><em>回调下跌</em></span>
+                        <span class="sim-oc-label"><i class="sim-oc-dot"></i><em id="simOutcomeLabelB">当日收跌</em></span>
                         <strong class="sim-oc-pct" id="simOutcomePctB">--%</strong>
-                        <small class="sim-oc-days" id="simOutcomeDaysB">-- 次</small>
+                        <small class="sim-oc-days" id="simOutcomeDaysB">-- 天</small>
                       </button>
                     </div>
                     <div class="sim-prob-bar">
@@ -973,11 +975,11 @@
                     <div class="sim-outcome-hint" id="simOutcomeHint">点上方卡片可单独查看涨/跌分支，再点恢复全部</div>
                   </div>
 
-                  <!-- 3. Future High & Low Target Reference -->
+                  <!-- 3. Full-Day / Full-Week High & Low Target Reference -->
                   <div class="sim-block sim-targets-block">
                     <div class="sim-block-head">
-                      <span id="simTargetsTitle">未来目标参考</span>
-                      <span class="sim-open-ref" id="simOpenRef">现价 --</span>
+                      <span id="simTargetsTitle">今日 24h 目标参考</span>
+                      <span class="sim-open-ref" id="simOpenRef">今开 --</span>
                     </div>
                     <div class="sim-target-section">
                       <div class="sim-target-subhead up">▲ 上方高点目标</div>
@@ -1017,14 +1019,14 @@
                     </div>
                   </div>
 
-                  <!-- 4. Rolling Volatility Odds -->
+                  <!-- 4. High / Low Timing Rhythm -->
                   <div class="sim-block sim-timing-block">
                     <div class="sim-timing-row">
-                      <span class="sim-tm-tag up">▲ 向上波幅</span>
+                      <span class="sim-tm-tag up" id="simHiTimingTag">▲ 高点节奏</span>
                       <span class="sim-tm-text" id="simHiTimingText">--</span>
                     </div>
                     <div class="sim-timing-row">
-                      <span class="sim-tm-tag down">▼ 向下回撤</span>
+                      <span class="sim-tm-tag down" id="simLoTimingTag">▼ 低点节奏</span>
                       <span class="sim-tm-text" id="simLoTimingText">--</span>
                     </div>
                   </div>
