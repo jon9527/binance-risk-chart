@@ -725,6 +725,7 @@
     rsiObInput: document.getElementById('rsiObInput'),
     rsiOsInput: document.getElementById('rsiOsInput'),
     rsiResetBtn: document.getElementById('rsiResetBtn'),
+    snapshotBtn: document.getElementById('snapshotBtn'),
     alertListBtn: document.getElementById('alertListBtn'),
     alertCountBadge: document.getElementById('alertCountBadge'),
     journalBtn: document.getElementById('journalBtn'),
@@ -4258,14 +4259,16 @@
       );
     }
 
-    // Liquidation Line
-    if (state.showLiq && m.liqPrice !== null) {
+    // Liquidation Line (Always shown when liquidation happens BEFORE SL — hard safety warning!)
+    if ((state.showLiq || m.liqBeforeSl) && m.liqPrice !== null) {
       const yLiq = priceToY(m.liqPrice, plotH);
       if (yLiq >= 0 && yLiq <= plotH) {
         ctx.save();
-        ctx.strokeStyle = isLight ? '#c2410c' : '#fb923c';
-        ctx.lineWidth = 1.25;
-        ctx.setLineDash([2, 3]);
+        ctx.strokeStyle = m.liqBeforeSl
+          ? (isLight ? '#dc2626' : '#f87171')
+          : (isLight ? '#c2410c' : '#fb923c');
+        ctx.lineWidth = m.liqBeforeSl ? 1.85 : 1.25;
+        ctx.setLineDash(m.liqBeforeSl ? [5, 3] : [2, 3]);
         ctx.beginPath();
         ctx.moveTo(leftX, yLiq);
         ctx.lineTo(rightX, yLiq);
@@ -4276,10 +4279,18 @@
           ctx,
           leftX + 14,
           yLiq,
-          `⚡ 预估强平 ${fmtPrice(m.liqPrice)}`,
-          isLight ? 'rgba(255, 237, 213, 0.96)' : 'rgba(124, 45, 18, 0.90)',
-          isLight ? '#9a3412' : '#fed7aa',
-          isLight ? '#ea580c' : '#fb923c'
+          m.liqBeforeSl
+            ? `⚡ 先强平后止损 ${fmtPrice(m.liqPrice)}`
+            : `⚡ 预估强平 ${fmtPrice(m.liqPrice)}`,
+          m.liqBeforeSl
+            ? '#dc2626'
+            : (isLight ? 'rgba(255, 237, 213, 0.96)' : 'rgba(124, 45, 18, 0.90)'),
+          m.liqBeforeSl
+            ? '#ffffff'
+            : (isLight ? '#9a3412' : '#fed7aa'),
+          m.liqBeforeSl
+            ? '#f87171'
+            : (isLight ? '#ea580c' : '#fb923c')
         );
       }
     }
@@ -4458,7 +4469,8 @@
       13
     );
 
-    // SL Bar (High-Contrast Vermilion Orange / Crimson Over-Risk — Day & Night)
+    // SL Bar (High-Contrast Vermilion Orange / Crimson Over-Risk or Liq-Before-SL — Day & Night)
+    const slDanger = Boolean(m.isOverRisk || m.liqBeforeSl);
     drawAlignedBar(
       ctx,
       barX,
@@ -4466,32 +4478,36 @@
       tagW,
       colWidths,
       'SL',
-      m.isOverRisk ? '#dc2626' : (isLight ? '#c2410c' : '#d55e00'),
+      slDanger ? '#dc2626' : (isLight ? '#c2410c' : '#d55e00'),
       '#ffffff',
       slCells,
-      m.isOverRisk
+      slDanger
         ? (isLight ? 'rgba(254, 242, 242, 0.97)' : 'rgba(92, 16, 26, 0.96)')
         : (isLight ? 'rgba(255, 247, 237, 0.97)' : 'rgba(54, 22, 8, 0.95)'),
-      m.isOverRisk
+      slDanger
         ? (isLight ? '#991b1b' : '#fecaca')
         : (isLight ? '#7c2d12' : '#ffedd5'),
-      m.isOverRisk
+      slDanger
         ? (isLight ? '#dc2626' : '#f87171')
         : (isLight ? '#d55e00' : 'rgba(251, 146, 60, 0.65)')
     );
 
-    if (m.isOverRisk) {
+    if (slDanger) {
       const overRiskPct = Math.max(0, m.slAccPct - m.riskLimitPct);
-      const overText = `⚠️ 超限 -${overRiskPct.toFixed(2)}% (-${fmtUsdt(m.overRiskUsdt)} U)`;
+      const warnText = m.liqBeforeSl && m.isOverRisk
+        ? `⚡ 先强平后止损 · 超限 -${overRiskPct.toFixed(2)}% (-${fmtUsdt(m.overRiskUsdt)} U)`
+        : m.liqBeforeSl
+          ? `⚡ 先强平后止损 (强平 ${fmtPrice(m.liqPrice)})`
+          : `⚠️ 超限 -${overRiskPct.toFixed(2)}% (-${fmtUsdt(m.overRiskUsdt)} U)`;
       ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
-      const overTextW = ctx.measureText(overText).width + 16;
-      const canSitLeft = barX - leftX > overTextW + 20;
+      const warnTextW = ctx.measureText(warnText).width + 16;
+      const canSitLeft = barX - leftX > warnTextW + 20;
       const outY = tool.side === 'short' ? ySl - 22 : ySl + 22;
       drawPill(
         ctx,
         canSitLeft ? barX - 8 : leftX + 14,
         canSitLeft ? ySl : outY,
-        overText,
+        warnText,
         '#dc2626',
         '#ffffff',
         '#f87171',
@@ -5308,6 +5324,68 @@
       : `收藏当前 ${getTabDisplayLabel(state.symbol)}（${getMarketDisplayLabel(state.market)}）`;
   }
 
+  function getWatchlistTool(market, symbol) {
+    if (market === state.market && symbol === state.symbol) {
+      return state.tool;
+    }
+    const prof = symbolProfiles[`${market}:${symbol}`];
+    return prof && prof.tool ? prof.tool : null;
+  }
+
+  function computeWatchlistSignal(market, symbol, livePrice) {
+    const tool = getWatchlistTool(market, symbol);
+    if (!tool || !Number.isFinite(tool.entry) || !Number.isFinite(tool.sl) || !Number.isFinite(tool.tp)) {
+      return null;
+    }
+    const price = Number(livePrice) || 0;
+    const isLong = tool.side !== 'short';
+    const riskDist = Math.abs(tool.entry - tool.sl);
+    if (price > 0 && riskDist > 0) {
+      if ((isLong && price >= tool.tp) || (!isLong && price <= tool.tp)) {
+        return { kind: 'tp', text: '止盈', title: `现价已触及止盈目标 TP (${fmtPrice(tool.tp)})` };
+      }
+      if ((isLong && price <= tool.sl) || (!isLong && price >= tool.sl)) {
+        return { kind: 'sl', text: '止损', title: `现价已触及止损线 SL (${fmtPrice(tool.sl)})` };
+      }
+      const signedMove = isLong ? price - tool.entry : tool.entry - price;
+      const curR = signedMove / riskDist;
+      if (curR >= 3) {
+        return { kind: 'r3', text: '3R', title: `已触及 +3R 滚仓加仓位（当前 +${curR.toFixed(1)}R）` };
+      }
+      if (curR >= 2) {
+        return { kind: 'r2', text: '2R', title: `已触及 +2R 滚仓加仓位（当前 +${curR.toFixed(1)}R）` };
+      }
+      const entryGapPct = Math.abs(price - tool.entry) / Math.max(1e-9, tool.entry) * 100;
+      if (entryGapPct <= 0.35) {
+        return { kind: 'entry', text: '近开', title: `现价距计划开仓价 ${fmtPrice(tool.entry)} 仅 ${entryGapPct.toFixed(2)}%` };
+      }
+    }
+    return { kind: 'plan', text: '', title: `已保存风控计划 (${isLong ? 'Long' : 'Short'} @ ${fmtPrice(tool.entry)})` };
+  }
+
+  function applyWatchlistSignalDom(sigEl, sig) {
+    if (!sigEl) return;
+    if (!sig) {
+      if (sigEl.dataset.sigKey !== '') {
+        sigEl.dataset.sigKey = '';
+        sigEl.innerHTML = '';
+      }
+      return;
+    }
+    const sigKey = `${sig.kind}:${sig.text}`;
+    if (sigEl.dataset.sigKey === sigKey) {
+      const child = sigEl.firstElementChild;
+      if (child) child.title = sig.title;
+      return;
+    }
+    sigEl.dataset.sigKey = sigKey;
+    if (sig.kind === 'plan') {
+      sigEl.innerHTML = `<span class="wl-plan-dot" title="${sig.title}"></span>`;
+    } else {
+      sigEl.innerHTML = `<span class="wl-sig-badge sig-${sig.kind}" title="${sig.title}">${sig.text}</span>`;
+    }
+  }
+
   function patchWatchlistRowQuote(market, symbol, tick) {
     const key = `${market}:${symbol}`;
     const prev = wlQuoteMap.get(key) || {};
@@ -5348,6 +5426,8 @@
       domRef.chgEl.className = `wl-chg-pill ${nextPct >= 0 ? 'up' : 'down'}`;
     }
 
+    applyWatchlistSignalDom(domRef.sigEl, computeWatchlistSignal(market, symbol, nextPrice));
+
     if (nextVol || nextCn) {
       const volTip = nextVol ? ` · 24h额 $${fmtCompact(nextVol)}` : '';
       const cnTip = nextCn ? ` ${nextCn}` : '';
@@ -5368,8 +5448,6 @@
     const key = `${item.market}:${item.symbol}`;
     const quote = wlQuoteMap.get(key);
     const isCurrent = item.market === state.market && item.symbol === state.symbol;
-    const prof = symbolProfiles[key];
-    const hasPlan = Boolean(prof && prof.tool && Number.isFinite(prof.tool.entry));
 
     const row = document.createElement('div');
     row.className = `wl-row${isCurrent ? ' active' : ''}`;
@@ -5394,7 +5472,7 @@
       <div class="wl-row-left">
         <span class="wl-base">${baseText}</span>
         <span class="wl-mkt-tag ${item.market}">${getMarketDisplayLabel(item.market)}</span>
-        ${hasPlan ? '<span class="wl-plan-dot" title="已保存风控计划"></span>' : ''}
+        <span class="wl-sig-slot"></span>
       </div>
       <span class="wl-price">${priceStr}</span>
       <span class="wl-chg-pill ${chgClass}">${chgStr}</span>
@@ -5403,7 +5481,9 @@
 
     const priceEl = row.querySelector('.wl-price');
     const chgEl = row.querySelector('.wl-chg-pill');
-    wlRowDomMap.set(key, { row, priceEl, chgEl, flashTimer: null });
+    const sigEl = row.querySelector('.wl-sig-slot');
+    applyWatchlistSignalDom(sigEl, computeWatchlistSignal(item.market, item.symbol, quote ? quote.lastPrice : 0));
+    wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, flashTimer: null });
 
     row.addEventListener('click', (e) => {
       const delBtn = e.target.closest('.wl-del-btn');
@@ -6092,6 +6172,8 @@
       if (el.miniRiskBox) el.miniRiskBox.className = 'mini-stat-box safe';
       if (el.fabRiskText) el.fabRiskText.textContent = '风控';
       if (el.panelRestoreFab) el.panelRestoreFab.classList.remove('danger');
+      const curWlRef = wlRowDomMap.get(`${state.market}:${state.symbol}`);
+      if (curWlRef) applyWatchlistSignalDom(curWlRef.sigEl, null);
       return;
     }
 
@@ -6114,7 +6196,22 @@
     el.riskMeterFill.style.width = `${fillRatio}%`;
     el.riskPctDisplay.textContent = `-${m.slAccPct.toFixed(2)}% (-${fmtUsdt(m.slLossNet)} U)`;
 
-    if (m.isOverRisk) {
+    if (m.liqBeforeSl && m.isOverRisk) {
+      const overRiskPct = Math.max(0, m.slAccPct - riskPct);
+      el.riskMeterFill.style.background = '#f6465d';
+      el.riskPctDisplay.style.color = '#f6465d';
+      el.riskStatusTag.textContent = '⚡ 先强平后止损';
+      el.riskStatusTag.className = 'risk-status-tag danger';
+      el.riskAlertBanner.className = 'risk-alert-banner danger';
+      el.riskAlertBanner.textContent = `⚡ 强平(${fmtPrice(m.liqPrice)})早于止损 · 超限 -${overRiskPct.toFixed(2)}%`;
+    } else if (m.liqBeforeSl) {
+      el.riskMeterFill.style.background = '#f6465d';
+      el.riskPctDisplay.style.color = '#f6465d';
+      el.riskStatusTag.textContent = '⚡ 先强平后止损';
+      el.riskStatusTag.className = 'risk-status-tag danger';
+      el.riskAlertBanner.className = 'risk-alert-banner danger';
+      el.riskAlertBanner.textContent = `⚡ 强平价 (${fmtPrice(m.liqPrice)}) 早于止损，将先爆仓！`;
+    } else if (m.isOverRisk) {
       const overRiskPct = Math.max(0, m.slAccPct - riskPct);
       el.riskMeterFill.style.background = '#f6465d';
       el.riskPctDisplay.style.color = '#f6465d';
@@ -6122,13 +6219,6 @@
       el.riskStatusTag.className = 'risk-status-tag danger';
       el.riskAlertBanner.className = 'risk-alert-banner danger';
       el.riskAlertBanner.textContent = `⚠️ 超出 ${riskPct}% 上限 -${overRiskPct.toFixed(2)}% (-${fmtUsdt(m.overRiskUsdt)} U)`;
-    } else if (m.liqBeforeSl) {
-      el.riskMeterFill.style.background = '#fb923c';
-      el.riskPctDisplay.style.color = '#fb923c';
-      el.riskStatusTag.textContent = '⚡ 强平风险';
-      el.riskStatusTag.className = 'risk-status-tag danger';
-      el.riskAlertBanner.className = 'risk-alert-banner danger';
-      el.riskAlertBanner.textContent = `⚡ 强平价 (${fmtPrice(m.liqPrice)}) 早于止损价！`;
     } else if (m.slAccPct >= riskPct * 0.85) {
       el.riskMeterFill.style.background = '#f0b90b';
       el.riskPctDisplay.style.color = '#f0b90b';
@@ -6171,13 +6261,21 @@
     el.metricSl.title = el.metricSl.textContent;
     el.metricRiskPrice.textContent = m.riskLimitPrice !== null ? fmtPrice(m.riskLimitPrice) : '--';
 
-    el.metricLiqRow.classList.toggle('hidden', !state.showLiq);
+    // Always reveal Liq row when liquidation precedes SL (hard safety override!)
+    el.metricLiqRow.classList.toggle('hidden', !state.showLiq && !m.liqBeforeSl);
     if (m.liqPrice !== null) {
-      el.metricLiq.textContent = m.liqBeforeSl ? `⚠️ ${fmtPrice(m.liqPrice)} (早于SL!)` : fmtPrice(m.liqPrice);
+      el.metricLiq.textContent = m.liqBeforeSl ? `⚠️ ${fmtPrice(m.liqPrice)} (先强平!)` : fmtPrice(m.liqPrice);
       el.metricLiq.className = m.liqBeforeSl ? 'text-red' : 'text-amber';
     } else {
       el.metricLiq.textContent = state.market === 'spot' ? '现货无强平' : '无强平 (1x)';
       el.metricLiq.className = 'muted-val';
+    }
+
+    // Keep active symbol's watchlist signal badge synced in real time when dragging TP/Entry/SL
+    const curWlRef = wlRowDomMap.get(`${state.market}:${state.symbol}`);
+    if (curWlRef) {
+      const lastP = state.candles.length ? state.candles[state.candles.length - 1].close : (wlQuoteMap.get(`${state.market}:${state.symbol}`)?.lastPrice || 0);
+      applyWatchlistSignalDom(curWlRef.sigEl, computeWatchlistSignal(state.market, state.symbol, lastP));
     }
 
     el.metricFeeRow.classList.toggle('hidden', !state.includeFee);
@@ -7274,6 +7372,126 @@
       });
     }
   });
+
+  // One-Click Clean High-DPI Chart Snapshot (Clipboard Copy with Instant PNG Download Fallback)
+  async function captureChartSnapshot() {
+    if (!canvas || !canvas.width || !canvas.height) return;
+    render();
+    const dpr = window.devicePixelRatio || 1;
+    const isLight = state.chartTheme === 'light';
+    const headerH = 40;
+    const outW = canvas.width;
+    const outH = canvas.height + Math.round(headerH * dpr);
+
+    const off = document.createElement('canvas');
+    off.width = outW;
+    off.height = outH;
+    const octx = off.getContext('2d');
+
+    // Fill crisp header bar matching active theme
+    octx.save();
+    octx.scale(dpr, dpr);
+    const cssW = outW / dpr;
+    octx.fillStyle = isLight ? '#f8fafc' : '#0b0f17';
+    octx.fillRect(0, 0, cssW, headerH);
+    octx.strokeStyle = isLight ? '#e2e8f0' : '#1e2634';
+    octx.lineWidth = 1;
+    octx.beginPath();
+    octx.moveTo(0, headerH - 0.5);
+    octx.lineTo(cssW, headerH - 0.5);
+    octx.stroke();
+
+    const mktLabel = getMarketDisplayLabel(state.market);
+    const lastC = state.candles.length ? state.candles[state.candles.length - 1] : null;
+    const lastPrice = lastC ? lastC.close : state.tickerMeta?.lastPrice;
+    const pct = state.tickerMeta && Number.isFinite(state.tickerMeta.priceChangePct)
+      ? state.tickerMeta.priceChangePct
+      : null;
+
+    octx.textBaseline = 'middle';
+    octx.textAlign = 'left';
+    let lx = 14;
+    const cy = headerH / 2;
+
+    const symTxt = `${formatDisplaySymbol(state.symbol)} · ${state.interval} (${mktLabel})`;
+    octx.font = '700 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    octx.fillStyle = isLight ? '#0f172a' : '#f1f5f9';
+    octx.fillText(symTxt, lx, cy);
+    lx += octx.measureText(symTxt).width + 12;
+
+    if (lastPrice) {
+      const pTxt = fmtPrice(lastPrice);
+      octx.font = '700 13px "SF Mono", Menlo, monospace';
+      octx.fillStyle = lastC && lastC.close >= lastC.open
+        ? (isLight ? '#059669' : '#10b981')
+        : (isLight ? '#dc2626' : '#f43f5e');
+      octx.fillText(pTxt, lx, cy);
+      lx += octx.measureText(pTxt).width + 8;
+    }
+
+    if (pct !== null) {
+      const pctTxt = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+      octx.font = '600 11.5px "SF Mono", Menlo, monospace';
+      octx.fillStyle = pct >= 0 ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#fb7185');
+      octx.fillText(pctTxt, lx, cy);
+      lx += octx.measureText(pctTxt).width + 14;
+    }
+
+    const m = computeMetrics();
+    if (state.tool && m && !state.toolHidden) {
+      const planTxt = `${m.side === 'long' ? '做多 Long' : '做空 Short'}  |  Entry ${fmtPrice(m.entry)}  |  SL ${fmtPrice(m.sl)} (-${m.slAccPct.toFixed(2)}%)  |  TP ${fmtPrice(m.tp)} (+${m.tpAccPct.toFixed(2)}%)  |  R/R ${m.rr.toFixed(2)}  |  仓位 ${fmtUsdtCompact(m.notional)}U`;
+      octx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      octx.fillStyle = isLight ? '#334155' : '#94a3b8';
+      const rightReserve = 175;
+      if (lx + octx.measureText(planTxt).width < cssW - rightReserve) {
+        octx.fillText(planTxt, lx, cy);
+      }
+    }
+
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = `RiskChart Pro · ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    octx.textAlign = 'right';
+    octx.font = '600 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+    octx.fillStyle = isLight ? '#64748b' : '#64748b';
+    octx.fillText(stamp, cssW - 14, cy);
+    octx.restore();
+
+    // Stamp main chart canvas pixel-for-pixel right below header
+    octx.drawImage(canvas, 0, Math.round(headerH * dpr));
+
+    const downloadBlob = (blob) => {
+      const fname = `RiskChart-${state.symbol}-${state.interval}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.png`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1200);
+    };
+
+    off.toBlob(async (blob) => {
+      if (!blob) {
+        showToast('截图生成失败', true);
+        return;
+      }
+      if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof window.ClipboardItem === 'function') {
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          showToast('📸 已复制高清图表截图到剪贴板！');
+          return;
+        } catch (_) {}
+      }
+      downloadBlob(blob);
+      showToast('📸 已保存高清图表截图 PNG（可直接拖入笔记或推文）');
+    }, 'image/png');
+  }
+
+  if (el.snapshotBtn) {
+    el.snapshotBtn.addEventListener('click', captureChartSnapshot);
+  }
 
   // Right Panel Simple Collapse/Expand Toggle
   if (el.panelToggleBtn) {
