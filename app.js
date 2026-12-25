@@ -2465,8 +2465,8 @@
     const isLight = state.chartTheme === 'light';
     if (state.candleStyle === 'mono') {
       return isUp
-        ? { fill: isLight ? '#334155' : '#475569', line: isLight ? '#475569' : '#94a3b8' }
-        : { fill: '#d96b52', line: '#d96b52' };
+        ? { fill: isLight ? '#c9543c' : '#d96b52', line: isLight ? '#c9543c' : '#d96b52' }
+        : { fill: isLight ? '#334155' : '#475569', line: isLight ? '#475569' : '#d8dde6' };
     }
     if (state.candleStyle === 'classic') {
       return isUp
@@ -3752,8 +3752,8 @@
       } else if (state.candleStyle === 'mono') {
         const isLight = state.chartTheme === 'light';
         if (isUp) {
-          // 涨 = 空心白/深灰框（影线裁切在实体外，不穿心）
-          const color = isLight ? '#334155' : '#d8dde6';
+          // 涨 = 空心暖红框（影线裁切在实体外，不穿心）
+          const color = isLight ? '#c9543c' : '#d96b52';
           ctx.strokeStyle = color;
           ctx.lineWidth = 1.25;
           ctx.beginPath();
@@ -3777,8 +3777,8 @@
             Math.max(1, Math.round(bh) - 1)
           );
         } else {
-          // 跌 = 实心暖陶红
-          const color = isLight ? '#c9543c' : '#d96b52';
+          // 跌 = 实心银白（夜间）/ 实心深灰（日间）
+          const color = isLight ? '#334155' : '#d8dde6';
           ctx.strokeStyle = color;
           ctx.fillStyle = color;
           ctx.lineWidth = 1.25;
