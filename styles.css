@@ -588,6 +588,24 @@ body[data-theme="light"] .boll-chip:has(input:checked) {
   background: rgba(14, 116, 144, 0.1);
 }
 
+.vwap-chip:has(input:checked) {
+  color: #f472b6;
+  background: rgba(244, 114, 182, 0.13);
+}
+body[data-theme="light"] .vwap-chip:has(input:checked) {
+  color: #db2777;
+  background: rgba(219, 39, 119, 0.1);
+}
+
+.oi-chip:has(input:checked) {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+}
+body[data-theme="light"] .oi-chip:has(input:checked) {
+  color: #b45309;
+  background: rgba(180, 83, 9, 0.11);
+}
+
 .obv-chip:has(input:checked) {
   color: #38bdf8;
   background: rgba(56, 189, 248, 0.13);
@@ -948,6 +966,8 @@ body[data-theme="light"] .rsi-chip:has(input:checked) {
 .ema200-text { color: #3b82f6; }
 .boll-text { color: #22d3ee; }
 body[data-theme="light"] .boll-text { color: #0e7490; }
+.vwap-text { color: #f472b6; }
+body[data-theme="light"] .vwap-text { color: #db2777; }
 
 .ohlc-hist-badge {
   font-size: 10px;

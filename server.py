@@ -1131,6 +1131,87 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             self._send_bytes(200, json.dumps({'items': items}, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
             return
 
+        if path == '/api/oi':
+            qs = urllib.parse.parse_qs(parsed.query)
+            symbol = (qs.get('symbol', ['BTCUSDT'])[0] or 'BTCUSDT').upper().strip()
+            interval = (qs.get('interval', ['1h'])[0] or '1h').strip()
+            period_map = {
+                '1m': '5m', '3m': '5m', '5m': '5m',
+                '15m': '15m', '30m': '30m',
+                '1h': '1h', '2h': '2h', '4h': '4h',
+                '6h': '6h', '12h': '12h',
+                '1d': '1d', '3d': '1d', '1w': '1d', '1M': '1d',
+            }
+            period = period_map.get(interval, '1h')
+            cache_key = f'oi_{symbol}_{period}'
+            with _cache_lock:
+                cached = _mem_cache.get(cache_key)
+                if cached and (time.time() - cached[0]) < 15:
+                    self._send_bytes(200, cached[1], 'application/json; charset=utf-8')
+                    return
+            try:
+                hist_url = f'https://fapi.binance.com/futures/data/openInterestHist?symbol={urllib.parse.quote(symbol)}&period={period}&limit=500'
+                live_url = f'https://fapi.binance.com/fapi/v1/openInterest?symbol={urllib.parse.quote(symbol)}'
+                res_box = {'hist': [], 'live': None}
+
+                def _fetch_hist():
+                    try:
+                        raw = fetch_json(hist_url, timeout=8)
+                        if isinstance(raw, list):
+                            res_box['hist'] = raw
+                    except Exception:
+                        pass
+
+                def _fetch_live():
+                    try:
+                        raw = fetch_json(live_url, timeout=6)
+                        if isinstance(raw, dict):
+                            res_box['live'] = raw
+                    except Exception:
+                        pass
+
+                t1 = threading.Thread(target=_fetch_hist)
+                t2 = threading.Thread(target=_fetch_live)
+                t1.start()
+                t2.start()
+                t1.join(timeout=8.5)
+                t2.join(timeout=6.5)
+
+                items = []
+                for row in res_box['hist']:
+                    try:
+                        ts = int(row.get('timestamp', 0))
+                        qty = float(row.get('sumOpenInterest', 0))
+                        val = float(row.get('sumOpenInterestValue', 0))
+                        if ts > 0 and (qty > 0 or val > 0):
+                            items.append([ts, qty, val])
+                    except Exception:
+                        continue
+                items.sort(key=lambda x: x[0])
+
+                live_qty = None
+                live_time = None
+                if res_box['live'] and res_box['live'].get('openInterest') is not None:
+                    try:
+                        live_qty = float(res_box['live']['openInterest'])
+                        live_time = int(res_box['live'].get('time') or int(time.time() * 1000))
+                    except Exception:
+                        pass
+
+                payload = json.dumps({
+                    'symbol': symbol,
+                    'period': period,
+                    'liveQty': live_qty,
+                    'liveTime': live_time,
+                    'items': items,
+                }, separators=(',', ':')).encode('utf-8')
+                with _cache_lock:
+                    _mem_cache[cache_key] = (time.time(), payload)
+                self._send_bytes(200, payload, 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
         if path == '/api/mtf':
             qs = urllib.parse.parse_qs(parsed.query)
             market = (qs.get('market', ['futures'])[0] or 'futures').lower()

@@ -126,9 +126,14 @@
     ema55: [],
     ema200: [],
     boll: { mid: [], up: [], dn: [] },
+    vwap: { line: [], up1: [], dn1: [], up2: [], dn2: [], resets: new Set(), anchorLabel: 'D' },
     obv: [],
     obvMa: [],
     rsiSeries: [[], [], []],
+    oiRaw: null, // { symbol, period, liveQty, liveTime, items: [[ts, qty, usdtVal]] }
+    oiSeries: [],
+    oiMa: [],
+    oiLoading: false,
     macroSignals: [], // [{ idx, type: 'golden'|'dead'|'dot_up'|'dot_down', price }]
     td9Signals: [], // [{ idx, num: 9|13, dir: 'up'|'down', price }]
     pdh: null,
@@ -144,10 +149,14 @@
     showPdh: Boolean(saved.showPdh),
     showBoll: Boolean(saved.showBoll),
     bollParams: saved.bollParams || { period: 20, mult: 2 },
+    showVwap: Boolean(saved.showVwap),
+    vwapParams: saved.vwapParams || { anchor: 'auto', band1: false, band2: false },
     usPrePost: Boolean(saved.usPrePost),
     showObv: Boolean(saved.showObv),
     showRsi: Boolean(saved.showRsi),
+    showOi: Boolean(saved.showOi),
     obvParams: saved.obvParams || { showMa: true, maType: 'SMA', maPeriod: 30 },
+    oiParams: saved.oiParams || { unit: 'usdt', showMa: true, maPeriod: 20 },
     rsiParams: saved.rsiParams || {
       lines: [
         { enabled: true, period: 14, color: '#a855f7' },
@@ -620,10 +629,14 @@
           showPdh: state.showPdh,
           showBoll: state.showBoll,
           bollParams: state.bollParams,
+          showVwap: state.showVwap,
+          vwapParams: state.vwapParams,
           usPrePost: state.usPrePost,
           showObv: state.showObv,
           showRsi: state.showRsi,
+          showOi: state.showOi,
           obvParams: state.obvParams,
+          oiParams: state.oiParams,
           rsiParams: state.rsiParams,
           alerts: state.alerts,
           scaleMode: state.scaleMode,
@@ -674,6 +687,21 @@
     bollPeriodInput: document.getElementById('bollPeriodInput'),
     bollMultInput: document.getElementById('bollMultInput'),
     bollResetBtn: document.getElementById('bollResetBtn'),
+    vwapToggle: document.getElementById('vwapToggle'),
+    vwapCfgBtn: document.getElementById('vwapCfgBtn'),
+    vwapParamMenu: document.getElementById('vwapParamMenu'),
+    vwapAnchorSelect: document.getElementById('vwapAnchorSelect'),
+    vwapBand1Toggle: document.getElementById('vwapBand1Toggle'),
+    vwapBand2Toggle: document.getElementById('vwapBand2Toggle'),
+    vwapResetBtn: document.getElementById('vwapResetBtn'),
+    oiWrap: document.getElementById('oiWrap'),
+    oiToggle: document.getElementById('oiToggle'),
+    oiCfgBtn: document.getElementById('oiCfgBtn'),
+    oiParamMenu: document.getElementById('oiParamMenu'),
+    oiUnitSelect: document.getElementById('oiUnitSelect'),
+    oiMaToggle: document.getElementById('oiMaToggle'),
+    oiMaPeriodInput: document.getElementById('oiMaPeriodInput'),
+    oiResetBtn: document.getElementById('oiResetBtn'),
     usPrePostWrap: document.getElementById('usPrePostWrap'),
     usPrePostToggle: document.getElementById('usPrePostToggle'),
     obvToggle: document.getElementById('obvToggle'),
@@ -756,6 +784,7 @@
     legendEma55: document.getElementById('legendEma55'),
     legendEma200: document.getElementById('legendEma200'),
     legendBoll: document.getElementById('legendBoll'),
+    legendVwap: document.getElementById('legendVwap'),
     historySpanBadge: document.getElementById('historySpanBadge'),
 
     calcModeGroup: document.getElementById('calcModeGroup'),
@@ -1209,6 +1238,175 @@
     return out;
   }
 
+  const usDateFmt = (() => {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/New_York',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+    } catch (_) {
+      return null;
+    }
+  })();
+
+  function getEffectiveVwapAnchor(params, interval) {
+    const raw = params?.anchor || 'auto';
+    if (raw !== 'auto') return raw;
+    if (interval === '1w' || interval === '1M') return 'Y';
+    if (interval === '1d' || interval === '3d') return 'M';
+    return 'D';
+  }
+
+  function getVwapBucketKey(timeMs, anchor, market) {
+    if (market === 'us' && usDateFmt && (anchor === 'D' || anchor === 'M' || anchor === 'Y')) {
+      const ymd = usDateFmt.format(new Date(timeMs)); // YYYY-MM-DD in ET
+      if (anchor === 'D') return ymd;
+      if (anchor === 'M') return ymd.slice(0, 7);
+      return ymd.slice(0, 4);
+    }
+    const d = new Date(timeMs);
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth() + 1;
+    const day = d.getUTCDate();
+    if (anchor === 'Y') return `${y}`;
+    if (anchor === 'M') return `${y}-${m}`;
+    if (anchor === 'W') {
+      const dayOfWeek = (d.getUTCDay() + 6) % 7; // Mon=0..Sun=6
+      const monMs = Date.UTC(y, m - 1, day - dayOfWeek);
+      return `W${monMs}`;
+    }
+    return `${y}-${m}-${day}`;
+  }
+
+  function computeVWAP(candles, params, market, interval) {
+    const n = candles.length;
+    const anchor = getEffectiveVwapAnchor(params, interval);
+    const line = new Array(n).fill(null);
+    const up1 = new Array(n).fill(null);
+    const dn1 = new Array(n).fill(null);
+    const up2 = new Array(n).fill(null);
+    const dn2 = new Array(n).fill(null);
+    const resets = new Set();
+
+    let prevKey = null;
+    let cumPV = 0;
+    let cumV = 0;
+    let cumP2V = 0;
+
+    for (let i = 0; i < n; i++) {
+      const c = candles[i];
+      const key = getVwapBucketKey(c.time, anchor, market);
+      if (key !== prevKey) {
+        if (prevKey !== null) resets.add(i);
+        prevKey = key;
+        cumPV = 0;
+        cumV = 0;
+        cumP2V = 0;
+      }
+      const tp = (c.high + c.low + c.close) / 3;
+      const v = Math.max(0, Number(c.volume) || 0);
+      cumPV += tp * v;
+      cumV += v;
+      cumP2V += tp * tp * v;
+
+      const vw = cumV > 0 ? cumPV / cumV : tp;
+      const variance = cumV > 0 ? Math.max(0, cumP2V / cumV - vw * vw) : 0;
+      const sd = Math.sqrt(variance);
+      line[i] = vw;
+      up1[i] = vw + sd;
+      dn1[i] = Math.max(1e-9, vw - sd);
+      up2[i] = vw + 2 * sd;
+      dn2[i] = Math.max(1e-9, vw - 2 * sd);
+    }
+    return { line, up1, dn1, up2, dn2, resets, anchorLabel: anchor };
+  }
+
+  let oiFetchReqId = 0;
+  function alignOiToCandles() {
+    const n = state.candles.length;
+    const series = new Array(n).fill(null);
+    const ma = new Array(n).fill(null);
+    const raw = state.oiRaw;
+    if (state.market !== 'futures' || !n || !raw || raw.symbol !== state.symbol) {
+      state.oiSeries = series;
+      state.oiMa = ma;
+      return;
+    }
+
+    const useUsdt = (state.oiParams?.unit || 'usdt') === 'usdt';
+    const items = Array.isArray(raw.items) ? raw.items : [];
+    const stepMs = window.BinanceIntervalMs(state.interval);
+    const oiStepMs = window.BinanceIntervalMs(raw.period || '1h');
+    const maxGap = Math.max(stepMs, oiStepMs) * 1.6;
+
+    if (items.length) {
+      let j = 0;
+      const firstTs = items[0][0];
+      for (let i = 0; i < n; i++) {
+        const ct = state.candles[i].time;
+        if (ct + maxGap < firstTs) continue;
+        while (j + 1 < items.length && items[j + 1][0] <= ct + stepMs * 0.5) {
+          j++;
+        }
+        if (Math.abs(items[j][0] - ct) <= maxGap || (items[j][0] <= ct && ct - items[j][0] <= maxGap)) {
+          const val = useUsdt ? items[j][2] : items[j][1];
+          if (Number.isFinite(val) && val > 0) series[i] = val;
+        }
+      }
+    }
+
+    // Patch latest candle with live /fapi/v1/openInterest reading
+    if (Number.isFinite(raw.liveQty) && raw.liveQty > 0 && n > 0) {
+      const lastClose = state.candles[n - 1].close;
+      series[n - 1] = useUsdt ? raw.liveQty * lastClose : raw.liveQty;
+    }
+
+    // Optional SMA over valid OI points
+    const maP = Math.max(2, Math.min(120, Math.round(Number(state.oiParams?.maPeriod) || 20)));
+    if (state.oiParams?.showMa) {
+      const win = [];
+      let sum = 0;
+      for (let i = 0; i < n; i++) {
+        const v = series[i];
+        if (!Number.isFinite(v)) continue;
+        win.push(v);
+        sum += v;
+        if (win.length > maP) sum -= win.shift();
+        if (win.length === maP) ma[i] = sum / maP;
+      }
+    }
+
+    state.oiSeries = series;
+    state.oiMa = ma;
+  }
+
+  async function loadOiData() {
+    if (state.market !== 'futures' || !state.showOi) return;
+    const reqId = ++oiFetchReqId;
+    const targetSym = state.symbol;
+    const targetIv = state.interval;
+    state.oiLoading = true;
+    try {
+      const res = await fetch(`/api/oi?symbol=${encodeURIComponent(targetSym)}&interval=${encodeURIComponent(targetIv)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (reqId !== oiFetchReqId || state.market !== 'futures' || state.symbol !== targetSym || state.interval !== targetIv) {
+        return;
+      }
+      state.oiRaw = data;
+      state.oiLoading = false;
+      alignOiToCandles();
+      render();
+    } catch (_) {
+      if (reqId === oiFetchReqId) {
+        state.oiLoading = false;
+        render();
+      }
+    }
+  }
+
   function recalcSubIndicators() {
     const obvRes = computeOBV(state.candles, state.obvParams);
     state.obv = obvRes.obv;
@@ -1216,6 +1414,9 @@
     state.rsiSeries = state.rsiParams.lines.map((line) =>
       line.enabled ? computeRSI(state.candles, line.period) : []
     );
+    if (state.market === 'futures' && state.showOi) {
+      alignOiToCandles();
+    }
   }
 
   function recalcIndicators() {
@@ -1225,7 +1426,12 @@
     const bp = Math.max(2, Math.min(200, Math.round(Number(state.bollParams?.period) || 20)));
     const bm = Math.max(0.5, Math.min(5, Number(state.bollParams?.mult) || 2));
     state.boll = computeBOLL(state.candles, bp, bm);
-    if (state.showObv || state.showRsi) recalcSubIndicators();
+    if (state.showVwap) {
+      state.vwap = computeVWAP(state.candles, state.vwapParams, state.market, state.interval);
+    }
+    if (state.showObv || state.showRsi || (state.market === 'futures' && state.showOi)) {
+      recalcSubIndicators();
+    }
     computeMacroSignals();
     computeTD9();
   }
@@ -1266,7 +1472,10 @@
     const nowTs = Date.now();
     if (nowTs - lastHeavyTickCalcAt < 350) return;
     lastHeavyTickCalcAt = nowTs;
-    if (state.showObv || state.showRsi) {
+    if (state.showVwap) {
+      state.vwap = computeVWAP(state.candles, state.vwapParams, state.market, state.interval);
+    }
+    if (state.showObv || state.showRsi || (state.market === 'futures' && state.showOi)) {
       recalcSubIndicators();
     }
     const prevLast = state.macroSignals.length ? state.macroSignals[state.macroSignals.length - 1] : null;
@@ -1364,11 +1573,14 @@
     const activeIds = [];
     if (state.showObv) activeIds.push('obv');
     if (state.showRsi) activeIds.push('rsi');
-    const subH = activeIds.length === 2
-      ? Math.max(72, Math.min(96, Math.floor(totalPlotH * 0.165)))
-      : activeIds.length === 1
-        ? Math.max(82, Math.min(114, Math.floor(totalPlotH * 0.19)))
-        : 0;
+    if (state.market === 'futures' && state.showOi) activeIds.push('oi');
+    const subH = activeIds.length >= 3
+      ? Math.max(66, Math.min(82, Math.floor(totalPlotH * 0.14)))
+      : activeIds.length === 2
+        ? Math.max(72, Math.min(96, Math.floor(totalPlotH * 0.165)))
+        : activeIds.length === 1
+          ? Math.max(82, Math.min(114, Math.floor(totalPlotH * 0.19)))
+          : 0;
     const totalSubH = activeIds.length * subH;
     const plotH = Math.max(120, totalPlotH - totalSubH);
     const subPanes = activeIds.map((id, idx) => {
@@ -2230,6 +2442,7 @@
     }
     drawCandlesAndHiLo(plotW, plotH, pal);
     drawEMAs(plotW, plotH, pal);
+    if (state.showVwap) drawVWAP(plotW, plotH);
     if (state.showTd9) drawTD9(plotW, plotH);
     if (state.showEma[21] && state.showEma[200]) drawMacroSignals(plotW, plotH);
     drawHLines(plotW, plotH);
@@ -2257,10 +2470,11 @@
 
     ctx.restore();
 
-    // 2.5 Sub-Indicator Panes (OBV & RSI)
+    // 2.5 Sub-Indicator Panes (OBV, RSI & Futures OI)
     for (const pane of subPanes) {
       if (pane.id === 'obv') drawObvPane(pane, plotW, w, pal);
       else if (pane.id === 'rsi') drawRsiPane(pane, plotW, w, pal);
+      else if (pane.id === 'oi') drawOiPane(pane, plotW, w, pal);
     }
 
     // Full-height vertical crosshair across main chart + all sub-panes
@@ -2697,6 +2911,204 @@
     }
   }
 
+  function drawOiPane(pane, plotW, w, pal) {
+    const { top, bottom, height } = pane;
+    const padT = 20;
+    const padB = 7;
+    const innerH = Math.max(20, height - padT - padB);
+    const isLight = state.chartTheme === 'light';
+    const useUsdt = (state.oiParams?.unit || 'usdt') === 'usdt';
+    const fmtOi = (v) => (Number.isFinite(v) ? (useUsdt ? `$${fmtCompact(v)}` : fmtCompact(v)) : '--');
+
+    // Top divider
+    ctx.strokeStyle = pal.axisLine;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, top + 0.5);
+    ctx.lineTo(w, top + 0.5);
+    ctx.stroke();
+
+    const visibleBars = Math.ceil(plotW / state.barSpacing) + 2;
+    const rightIdx = Math.floor(state.scrollRightIdx);
+    const leftIdx = Math.max(0, rightIdx - visibleBars);
+    const endIdx = Math.min(state.candles.length - 1, rightIdx);
+
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = leftIdx; i <= endIdx; i++) {
+      const v = state.oiSeries[i];
+      if (Number.isFinite(v)) {
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      const m = state.oiMa[i];
+      if (state.oiParams?.showMa && Number.isFinite(m)) {
+        if (m < lo) lo = m;
+        if (m > hi) hi = m;
+      }
+    }
+
+    const hasData = Number.isFinite(lo) && Number.isFinite(hi);
+    if (!hasData) {
+      ctx.font = '600 10.5px "SF Mono", Menlo, monospace';
+      ctx.fillStyle = pal.axisText;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      const msg = state.oiLoading ? 'OI 持仓量 · 正在加载...' : 'OI 持仓量 · 当前视角无持仓历史（币安保留近30天）';
+      ctx.fillText(msg, 10, top + 5);
+      return;
+    }
+
+    if (hi === lo) {
+      hi *= 1.01;
+      lo *= 0.99;
+    }
+    const pad = (hi - lo) * 0.1;
+    lo = Math.max(0, lo - pad);
+    hi += pad;
+    const valToY = (v) => top + padT + ((hi - v) / Math.max(1e-9, hi - lo)) * innerH;
+
+    // Grid & right-axis tick labels
+    ctx.strokeStyle = pal.grid;
+    ctx.lineWidth = 1;
+    const mid = (hi + lo) / 2;
+    [hi - pad, mid, lo + pad].forEach((val) => {
+      const y = Math.round(valToY(val)) + 0.5;
+      if (y > top + 14 && y < bottom - 4) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(plotW, y);
+        ctx.stroke();
+        ctx.fillStyle = pal.axisText;
+        ctx.font = '10px "SF Mono", Menlo, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fmtOi(val), plotW + 6, y);
+      }
+    });
+
+    // Clipped OI area + line + MA
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, top + 1, plotW, height - 1);
+    ctx.clip();
+
+    const mainCol = isLight ? '#d97706' : '#f59e0b';
+    const pts = [];
+    for (let i = Math.max(0, leftIdx - 1); i <= endIdx; i++) {
+      const v = state.oiSeries[i];
+      if (!Number.isFinite(v)) continue;
+      pts.push([idxToX(i, plotW), valToY(v)]);
+    }
+
+    if (pts.length >= 2) {
+      // Soft vertical area fill
+      const grad = ctx.createLinearGradient(0, top + padT, 0, bottom);
+      grad.addColorStop(0, isLight ? 'rgba(217, 119, 6, 0.20)' : 'rgba(245, 158, 11, 0.24)');
+      grad.addColorStop(1, 'rgba(245, 158, 11, 0.01)');
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], bottom);
+      pts.forEach(([x, y]) => ctx.lineTo(x, y));
+      ctx.lineTo(pts[pts.length - 1][0], bottom);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Main OI line
+      ctx.beginPath();
+      pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+      ctx.strokeStyle = mainCol;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    // Optional OI MA line
+    if (state.oiParams?.showMa) {
+      ctx.beginPath();
+      let started = false;
+      for (let i = Math.max(0, leftIdx - 1); i <= endIdx; i++) {
+        const m = state.oiMa[i];
+        if (!Number.isFinite(m)) continue;
+        const x = idxToX(i, plotW);
+        const y = valToY(m);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.strokeStyle = isLight ? 'rgba(71, 85, 105, 0.72)' : 'rgba(148, 163, 184, 0.75)';
+      ctx.lineWidth = 1.15;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Hover horizontal crosshair inside OI pane
+    if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= top && state.mouseY <= bottom) {
+      ctx.strokeStyle = pal.crosshair;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, state.mouseY);
+      ctx.lineTo(plotW, state.mouseY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+
+    // Top-left live legend (clickable to open OI params!)
+    const readIdx = state.hoverBarIdx >= 0 && state.hoverBarIdx < state.candles.length
+      ? state.hoverBarIdx
+      : state.candles.length - 1;
+    const val = state.oiSeries[readIdx];
+    const prevVal = readIdx > 0 ? state.oiSeries[readIdx - 1] : null;
+    const chgPct = Number.isFinite(val) && Number.isFinite(prevVal) && prevVal > 0
+      ? ((val - prevVal) / prevVal) * 100
+      : null;
+    const maVal = state.oiMa[readIdx];
+    const periodLbl = state.oiRaw?.period || state.interval;
+    const unitLbl = useUsdt ? 'USDT' : state.symbol.replace(/USDT$/, '');
+
+    ctx.font = '600 10.5px "SF Mono", Menlo, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    let lx = 10;
+    const ly = top + 5;
+    const t1 = `OI(${unitLbl}·${periodLbl}) ${fmtOi(val)}`;
+    ctx.fillStyle = mainCol;
+    ctx.fillText(t1, lx, ly);
+    lx += ctx.measureText(t1).width + 8;
+
+    if (chgPct !== null) {
+      const tChg = `${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%`;
+      ctx.fillStyle = chgPct >= 0 ? '#10b981' : '#f43f5e';
+      ctx.fillText(tChg, lx, ly);
+      lx += ctx.measureText(tChg).width + 8;
+    }
+
+    if (state.oiParams?.showMa && Number.isFinite(maVal)) {
+      const tMa = `MA${state.oiParams.maPeriod || 20} ${fmtOi(maVal)}`;
+      ctx.fillStyle = pal.axisText;
+      ctx.fillText(tMa, lx, ly);
+      lx += ctx.measureText(tMa).width + 8;
+    }
+    ctx.fillStyle = pal.axisText;
+    ctx.fillText('⚙', lx, ly);
+
+    // Right-axis live OI tag
+    const lastOi = state.oiSeries[state.candles.length - 1];
+    if (Number.isFinite(lastOi)) {
+      const yTag = Math.max(top + 10, Math.min(bottom - 10, valToY(lastOi)));
+      drawSubAxisTag(plotW, yTag, fmtOi(lastOi), isLight ? '#b45309' : '#d97706', '#ffffff');
+    }
+    if (state.mouseX >= 0 && state.mouseX <= plotW && state.mouseY >= top && state.mouseY <= bottom) {
+      const hv = hi - ((state.mouseY - (top + padT)) / innerH) * (hi - lo);
+      drawSubAxisTag(plotW, state.mouseY, fmtOi(Math.max(0, hv)), '#2a3444', '#f8fafc');
+    }
+  }
+
   function drawGridAndAxes(plotW, plotH, totalPlotH, w, h, pal) {
     const ticks = generatePriceTicks(plotH);
 
@@ -2840,6 +3252,57 @@
       }
     }
     ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawVWAP(plotW, plotH) {
+    const vw = state.vwap;
+    if (!vw || !vw.line || !vw.line.length) return;
+    const isLight = state.chartTheme === 'light';
+    const visibleBars = Math.ceil(plotW / state.barSpacing) + 4;
+    const rightIdx = Math.floor(state.scrollRightIdx);
+    const leftIdx = Math.max(0, rightIdx - visibleBars);
+    const endIdx = Math.min(state.candles.length - 1, rightIdx);
+
+    const drawSegmentedSeries = (arr, color, lineWidth, dash = []) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      let started = false;
+      for (let i = leftIdx; i <= endIdx; i++) {
+        const val = arr[i];
+        if (!Number.isFinite(val)) {
+          started = false;
+          continue;
+        }
+        if (vw.resets && vw.resets.has(i)) started = false;
+        const x = idxToX(i, plotW);
+        const y = priceToY(val, plotH);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+
+    ctx.save();
+    if (state.vwapParams?.band2) {
+      const c2 = isLight ? 'rgba(219, 39, 119, 0.34)' : 'rgba(244, 114, 182, 0.36)';
+      drawSegmentedSeries(vw.up2, c2, 1, [3, 4]);
+      drawSegmentedSeries(vw.dn2, c2, 1, [3, 4]);
+    }
+    if (state.vwapParams?.band1) {
+      const c1 = isLight ? 'rgba(219, 39, 119, 0.52)' : 'rgba(244, 114, 182, 0.52)';
+      drawSegmentedSeries(vw.up1, c1, 1.1, [4, 3]);
+      drawSegmentedSeries(vw.dn1, c1, 1.1, [4, 3]);
+    }
+    const mainCol = isLight ? '#db2777' : '#f472b6';
+    drawSegmentedSeries(vw.line, mainCol, 1.65, []);
     ctx.restore();
   }
 
@@ -4677,6 +5140,12 @@
     const bp = state.bollParams?.period || 20;
     const bm = state.bollParams?.mult || 2;
     el.legendBoll.textContent = state.showBoll && bUp && bDn ? `BOLL(${bp},${bm}) ${fmtPrice(bUp)} / ${fmtPrice(bDn)}` : '';
+    const vwapVal = state.vwap?.line ? state.vwap.line[idx] : null;
+    if (el.legendVwap) {
+      el.legendVwap.textContent = state.showVwap && Number.isFinite(vwapVal)
+        ? `VWAP(${state.vwap.anchorLabel || 'D'}) ${fmtPrice(vwapVal)}`
+        : '';
+    }
   }
 
   // ---------------- Watchlist & All-Binance Symbol Search Modal ----------------
@@ -5048,6 +5517,7 @@
       el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === mkt));
       el.symbolCountBadge.textContent = mkt === 'us' ? '全美股' : '全部';
       if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', mkt !== 'us');
+      if (el.oiWrap) el.oiWrap.classList.toggle('hidden', mkt !== 'futures');
       state.catalogLoadedMarket = null;
     }
 
@@ -5420,6 +5890,15 @@
     el.bollToggle.checked = state.showBoll;
     if (el.bollPeriodInput) el.bollPeriodInput.value = state.bollParams?.period || 20;
     if (el.bollMultInput) el.bollMultInput.value = state.bollParams?.mult || 2;
+    if (el.vwapToggle) el.vwapToggle.checked = state.showVwap;
+    if (el.vwapAnchorSelect) el.vwapAnchorSelect.value = state.vwapParams?.anchor || 'auto';
+    if (el.vwapBand1Toggle) el.vwapBand1Toggle.checked = Boolean(state.vwapParams?.band1);
+    if (el.vwapBand2Toggle) el.vwapBand2Toggle.checked = Boolean(state.vwapParams?.band2);
+    if (el.oiWrap) el.oiWrap.classList.toggle('hidden', state.market !== 'futures');
+    if (el.oiToggle) el.oiToggle.checked = state.showOi;
+    if (el.oiUnitSelect) el.oiUnitSelect.value = state.oiParams?.unit || 'usdt';
+    if (el.oiMaToggle) el.oiMaToggle.checked = Boolean(state.oiParams?.showMa);
+    if (el.oiMaPeriodInput) el.oiMaPeriodInput.value = state.oiParams?.maPeriod || 20;
     if (el.usPrePostToggle) el.usPrePostToggle.checked = Boolean(state.usPrePost);
     if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', state.market !== 'us');
     if (el.obvToggle) el.obvToggle.checked = state.showObv;
@@ -6339,6 +6818,10 @@
           if (p.candleStyleV3) state.candleStyle = p.candleStyleV3;
           if (p.toolLayer === 'behind' || p.toolLayer === 'front') state.toolLayer = p.toolLayer;
           if (p.bollParams) state.bollParams = p.bollParams;
+          if (p.vwapParams) state.vwapParams = p.vwapParams;
+          if (p.showVwap !== undefined) state.showVwap = Boolean(p.showVwap);
+          if (p.oiParams) state.oiParams = p.oiParams;
+          if (p.showOi !== undefined) state.showOi = Boolean(p.showOi);
           if (p.obvParams) state.obvParams = p.obvParams;
           if (p.rsiParams) state.rsiParams = p.rsiParams;
           if (Array.isArray(p.alerts)) state.alerts = p.alerts;
@@ -6576,6 +7059,7 @@
     updateToolControlStates();
     el.symbolCountBadge.textContent = state.market === 'us' ? '全美股' : '全部';
     if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', state.market !== 'us');
+    if (el.oiWrap) el.oiWrap.classList.toggle('hidden', state.market !== 'futures');
     applySymbolProfileSettings(state.market, state.symbol);
     renderPinnedTabs();
     renderWatchlistPanel();
@@ -6648,6 +7132,7 @@
       state.market = 'futures';
       el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === 'futures'));
       if (el.usPrePostWrap) el.usPrePostWrap.classList.add('hidden');
+      if (el.oiWrap) el.oiWrap.classList.remove('hidden');
       state.catalogLoadedMarket = null;
     }
     const found = state.symbolCatalog.find((s) => s.symbol === sym);
@@ -6677,14 +7162,18 @@
 
   function openParamPopover(which) {
     if (el.bollParamMenu) el.bollParamMenu.classList.toggle('hidden', which !== 'boll');
+    if (el.vwapParamMenu) el.vwapParamMenu.classList.toggle('hidden', which !== 'vwap');
     if (el.obvParamMenu) el.obvParamMenu.classList.toggle('hidden', which !== 'obv');
     if (el.rsiParamMenu) el.rsiParamMenu.classList.toggle('hidden', which !== 'rsi');
+    if (el.oiParamMenu) el.oiParamMenu.classList.toggle('hidden', which !== 'oi');
   }
 
   function closeParamPopovers() {
     if (el.bollParamMenu) el.bollParamMenu.classList.add('hidden');
+    if (el.vwapParamMenu) el.vwapParamMenu.classList.add('hidden');
     if (el.obvParamMenu) el.obvParamMenu.classList.add('hidden');
     if (el.rsiParamMenu) el.rsiParamMenu.classList.add('hidden');
+    if (el.oiParamMenu) el.oiParamMenu.classList.add('hidden');
   }
 
   if (el.bollCfgBtn && el.bollParamMenu) {
@@ -6694,6 +7183,22 @@
       openParamPopover(willOpen ? 'boll' : null);
     });
     el.bollParamMenu.addEventListener('click', (e) => e.stopPropagation());
+  }
+  if (el.vwapCfgBtn && el.vwapParamMenu) {
+    el.vwapCfgBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = el.vwapParamMenu.classList.contains('hidden');
+      openParamPopover(willOpen ? 'vwap' : null);
+    });
+    el.vwapParamMenu.addEventListener('click', (e) => e.stopPropagation());
+  }
+  if (el.oiCfgBtn && el.oiParamMenu) {
+    el.oiCfgBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = el.oiParamMenu.classList.contains('hidden');
+      openParamPopover(willOpen ? 'oi' : null);
+    });
+    el.oiParamMenu.addEventListener('click', (e) => e.stopPropagation());
   }
   if (el.obvCfgBtn && el.obvParamMenu) {
     el.obvCfgBtn.addEventListener('click', (e) => {
@@ -7082,6 +7587,93 @@
       updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
       render();
       showToast('BOLL 参数已重置为默认 (20, 2)');
+    });
+  }
+
+  // VWAP Toggle & Live Parameter Controls
+  if (el.vwapToggle) {
+    el.vwapToggle.addEventListener('change', () => {
+      state.showVwap = el.vwapToggle.checked;
+      if (state.showVwap) {
+        state.vwap = computeVWAP(state.candles, state.vwapParams, state.market, state.interval);
+      }
+      persistPrefs();
+      updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
+      render();
+    });
+  }
+  const onVwapParamChange = () => {
+    const anchor = el.vwapAnchorSelect ? el.vwapAnchorSelect.value : 'auto';
+    state.vwapParams = {
+      anchor: ['auto', 'D', 'W', 'M'].includes(anchor) ? anchor : 'auto',
+      band1: Boolean(el.vwapBand1Toggle && el.vwapBand1Toggle.checked),
+      band2: Boolean(el.vwapBand2Toggle && el.vwapBand2Toggle.checked),
+    };
+    if (!state.showVwap && el.vwapToggle) {
+      state.showVwap = true;
+      el.vwapToggle.checked = true;
+    }
+    state.vwap = computeVWAP(state.candles, state.vwapParams, state.market, state.interval);
+    persistPrefs();
+    updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
+    render();
+  };
+  if (el.vwapAnchorSelect) el.vwapAnchorSelect.addEventListener('change', onVwapParamChange);
+  if (el.vwapBand1Toggle) el.vwapBand1Toggle.addEventListener('change', onVwapParamChange);
+  if (el.vwapBand2Toggle) el.vwapBand2Toggle.addEventListener('change', onVwapParamChange);
+  if (el.vwapResetBtn) {
+    el.vwapResetBtn.addEventListener('click', () => {
+      state.vwapParams = { anchor: 'auto', band1: false, band2: false };
+      syncInputsFromState();
+      state.vwap = computeVWAP(state.candles, state.vwapParams, state.market, state.interval);
+      persistPrefs();
+      updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
+      render();
+      showToast('VWAP 参数已重置为默认（自动周期）');
+    });
+  }
+
+  // OI (Open Interest — Futures Only) Toggle & Parameter Controls
+  if (el.oiToggle) {
+    el.oiToggle.addEventListener('change', () => {
+      state.showOi = el.oiToggle.checked;
+      persistPrefs();
+      if (state.showOi && state.market === 'futures') {
+        loadOiData();
+      }
+      render();
+    });
+  }
+  const onOiParamChange = () => {
+    const unit = el.oiUnitSelect && el.oiUnitSelect.value === 'qty' ? 'qty' : 'usdt';
+    const showMa = Boolean(el.oiMaToggle && el.oiMaToggle.checked);
+    const maPeriod = Math.max(2, Math.min(120, Math.round(Number(el.oiMaPeriodInput?.value) || 20)));
+    state.oiParams = { unit, showMa, maPeriod };
+    if (!state.showOi && el.oiToggle) {
+      state.showOi = true;
+      el.oiToggle.checked = true;
+    }
+    if (state.market === 'futures') {
+      if (!state.oiRaw || state.oiRaw.symbol !== state.symbol) {
+        loadOiData();
+      } else {
+        alignOiToCandles();
+      }
+    }
+    persistPrefs();
+    render();
+  };
+  if (el.oiUnitSelect) el.oiUnitSelect.addEventListener('change', onOiParamChange);
+  if (el.oiMaToggle) el.oiMaToggle.addEventListener('change', onOiParamChange);
+  if (el.oiMaPeriodInput) el.oiMaPeriodInput.addEventListener('input', onOiParamChange);
+  if (el.oiResetBtn) {
+    el.oiResetBtn.addEventListener('click', () => {
+      state.oiParams = { unit: 'usdt', showMa: true, maPeriod: 20 };
+      syncInputsFromState();
+      alignOiToCandles();
+      persistPrefs();
+      render();
+      showToast('OI 持仓量参数已重置为默认 (USDT · MA20)');
     });
   }
 
@@ -7588,6 +8180,14 @@
     // Defer MTF strip slightly so primary chart paint & interaction stay zero-lag
     mtfDelayTimer = setTimeout(() => loadMtfStatus(), 120);
 
+    // Load Futures Open Interest sub-pane data when enabled on Futures market
+    if (state.market === 'futures' && state.showOi) {
+      loadOiData();
+    } else {
+      state.oiSeries = [];
+      state.oiMa = [];
+    }
+
     // Show loaded history span badge & exact API source tooltip in OHLC legend
     if (state.candles.length) {
       const firstDt = new Date(state.candles[0].time);
@@ -7612,10 +8212,15 @@
     }
   }, 1000);
 
-  // Refresh MTF trend chips every 30s
+  // Refresh MTF trend chips every 30s & Futures OI every 25s when enabled
   setInterval(() => {
     if (state.isLive) loadMtfStatus();
   }, 30_000);
+  setInterval(() => {
+    if (!document.hidden && state.market === 'futures' && state.showOi) {
+      loadOiData();
+    }
+  }, 25_000);
 
   // ---------------- Resize Handling ----------------
   function resizeCanvas() {
