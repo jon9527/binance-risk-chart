@@ -5457,38 +5457,23 @@
     return prof && prof.tool ? prof.tool : null;
   }
 
-  function computeWatchlistSignal(market, symbol, livePrice) {
+  function computeWatchlistSignal(market, symbol) {
     const tool = getWatchlistTool(market, symbol);
     if (!tool || !Number.isFinite(tool.entry) || !Number.isFinite(tool.sl) || !Number.isFinite(tool.tp)) {
       return null;
     }
-    const price = Number(livePrice) || 0;
     const isLong = tool.side !== 'short';
-    const riskDist = Math.abs(tool.entry - tool.sl);
-    if (price > 0 && riskDist > 0) {
-      if ((isLong && price >= tool.tp) || (!isLong && price <= tool.tp)) {
-        return { kind: 'tp', text: '止盈', title: `现价已触及止盈目标 TP (${fmtPrice(tool.tp)})` };
-      }
-      if ((isLong && price <= tool.sl) || (!isLong && price >= tool.sl)) {
-        return { kind: 'sl', text: '止损', title: `现价已触及止损线 SL (${fmtPrice(tool.sl)})` };
-      }
-      const signedMove = isLong ? price - tool.entry : tool.entry - price;
-      const curR = signedMove / riskDist;
-      if (curR >= 3) {
-        return { kind: 'r3', text: '3R', title: `已触及 +3R 滚仓加仓位（当前 +${curR.toFixed(1)}R）` };
-      }
-      if (curR >= 2) {
-        return { kind: 'r2', text: '2R', title: `已触及 +2R 滚仓加仓位（当前 +${curR.toFixed(1)}R）` };
-      }
-      const entryGapPct = Math.abs(price - tool.entry) / Math.max(1e-9, tool.entry) * 100;
-      if (entryGapPct <= 0.35) {
-        return { kind: 'entry', text: '近开', title: `现价距计划开仓价 ${fmtPrice(tool.entry)} 仅 ${entryGapPct.toFixed(2)}%` };
-      }
-    }
+    const sideStr = isLong ? 'Long' : 'Short';
     if (tool.isOpen) {
-      return { kind: 'open', text: '推送', title: `已开启风控框推送监控 (${isLong ? 'Long' : 'Short'} @ ${fmtPrice(tool.entry)})` };
+      return {
+        kind: 'push',
+        title: `已开启仓位推送 (${sideStr} @ ${fmtPrice(tool.entry)} · VPS 24h 监控 +2R/+3R/止盈止损)`,
+      };
     }
-    return { kind: 'plan', text: '', title: `已保存风控计划 (${isLong ? 'Long' : 'Short'} @ ${fmtPrice(tool.entry)})` };
+    return {
+      kind: 'sim',
+      title: `模拟风控框 (${sideStr} @ ${fmtPrice(tool.entry)} · 右键风控框可开启推送)`,
+    };
   }
 
   function applyWatchlistSignalDom(sigEl, sig) {
@@ -5500,17 +5485,20 @@
       }
       return;
     }
-    const sigKey = `${sig.kind}:${sig.text}`;
+    const inPushView = state.watchlistFilter === 'push';
+    const sigKey = `${sig.kind}:${inPushView ? 'p' : 'n'}`;
     if (sigEl.dataset.sigKey === sigKey) {
       const child = sigEl.firstElementChild;
       if (child) child.title = sig.title;
       return;
     }
     sigEl.dataset.sigKey = sigKey;
-    if (sig.kind === 'plan') {
-      sigEl.innerHTML = `<span class="wl-plan-dot" title="${sig.title}"></span>`;
+    if (sig.kind === 'push') {
+      sigEl.innerHTML = inPushView
+        ? `<span class="wl-plan-dot is-push" title="${sig.title}"></span><span class="wl-pos-mark" title="${sig.title}" aria-label="已开启仓位推送">⚡</span>`
+        : `<span class="wl-plan-dot is-push" title="${sig.title}"></span>`;
     } else {
-      sigEl.innerHTML = `<span class="wl-sig-badge sig-${sig.kind}" title="${sig.title}">${sig.text}</span>`;
+      sigEl.innerHTML = `<span class="wl-plan-dot is-sim" title="${sig.title}"></span>`;
     }
   }
 
@@ -5554,7 +5542,7 @@
       domRef.chgEl.className = `wl-chg-pill ${nextPct >= 0 ? 'up' : 'down'}`;
     }
 
-    applyWatchlistSignalDom(domRef.sigEl, computeWatchlistSignal(market, symbol, nextPrice));
+    applyWatchlistSignalDom(domRef.sigEl, computeWatchlistSignal(market, symbol));
 
     if (nextVol || nextCn) {
       const volTip = nextVol ? ` · 24h额 $${fmtCompact(nextVol)}` : '';
@@ -5617,7 +5605,7 @@
     const priceEl = row.querySelector('.wl-price');
     const chgEl = row.querySelector('.wl-chg-pill');
     const sigEl = row.querySelector('.wl-sig-slot');
-    applyWatchlistSignalDom(sigEl, computeWatchlistSignal(item.market, item.symbol, quote ? quote.lastPrice : 0));
+    applyWatchlistSignalDom(sigEl, computeWatchlistSignal(item.market, item.symbol));
     wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, flashTimer: null });
 
     row.addEventListener('click', (e) => {
@@ -6742,9 +6730,15 @@
     }
     const frag = document.createDocumentFragment();
     state.pushList.forEach((item) => {
+      const tool = getWatchlistTool(item.market, item.symbol);
+      const hasPosPush = Boolean(tool && tool.isOpen);
       const chip = document.createElement('span');
-      chip.className = 'tg-push-chip';
-      chip.innerHTML = `${getTabDisplayLabel(item.symbol)} <em>${getMarketDisplayLabel(item.market)}</em><button type="button" title="移出推送列表">×</button>`;
+      chip.className = `tg-push-chip${hasPosPush ? ' has-pos-push' : ''}`;
+      if (hasPosPush) {
+        chip.title = '已开启风控框仓位推送 (+2R / +3R / 止盈止损)';
+      }
+      const markHtml = hasPosPush ? '<span class="tg-chip-pos-mark" aria-label="仓位推送">⚡</span>' : '';
+      chip.innerHTML = `${markHtml}${getTabDisplayLabel(item.symbol)} <em>${getMarketDisplayLabel(item.market)}</em><button type="button" title="移出推送列表">×</button>`;
       chip.querySelector('button').addEventListener('click', () => {
         removeFromPushList(item.market, item.symbol);
       });
@@ -7529,6 +7523,7 @@
     updateToolControlStates();
     updatePanelUI();
     renderWatchlistPanel();
+    renderTgPushChips();
     render();
     showToast(
       state.tool.isOpen

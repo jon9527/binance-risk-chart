@@ -2110,16 +2110,33 @@ body[data-theme="light"] .wl-mkt-tag.us {
 }
 
 .wl-plan-dot {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--green);
   flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.wl-plan-dot.is-sim {
+  background: transparent;
+  border: 1.5px solid var(--text-muted);
+  opacity: 0.82;
+}
+
+.wl-plan-dot.is-push {
+  background: var(--green);
+  box-shadow: 0 0 0 2px rgba(14, 203, 129, 0.24);
+}
+
+body[data-theme="light"] .wl-plan-dot.is-push {
+  background: #059669;
+  box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.22);
 }
 
 .wl-sig-slot {
   display: inline-flex;
   align-items: center;
+  gap: 3px;
   flex-shrink: 0;
 }
 
@@ -2127,101 +2144,15 @@ body[data-theme="light"] .wl-mkt-tag.us {
   display: none;
 }
 
-.wl-sig-badge {
-  height: 15px;
-  line-height: 15px;
-  padding: 0 4.5px;
-  border-radius: 3.5px;
-  font-size: 9px;
-  font-weight: 800;
-  font-family: var(--font-sans);
-  letter-spacing: -0.01em;
-  white-space: nowrap;
+.wl-pos-mark {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--green);
   flex-shrink: 0;
 }
 
-.wl-sig-badge.sig-open {
-  background: rgba(14, 203, 129, 0.14);
-  color: var(--green);
-  border: 1px solid rgba(14, 203, 129, 0.36);
-}
-
-body[data-theme="light"] .wl-sig-badge.sig-open {
-  background: rgba(5, 150, 105, 0.10);
-  color: #047857;
-  border-color: rgba(5, 150, 105, 0.32);
-}
-
-.wl-sig-badge.sig-r3 {
-  background: rgba(14, 203, 129, 0.22);
-  color: #34d399;
-  border: 1px solid rgba(14, 203, 129, 0.45);
-}
-
-.wl-sig-badge.sig-r2 {
-  background: rgba(245, 158, 11, 0.22);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.48);
-}
-
-.wl-sig-badge.sig-entry {
-  background: rgba(56, 189, 248, 0.20);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.45);
-}
-
-.wl-sig-badge.sig-tp {
-  background: rgba(2, 132, 199, 0.24);
-  color: #7dd3fc;
-  border: 1px solid rgba(56, 189, 248, 0.55);
-}
-
-.wl-sig-badge.sig-sl {
-  background: rgba(239, 68, 68, 0.22);
-  color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, 0.5);
-}
-
-body[data-theme="light"] .wl-sig-badge.sig-open {
-  background: rgba(14, 203, 129, 0.14);
-  color: var(--green);
-  border: 1px solid rgba(14, 203, 129, 0.36);
-}
-
-body[data-theme="light"] .wl-sig-badge.sig-open {
-  background: rgba(5, 150, 105, 0.10);
-  color: #047857;
-  border-color: rgba(5, 150, 105, 0.32);
-}
-
-.wl-sig-badge.sig-r3 {
-  background: rgba(5, 150, 105, 0.14);
-  color: #047857;
-  border-color: rgba(5, 150, 105, 0.38);
-}
-
-body[data-theme="light"] .wl-sig-badge.sig-r2 {
-  background: rgba(217, 119, 6, 0.14);
-  color: #b45309;
-  border-color: rgba(217, 119, 6, 0.38);
-}
-
-body[data-theme="light"] .wl-sig-badge.sig-entry {
-  background: rgba(2, 132, 199, 0.12);
-  color: #0369a1;
-  border-color: rgba(2, 132, 199, 0.36);
-}
-
-body[data-theme="light"] .wl-sig-badge.sig-tp {
-  background: rgba(2, 132, 199, 0.16);
-  color: #0369a1;
-  border-color: rgba(2, 132, 199, 0.42);
-}
-
-body[data-theme="light"] .wl-sig-badge.sig-sl {
-  background: rgba(220, 38, 38, 0.14);
-  color: #b91c1c;
-  border-color: rgba(220, 38, 38, 0.4);
+body[data-theme="light"] .wl-pos-mark {
+  color: #059669;
 }
 
 .wl-price {
@@ -3720,6 +3651,26 @@ body[data-theme="dark"] .tg-tf-card.tf-1d:has(input:checked) b { color: #fbbf24;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.tg-push-chip.has-pos-push {
+  border-color: rgba(14, 203, 129, 0.45);
+  background: rgba(14, 203, 129, 0.08);
+}
+
+body[data-theme="light"] .tg-push-chip.has-pos-push {
+  border-color: rgba(5, 150, 105, 0.4);
+  background: rgba(5, 150, 105, 0.07);
+}
+
+.tg-chip-pos-mark {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--green);
+}
+
+body[data-theme="light"] .tg-chip-pos-mark {
+  color: #059669;
 }
 
 .tg-push-chip em {
