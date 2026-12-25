@@ -725,7 +725,6 @@
     rsiObInput: document.getElementById('rsiObInput'),
     rsiOsInput: document.getElementById('rsiOsInput'),
     rsiResetBtn: document.getElementById('rsiResetBtn'),
-    snapshotBtn: document.getElementById('snapshotBtn'),
     alertListBtn: document.getElementById('alertListBtn'),
     alertCountBadge: document.getElementById('alertCountBadge'),
     journalBtn: document.getElementById('journalBtn'),
@@ -7372,126 +7371,6 @@
       });
     }
   });
-
-  // One-Click Clean High-DPI Chart Snapshot (Clipboard Copy with Instant PNG Download Fallback)
-  async function captureChartSnapshot() {
-    if (!canvas || !canvas.width || !canvas.height) return;
-    render();
-    const dpr = window.devicePixelRatio || 1;
-    const isLight = state.chartTheme === 'light';
-    const headerH = 40;
-    const outW = canvas.width;
-    const outH = canvas.height + Math.round(headerH * dpr);
-
-    const off = document.createElement('canvas');
-    off.width = outW;
-    off.height = outH;
-    const octx = off.getContext('2d');
-
-    // Fill crisp header bar matching active theme
-    octx.save();
-    octx.scale(dpr, dpr);
-    const cssW = outW / dpr;
-    octx.fillStyle = isLight ? '#f8fafc' : '#0b0f17';
-    octx.fillRect(0, 0, cssW, headerH);
-    octx.strokeStyle = isLight ? '#e2e8f0' : '#1e2634';
-    octx.lineWidth = 1;
-    octx.beginPath();
-    octx.moveTo(0, headerH - 0.5);
-    octx.lineTo(cssW, headerH - 0.5);
-    octx.stroke();
-
-    const mktLabel = getMarketDisplayLabel(state.market);
-    const lastC = state.candles.length ? state.candles[state.candles.length - 1] : null;
-    const lastPrice = lastC ? lastC.close : state.tickerMeta?.lastPrice;
-    const pct = state.tickerMeta && Number.isFinite(state.tickerMeta.priceChangePct)
-      ? state.tickerMeta.priceChangePct
-      : null;
-
-    octx.textBaseline = 'middle';
-    octx.textAlign = 'left';
-    let lx = 14;
-    const cy = headerH / 2;
-
-    const symTxt = `${formatDisplaySymbol(state.symbol)} · ${state.interval} (${mktLabel})`;
-    octx.font = '700 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    octx.fillStyle = isLight ? '#0f172a' : '#f1f5f9';
-    octx.fillText(symTxt, lx, cy);
-    lx += octx.measureText(symTxt).width + 12;
-
-    if (lastPrice) {
-      const pTxt = fmtPrice(lastPrice);
-      octx.font = '700 13px "SF Mono", Menlo, monospace';
-      octx.fillStyle = lastC && lastC.close >= lastC.open
-        ? (isLight ? '#059669' : '#10b981')
-        : (isLight ? '#dc2626' : '#f43f5e');
-      octx.fillText(pTxt, lx, cy);
-      lx += octx.measureText(pTxt).width + 8;
-    }
-
-    if (pct !== null) {
-      const pctTxt = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
-      octx.font = '600 11.5px "SF Mono", Menlo, monospace';
-      octx.fillStyle = pct >= 0 ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#fb7185');
-      octx.fillText(pctTxt, lx, cy);
-      lx += octx.measureText(pctTxt).width + 14;
-    }
-
-    const m = computeMetrics();
-    if (state.tool && m && !state.toolHidden) {
-      const planTxt = `${m.side === 'long' ? '做多 Long' : '做空 Short'}  |  Entry ${fmtPrice(m.entry)}  |  SL ${fmtPrice(m.sl)} (-${m.slAccPct.toFixed(2)}%)  |  TP ${fmtPrice(m.tp)} (+${m.tpAccPct.toFixed(2)}%)  |  R/R ${m.rr.toFixed(2)}  |  仓位 ${fmtUsdtCompact(m.notional)}U`;
-      octx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-      octx.fillStyle = isLight ? '#334155' : '#94a3b8';
-      const rightReserve = 175;
-      if (lx + octx.measureText(planTxt).width < cssW - rightReserve) {
-        octx.fillText(planTxt, lx, cy);
-      }
-    }
-
-    const now = new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    const stamp = `RiskChart Pro · ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-    octx.textAlign = 'right';
-    octx.font = '600 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-    octx.fillStyle = isLight ? '#64748b' : '#64748b';
-    octx.fillText(stamp, cssW - 14, cy);
-    octx.restore();
-
-    // Stamp main chart canvas pixel-for-pixel right below header
-    octx.drawImage(canvas, 0, Math.round(headerH * dpr));
-
-    const downloadBlob = (blob) => {
-      const fname = `RiskChart-${state.symbol}-${state.interval}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.png`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fname;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1200);
-    };
-
-    off.toBlob(async (blob) => {
-      if (!blob) {
-        showToast('截图生成失败', true);
-        return;
-      }
-      if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof window.ClipboardItem === 'function') {
-        try {
-          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-          showToast('📸 已复制高清图表截图到剪贴板！');
-          return;
-        } catch (_) {}
-      }
-      downloadBlob(blob);
-      showToast('📸 已保存高清图表截图 PNG（可直接拖入笔记或推文）');
-    }, 'image/png');
-  }
-
-  if (el.snapshotBtn) {
-    el.snapshotBtn.addEventListener('click', captureChartSnapshot);
-  }
 
   // Right Panel Simple Collapse/Expand Toggle
   if (el.panelToggleBtn) {
