@@ -1180,6 +1180,77 @@ body[data-theme="light"] .mtf-chip.down {
   color: var(--red);
 }
 
+/* Click-to-Inspect K-Line Detail Card (High-Legibility Vertical Layout) */
+.candle-detail-card {
+  position: absolute;
+  top: 56px;
+  left: 16px;
+  z-index: 36;
+  min-width: 204px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: rgba(20, 26, 36, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: auto;
+  user-select: text;
+}
+
+.candle-detail-card.hidden {
+  display: none;
+}
+
+body[data-theme="light"] .candle-detail-card {
+  background: rgba(255, 255, 255, 0.97);
+  border-color: rgba(15, 23, 42, 0.09);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.cdc-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 20px;
+  font-size: 13px;
+  line-height: 1.72;
+}
+
+.cdc-lbl {
+  color: var(--text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.cdc-val {
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cdc-val.up {
+  color: #10b981;
+}
+
+.cdc-val.down {
+  color: #f43f5e;
+}
+
+body[data-theme="light"] .cdc-val.up {
+  color: #059669;
+}
+
+body[data-theme="light"] .cdc-val.down {
+  color: #dc2626;
+}
+
 /* FastBull-Style Bottom Chart Tabs Bar */
 .chart-bottom-bar {
   height: 36px;

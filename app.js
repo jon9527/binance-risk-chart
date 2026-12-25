@@ -203,6 +203,8 @@
     mouseX: -1,
     mouseY: -1,
     hoverBarIdx: -1,
+    inspectedBarIdx: -1,
+    inspectedClickY: -1,
     drawMode: 'pointer', // 'pointer' | 'trendline' | 'hline' | 'fib' | 'rect' | 'measure' | 'text' | 'alert'
     magnet: Boolean(saved.magnet),
     hlines: [], // [{ id, price }]
@@ -900,6 +902,17 @@
     connectionStatus: document.getElementById('connectionStatus'),
     historyLoader: document.getElementById('historyLoader'),
     chartToast: document.getElementById('chartToast'),
+    candleDetailCard: document.getElementById('candleDetailCard'),
+    cdcTime: document.getElementById('cdcTime'),
+    cdcOpen: document.getElementById('cdcOpen'),
+    cdcHigh: document.getElementById('cdcHigh'),
+    cdcLow: document.getElementById('cdcLow'),
+    cdcClose: document.getElementById('cdcClose'),
+    cdcChgAmt: document.getElementById('cdcChgAmt'),
+    cdcChgPct: document.getElementById('cdcChgPct'),
+    cdcAmp: document.getElementById('cdcAmp'),
+    cdcToNow: document.getElementById('cdcToNow'),
+    cdcVol: document.getElementById('cdcVol'),
 
     railPointerBtn: document.getElementById('railPointerBtn'),
     railLongBtn: document.getElementById('railLongBtn'),
@@ -2686,6 +2699,27 @@
     if (state.showPdh) drawPdhPdl(plotW, plotH);
     if (hasVisibleTool && state.toolLayer === 'behind') {
       drawPositionTool(plotW, plotH, metrics);
+    }
+    if (state.inspectedBarIdx >= 0 && state.inspectedBarIdx < state.candles.length) {
+      const ix = idxToX(state.inspectedBarIdx, plotW);
+      if (ix >= -20 && ix <= plotW + 20) {
+        const colW = Math.max(state.barSpacing, 8);
+        ctx.save();
+        ctx.fillStyle = state.chartTheme === 'light'
+          ? 'rgba(15, 23, 42, 0.065)'
+          : 'rgba(148, 163, 184, 0.11)';
+        ctx.fillRect(ix - colW / 2, 0, colW, plotH);
+        ctx.strokeStyle = state.chartTheme === 'light'
+          ? 'rgba(15, 23, 42, 0.22)'
+          : 'rgba(148, 163, 184, 0.34)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(ix) + 0.5, 0);
+        ctx.lineTo(Math.round(ix) + 0.5, plotH);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
     drawCandlesAndHiLo(plotW, plotH, pal);
     drawEMAs(plotW, plotH, pal);
@@ -5026,7 +5060,79 @@
     }
   });
 
+  function formatCandleDetailTime(ms) {
+    const dt = new Date(ms);
+    const pad = (n) => String(n).padStart(2, '0');
+    if (state.interval === '1M') {
+      return `${dt.getFullYear()}/${pad(dt.getMonth() + 1)}`;
+    }
+    if (state.interval === '1d' || state.interval === '3d' || state.interval === '1w') {
+      return `${dt.getFullYear()}/${pad(dt.getMonth() + 1)}/${pad(dt.getDate())}`;
+    }
+    return `${pad(dt.getMonth() + 1)}/${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  }
+
+  function closeCandleDetailCard() {
+    if (state.inspectedBarIdx < 0 && (!el.candleDetailCard || el.candleDetailCard.classList.contains('hidden'))) return;
+    state.inspectedBarIdx = -1;
+    state.inspectedClickY = -1;
+    if (el.candleDetailCard) el.candleDetailCard.classList.add('hidden');
+  }
+
+  function updateCandleDetailCard(reposition = false) {
+    if (!el.candleDetailCard) return;
+    const idx = state.inspectedBarIdx;
+    if (idx < 0 || idx >= state.candles.length) {
+      closeCandleDetailCard();
+      return;
+    }
+    const bar = state.candles[idx];
+    const latest = state.candles[state.candles.length - 1];
+    const chgAmt = bar.close - bar.open;
+    const chgPct = bar.open > 0 ? (chgAmt / bar.open) * 100 : 0;
+    const ampPct = bar.open > 0 ? ((bar.high - bar.low) / bar.open) * 100 : 0;
+    const toNowPct = latest && bar.close > 0 ? ((latest.close - bar.close) / bar.close) * 100 : 0;
+
+    if (el.cdcTime) el.cdcTime.textContent = formatCandleDetailTime(bar.time);
+    if (el.cdcOpen) el.cdcOpen.textContent = fmtPrice(bar.open);
+    if (el.cdcHigh) el.cdcHigh.textContent = fmtPrice(bar.high);
+    if (el.cdcLow) el.cdcLow.textContent = fmtPrice(bar.low);
+    if (el.cdcClose) el.cdcClose.textContent = fmtPrice(bar.close);
+    if (el.cdcChgAmt) {
+      el.cdcChgAmt.textContent = `${chgAmt >= 0 ? '+' : '-'}${fmtPrice(Math.abs(chgAmt))}`;
+      el.cdcChgAmt.className = `cdc-val ${chgAmt >= 0 ? 'up' : 'down'}`;
+    }
+    if (el.cdcChgPct) {
+      el.cdcChgPct.textContent = `${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%`;
+      el.cdcChgPct.className = `cdc-val ${chgPct >= 0 ? 'up' : 'down'}`;
+    }
+    if (el.cdcAmp) el.cdcAmp.textContent = `${ampPct.toFixed(2)}%`;
+    if (el.cdcToNow) {
+      el.cdcToNow.textContent = `${toNowPct >= 0 ? '+' : ''}${toNowPct.toFixed(2)}%`;
+      el.cdcToNow.className = `cdc-val ${toNowPct >= 0 ? 'up' : 'down'}`;
+    }
+    if (el.cdcVol) el.cdcVol.textContent = fmtCompact(bar.volume);
+
+    el.candleDetailCard.classList.remove('hidden');
+
+    if (reposition) {
+      const { plotW, plotH } = getChartDims();
+      const cardW = el.candleDetailCard.offsetWidth || 208;
+      const cardH = el.candleDetailCard.offsetHeight || 256;
+      const cx = idxToX(idx, plotW);
+      let left = cx > plotW * 0.52 ? cx - cardW - 18 : cx + 18;
+      left = Math.max(12, Math.min(plotW - cardW - 12, left));
+      const anchorY = state.inspectedClickY >= 0
+        ? state.inspectedClickY - cardH * 0.38
+        : priceToY((bar.high + bar.low) / 2, plotH) - cardH * 0.5;
+      const top = Math.max(48, Math.min(plotH - cardH - 12, anchorY));
+      el.candleDetailCard.style.left = `${Math.round(left)}px`;
+      el.candleDetailCard.style.top = `${Math.round(top)}px`;
+    }
+  }
+
   canvas.addEventListener('contextmenu', (e) => {
+    closeCandleDetailCard();
     if (state.measureBox || state.pendingDraw) {
       e.preventDefault();
       state.measureBox = null;
@@ -5135,6 +5241,9 @@
 
     if (d.type === 'pan') {
       const dx = x - d.startX;
+      if (Math.hypot(dx, y - d.startY) > 4) {
+        closeCandleDetailCard();
+      }
       state.scrollRightIdx = d.origScrollRightIdx - dx / state.barSpacing;
       if (!state.autoScaleY) {
         const dy = y - d.startY;
@@ -5296,6 +5405,32 @@
       render();
       return;
     }
+    if (state.drag && (state.drag.type === 'pan' || state.drag.type === 'move')) {
+      const { x, y } = getMousePos(e);
+      const dist = Math.hypot(x - state.drag.startX, y - state.drag.startY);
+      if (dist <= 4 && state.drawMode === 'pointer') {
+        const { plotW, plotH } = getChartDims();
+        if (x >= 0 && x < plotW && y >= 0 && y < plotH && state.candles.length) {
+          const idx = Math.round(xToIdx(x, plotW));
+          if (idx >= 0 && idx < state.candles.length) {
+            if (state.inspectedBarIdx === idx) {
+              closeCandleDetailCard();
+            } else {
+              state.inspectedBarIdx = idx;
+              state.inspectedClickY = y;
+              updateCandleDetailCard(true);
+            }
+          } else {
+            closeCandleDetailCard();
+          }
+        } else {
+          closeCandleDetailCard();
+        }
+        state.drag = null;
+        render();
+        return;
+      }
+    }
     if (
       state.drag &&
       ['tp', 'sl', 'entry', 'move', 'right', 'hline', 'drawing', 's2_be', 's2_entry', 's2_sl'].includes(state.drag.type)
@@ -5316,6 +5451,7 @@
     'wheel',
     (e) => {
       e.preventDefault();
+      closeCandleDetailCard();
       const { x, y } = getMousePos(e);
       const { plotW, plotH } = getChartDims();
 
@@ -8255,10 +8391,21 @@
       el.alertsModalBackdrop.classList.add('hidden');
       closeParamPopovers();
       closeToolCtxMenu();
+      closeCandleDetailCard();
       state.pendingDraw = null;
       state.measureBox = null;
       setDrawMode('pointer');
       render();
+    } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !isTyping && state.inspectedBarIdx >= 0 && state.candles.length) {
+      e.preventDefault();
+      const step = e.key === 'ArrowLeft' ? -1 : 1;
+      const nextIdx = Math.max(0, Math.min(state.candles.length - 1, state.inspectedBarIdx + step));
+      if (nextIdx !== state.inspectedBarIdx) {
+        state.inspectedBarIdx = nextIdx;
+        state.inspectedClickY = -1;
+        updateCandleDetailCard(true);
+        render();
+      }
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isTyping) {
       e.preventDefault();
       undoLastDrawing();
@@ -9085,6 +9232,7 @@
   }
 
   async function loadMarket() {
+    closeCandleDetailCard();
     state.noMoreHistory = false;
     state.loadingOlder = false;
     state.tickerMeta = null;
@@ -9171,6 +9319,7 @@
         updateLastBarIndicators();
         updateTickerStrip();
         if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
+        if (state.inspectedBarIdx >= 0) updateCandleDetailCard(false);
         scheduleRender();
       },
       onCandleUpdate: (bar) => {
@@ -9186,6 +9335,7 @@
         }
         updateTickerStrip();
         if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
+        if (state.inspectedBarIdx >= 0) updateCandleDetailCard(false);
         scheduleRender();
       },
     });

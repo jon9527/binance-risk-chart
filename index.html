@@ -449,6 +449,20 @@
           <!-- Toast notification inside chart -->
           <div class="chart-toast" id="chartToast"></div>
 
+          <!-- Click-to-Inspect K-Line Detail Card -->
+          <div class="candle-detail-card hidden" id="candleDetailCard" role="dialog" aria-label="K线详情">
+            <div class="cdc-row"><span class="cdc-lbl">时间</span><span class="cdc-val" id="cdcTime">--</span></div>
+            <div class="cdc-row"><span class="cdc-lbl">开盘</span><span class="cdc-val" id="cdcOpen">--</span></div>
+            <div class="cdc-row"><span class="cdc-lbl">最高</span><span class="cdc-val" id="cdcHigh">--</span></div>
+            <div class="cdc-row"><span class="cdc-lbl">最低</span><span class="cdc-val" id="cdcLow">--</span></div>
+            <div class="cdc-row"><span class="cdc-lbl">收盘</span><span class="cdc-val" id="cdcClose">--</span></div>
+            <div class="cdc-row"><span class="cdc-lbl">涨跌额</span><span class="cdc-val" id="cdcChgAmt">--</span></div>
+            <div class="cdc-row"><span class="cdc-lbl">涨跌幅</span><span class="cdc-val" id="cdcChgPct">--</span></div>
+            <div class="cdc-row"><span class="cdc-lbl">振幅</span><span class="cdc-val" id="cdcAmp">--</span></div>
+            <div class="cdc-row"><span class="cdc-lbl">至今涨幅</span><span class="cdc-val" id="cdcToNow">--</span></div>
+            <div class="cdc-row"><span class="cdc-lbl">成交量</span><span class="cdc-val" id="cdcVol">--</span></div>
+          </div>
+
           <!-- TradingView / OpenMarket-Style Right-Click Context Menu for Position Tool -->
           <div class="tool-ctx-menu hidden" id="toolCtxMenu" role="menu">
             <button type="button" class="tool-ctx-item" id="ctxOpenPosBtn">
