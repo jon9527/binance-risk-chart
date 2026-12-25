@@ -2529,6 +2529,66 @@
     c.restore();
   }
 
+  function drawAxisHiLoBadge(c, plotW, plotH, y, price, tagText, isHigh) {
+    if (!Number.isFinite(price)) return;
+    const isLight = state.chartTheme === 'light';
+    const h = 20;
+    const clampedY = Math.max(h / 2 + 4, Math.min(plotH - h / 2 - 4, y));
+    const py = Math.round(clampedY - h / 2);
+    const midY = py + h / 2;
+
+    const lblW = 36;
+    const rx = plotW;
+    const rw = AXIS_RIGHT_W - 4;
+    const lx = plotW - lblW;
+    const r = 4;
+
+    const bg = isHigh
+      ? (isLight ? '#c26a45' : '#b86b4b')
+      : (isLight ? '#64748b' : '#a1aab6');
+    const txtCol = isHigh
+      ? '#ffffff'
+      : (isLight ? '#ffffff' : '#111827');
+    const sepCol = isHigh
+      ? (isLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(15, 23, 42, 0.24)')
+      : (isLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(15, 23, 42, 0.22)');
+
+    c.save();
+
+    // Unified rounded pill straddling the right price axis border (◀ High | 50304.00)
+    c.fillStyle = bg;
+    drawRoundRect(c, lx, py, lblW + rw, h, r);
+    c.fill();
+
+    // Left-pointing triangle pointer on the chart side
+    c.beginPath();
+    c.moveTo(lx + 1, midY - 4.5);
+    c.lineTo(lx - 5, midY);
+    c.lineTo(lx + 1, midY + 4.5);
+    c.closePath();
+    c.fill();
+
+    // Crisp 1px vertical seam right along the price-axis divider
+    c.fillStyle = sepCol;
+    c.fillRect(Math.round(plotW), py + 1, 1, h - 2);
+
+    // Left text: High / Low
+    c.fillStyle = txtCol;
+    c.font = '700 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(tagText, lx + lblW / 2, midY + 0.5);
+
+    // Right text: formatted price inside right price axis
+    const label = fmtPrice(price);
+    const fontPx = label.length >= 10 ? 10 : 11;
+    c.font = `700 ${fontPx}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Mono", sans-serif`;
+    c.textAlign = 'left';
+    c.fillText(label, rx + 6, midY + 0.5);
+
+    c.restore();
+  }
+
   function drawLivePriceAxisTag(c, plotW, plotH, y, price, isUp, countdown = null) {
     const isLight = state.chartTheme === 'light';
     const label = fmtPrice(price);
@@ -2776,6 +2836,20 @@
     if (state.candles.length) {
       const last = state.candles[state.candles.length - 1];
       lastPriceY = priceToY(last.close, plotH);
+    }
+
+    // OpenMarket-style visible High / Low split badges straddling the right price axis
+    if (visHiLo && visHiLo.visHiIdx >= 0) {
+      const hiY = priceToY(visHiLo.visHi, plotH);
+      if (hiY >= -10 && hiY <= plotH + 10) {
+        drawAxisHiLoBadge(ctx, plotW, plotH, hiY, visHiLo.visHi, 'High', true);
+      }
+    }
+    if (visHiLo && visHiLo.visLoIdx >= 0) {
+      const loY = priceToY(visHiLo.visLo, plotH);
+      if (loY >= -10 && loY <= plotH + 10) {
+        drawAxisHiLoBadge(ctx, plotW, plotH, loY, visHiLo.visLo, 'Low', false);
+      }
     }
 
     state.hlines.forEach((hl) => {
