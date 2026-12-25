@@ -281,13 +281,19 @@ def fetch_yahoo_ohlc(ticker, yahoo_interval, period1):
         v = vols[i] if i < len(vols) else 0
         if o is None or h is None or l is None or c is None:
             continue
-        if o <= 0 or h <= 0 or l <= 0 or c <= 0:
+        o_f, h_f, l_f, c_f = float(o), float(h), float(l), float(c)
+        if o_f <= 0 or h_f <= 0 or l_f <= 0 or c_f <= 0:
             continue
+        # Ensure valid OHLC envelope (Yahoo COMEX settlement closes occasionally fall outside pit H/L)
+        if h_f < o_f or h_f < c_f or h_f < l_f:
+            h_f = max(h_f, o_f, c_f, l_f)
+        if l_f > o_f or l_f > c_f:
+            l_f = min(l_f, o_f, c_f)
         # Normalize daily/weekly timestamp to UTC 00:00:00 ms for clean deduplication
         t_ms = int(ts) * 1000
         if yahoo_interval == '1d':
             t_ms = (t_ms // 86_400_000) * 86_400_000
-        bars.append([t_ms, float(o), float(h), float(l), float(c), float(v or 0)])
+        bars.append([t_ms, o_f, h_f, l_f, c_f, float(v or 0)])
 
     if bars:
         save_disk_cache(cache_key, bars)
@@ -406,12 +412,17 @@ def parse_yahoo_chart_result(result, normalize_day=False):
         v = vols[i] if i < len(vols) else 0
         if o is None or h is None or l is None or c is None:
             continue
-        if o <= 0 or h <= 0 or l <= 0 or c <= 0:
+        o_f, h_f, l_f, c_f = float(o), float(h), float(l), float(c)
+        if o_f <= 0 or h_f <= 0 or l_f <= 0 or c_f <= 0:
             continue
+        if h_f < o_f or h_f < c_f or h_f < l_f:
+            h_f = max(h_f, o_f, c_f, l_f)
+        if l_f > o_f or l_f > c_f:
+            l_f = min(l_f, o_f, c_f)
         t_ms = int(ts) * 1000
         if normalize_day:
             t_ms = (t_ms // 86_400_000) * 86_400_000
-        bars.append([t_ms, float(o), float(h), float(l), float(c), float(v or 0)])
+        bars.append([t_ms, o_f, h_f, l_f, c_f, float(v or 0)])
     return bars
 
 
