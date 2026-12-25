@@ -3750,22 +3750,48 @@
           );
         }
       } else if (state.candleStyle === 'mono') {
-        const color = isUp ? '#d8dde6' : '#d96b52';
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.15;
-        ctx.beginPath();
-        ctx.moveTo(x + 0.5, yH);
-        ctx.lineTo(x + 0.5, yL);
-        ctx.stroke();
-
+        const isLight = state.chartTheme === 'light';
         if (isUp) {
-          ctx.fillStyle = color;
-          ctx.fillRect(x - halfW, top, bodyW, bh);
-        } else {
+          // 涨 = 空心白/深灰框（影线裁切在实体外，不穿心）
+          const color = isLight ? '#334155' : '#d8dde6';
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          if (yH < top) {
+            ctx.moveTo(x + 0.5, yH);
+            ctx.lineTo(x + 0.5, top);
+          }
+          if (yL > bottom) {
+            ctx.moveTo(x + 0.5, bottom);
+            ctx.lineTo(x + 0.5, yL);
+          }
+          ctx.stroke();
+
           ctx.fillStyle = pal.bg;
           ctx.fillRect(x - halfW, top, bodyW, bh);
           ctx.strokeStyle = color;
-          ctx.strokeRect(x - halfW + 0.5, top + 0.5, bodyW - 1, Math.max(1, bh - 1));
+          ctx.strokeRect(
+            Math.round(x - halfW) + 0.5,
+            Math.round(top) + 0.5,
+            Math.max(1, Math.round(bodyW) - 1),
+            Math.max(1, Math.round(bh) - 1)
+          );
+        } else {
+          // 跌 = 实心暖陶红
+          const color = isLight ? '#c9543c' : '#d96b52';
+          ctx.strokeStyle = color;
+          ctx.fillStyle = color;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(x + 0.5, yH);
+          ctx.lineTo(x + 0.5, yL);
+          ctx.stroke();
+          ctx.fillRect(
+            Math.round(x - halfW),
+            Math.round(top),
+            Math.max(1.5, Math.round(bodyW)),
+            Math.max(1.5, Math.round(bh))
+          );
         }
       } else {
         const color = isUp ? '#0ecb81' : '#f6465d';
