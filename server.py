@@ -152,6 +152,8 @@ US_NAME_MAP = {sym: (cn, cat) for sym, cn, cat in US_CURATED}
 
 _mem_cache = {}
 _cache_lock = threading.Lock()
+_inflight_history = {}
+_inflight_lock = threading.Lock()
 
 
 def fetch_upstream(urls, timeout=10):
@@ -1760,7 +1762,25 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             len(data) > 1024
             and 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
         )
-        body = gzip.compress(data, compresslevel=5) if use_gzip else data
+        body = gzip.compress(data, compresslevel=3) if use_gzip else data
+        self.send_response(status)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        if use_gzip:
+            self.send_header('Content-Encoding', 'gzip')
+        self.send_header('Cache-Control', cache_control)
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_precompressed(self, status, raw_data, gz_data, content_type, cache_control='no-cache'):
+        use_gzip = (
+            gz_data is not None
+            and 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
+        )
+        body = gz_data if use_gzip else raw_data
         self.send_response(status)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
@@ -2147,7 +2167,7 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             self._send_bytes(200, json.dumps({'items': ordered}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
             return
 
-        # Full stitched history endpoint (with short 10s RAM cache + gzip for instant switching)
+        # Full stitched history endpoint (pre-gzipped RAM cache + in-flight deduplication for <1ms switching)
         if path == '/api/history':
             qs = urllib.parse.parse_qs(parsed.query)
             market = (qs.get('market', ['futures'])[0] or 'futures').lower()
@@ -2158,20 +2178,50 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 self._send_bytes(400, b'{"error":"invalid parameters"}', 'application/json')
                 return
             hist_ram_key = f'hist_ram_{market}_{symbol}_{interval}_{int(prepost)}'
+            ram_ttl = 90 if interval in ('1d', '3d', '1w', '1M') else (45 if interval in ('30m', '1h', '2h', '4h', '6h', '12h') else 15)
             with _cache_lock:
                 cached = _mem_cache.get(hist_ram_key)
-                if cached and (time.time() - cached[0]) < 12:
-                    self._send_bytes(200, cached[1], 'application/json; charset=utf-8')
+                if cached and (time.time() - cached[0]) < ram_ttl:
+                    self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
                     return
+
+            # In-flight deduplication: if hover-prefetch or another request is already building this key, wait & share
+            owner = False
+            with _inflight_lock:
+                ev = _inflight_history.get(hist_ram_key)
+                if ev is None:
+                    ev = threading.Event()
+                    _inflight_history[hist_ram_key] = ev
+                    owner = True
+            if not owner:
+                ev.wait(timeout=16.0)
+                with _cache_lock:
+                    cached = _mem_cache.get(hist_ram_key)
+                    if cached and (time.time() - cached[0]) < ram_ttl:
+                        self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
+                        return
+
             try:
                 res = fetch_us_history(symbol, interval, prepost=prepost) if market == 'us' else build_full_history(market, symbol, interval)
                 payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                gz_payload = gzip.compress(payload, compresslevel=3) if len(payload) > 1024 else None
                 with _cache_lock:
-                    _mem_cache[hist_ram_key] = (time.time(), payload)
-                self._send_bytes(200, payload, 'application/json; charset=utf-8')
+                    _mem_cache[hist_ram_key] = (time.time(), payload, gz_payload)
+                    if len(_mem_cache) > 180:
+                        hist_keys = [(v[0], k) for k, v in _mem_cache.items() if k.startswith('hist_ram_')]
+                        hist_keys.sort()
+                        for _, old_k in hist_keys[:40]:
+                            _mem_cache.pop(old_k, None)
+                self._send_precompressed(200, payload, gz_payload, 'application/json; charset=utf-8')
             except Exception as e:
                 err = json.dumps({'error': str(e)}).encode('utf-8')
                 self._send_bytes(502, err, 'application/json; charset=utf-8')
+            finally:
+                if owner:
+                    with _inflight_lock:
+                        ev_done = _inflight_history.pop(hist_ram_key, None)
+                        if ev_done:
+                            ev_done.set()
             return
 
         # Proxy Binance public market APIs

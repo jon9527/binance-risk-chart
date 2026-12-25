@@ -139,8 +139,11 @@
         spot: { ts: 0, list: [] },
         us: { ts: 0, list: [] },
       };
-      // Instant client-side chart cache (key -> { ts, candles, sources, meta })
+      // Instant client-side chart LRU cache (key -> { ts, candles, sources, meta })
       this.historyCache = new Map();
+      // In-flight history fetch deduplication (hover-prefetch & click share one request)
+      this.inflightHistory = new Map();
+      this.prefetchActive = 0;
       // Watchlist real-time multi-market stream state
       this.wlSubId = 0;
       this.wlSockets = [];
@@ -569,36 +572,36 @@
       return [];
     }
 
+    _saveHistoryCache(cacheKey, entry) {
+      this.historyCache.delete(cacheKey);
+      this.historyCache.set(cacheKey, entry);
+      if (this.historyCache.size > 64) {
+        const firstKey = this.historyCache.keys().next().value;
+        this.historyCache.delete(firstKey);
+      }
+    }
+
     getCachedChart(market, symbol, interval, prepost = false) {
       const key = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
       const hit = this.historyCache.get(key);
-      if (hit && Date.now() - hit.ts < 180_000) return hit;
+      if (hit && Date.now() - hit.ts < 600_000) return hit;
       return null;
     }
 
-    async load({ market, symbol, interval, prepost = false, limit = 500, onStatus, onCandleUpdate, onTradeTick, onTickerMeta }) {
-      this.disconnect();
-      const reqId = ++this.currentReqId;
+    fetchHistoryOnce(market, symbol, interval, prepost = false, limit = 500) {
       const cacheKey = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
+      const existing = this.inflightHistory.get(cacheKey);
+      if (existing) return existing;
 
-      // Fast path: if freshly cached within 15s, return immediately without blocking on HTTP
-      const freshHit = this.historyCache.get(cacheKey);
-      let candles = null;
-      let historySources = [];
-      let usMeta = null;
-
-      if (freshHit && Date.now() - freshHit.ts < 15_000) {
-        candles = freshHit.candles.map((c) => ({ ...c }));
-        historySources = freshHit.sources || [];
-        usMeta = freshHit.meta || null;
-      } else {
-        if (onStatus) onStatus('connecting', '加载K线...');
+      const promise = (async () => {
+        let candles = null;
+        let historySources = [];
+        let usMeta = null;
 
         if (IS_HTTP_ORIGIN) {
           try {
             const histUrl = `/api/history?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}${market === 'us' ? `&prepost=${prepost ? '1' : '0'}` : ''}`;
             const data = await fetchJsonWithTimeout(histUrl, 18000);
-            if (reqId !== this.currentReqId) return null;
             if (data && Array.isArray(data.candles) && data.candles.length > 0) {
               candles = parseKlines(data.candles);
               historySources = data.sources || [];
@@ -614,13 +617,81 @@
           const query = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
           try {
             const raw = await fetchMarketEndpoint(market, query, 8000);
-            if (reqId !== this.currentReqId) return null;
             if (Array.isArray(raw) && raw.length > 0) {
               candles = parseKlines(raw);
             }
           } catch (err) {
             console.warn('[BinanceFeed] klines fetch failed:', err.message);
           }
+        }
+
+        if (candles && candles.length > 0) {
+          this._saveHistoryCache(cacheKey, {
+            ts: Date.now(),
+            candles: candles.map((c) => ({ ...c })),
+            sources: historySources,
+            meta: usMeta,
+          });
+          return { candles, sources: historySources, meta: usMeta };
+        }
+        return null;
+      })();
+
+      this.inflightHistory.set(cacheKey, promise);
+      promise.finally(() => {
+        if (this.inflightHistory.get(cacheKey) === promise) {
+          this.inflightHistory.delete(cacheKey);
+        }
+      });
+      return promise;
+    }
+
+    prefetchChart(market, symbol, interval, prepost = false) {
+      if (!market || !symbol || !interval) return;
+      const cacheKey = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
+      const hit = this.historyCache.get(cacheKey);
+      if (hit && Date.now() - hit.ts < 90_000) return;
+      if (this.inflightHistory.has(cacheKey)) return;
+      if (this.prefetchActive >= 2) return;
+      this.prefetchActive += 1;
+      this.fetchHistoryOnce(market, symbol, interval, prepost, 500)
+        .catch(() => {})
+        .finally(() => {
+          this.prefetchActive = Math.max(0, this.prefetchActive - 1);
+        });
+    }
+
+    async load({ market, symbol, interval, prepost = false, limit = 500, onStatus, onCandleUpdate, onTradeTick, onTickerMeta, onBackgroundRefresh }) {
+      this.disconnect();
+      const reqId = ++this.currentReqId;
+      const cacheKey = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
+
+      // Stale-While-Revalidate: serve cached chart immediately (<3ms) & start live stream right away!
+      const freshHit = this.historyCache.get(cacheKey);
+      const ageMs = freshHit ? Date.now() - freshHit.ts : Infinity;
+      const freshTtl = market === 'us' ? 90_000 : (interval === '1d' || interval === '1w' || interval === '1M' ? 90_000 : 45_000);
+      const warmTtl = 600_000;
+
+      let candles = null;
+      let historySources = [];
+      let usMeta = null;
+      let fromCache = false;
+      let needsBgRefresh = false;
+
+      if (freshHit && ageMs < warmTtl && freshHit.candles && freshHit.candles.length) {
+        candles = freshHit.candles.map((c) => ({ ...c }));
+        historySources = freshHit.sources || [];
+        usMeta = freshHit.meta || null;
+        fromCache = true;
+        needsBgRefresh = ageMs >= freshTtl;
+      } else {
+        if (onStatus) onStatus('connecting', '加载K线...');
+        const fetched = await this.fetchHistoryOnce(market, symbol, interval, prepost, limit);
+        if (reqId !== this.currentReqId) return null;
+        if (fetched && fetched.candles && fetched.candles.length) {
+          candles = fetched.candles.map((c) => ({ ...c }));
+          historySources = fetched.sources || [];
+          usMeta = fetched.meta || null;
         }
       }
 
@@ -630,19 +701,24 @@
         candles = generateDemoCandles(symbol, interval, 360);
         if (onStatus) onStatus('demo', '离线模拟行情（点击重连）');
         this.startDemoTicker(candles, onCandleUpdate, reqId);
-        return { candles, isLive: false, sources: ['Demo'] };
+        return { candles, isLive: false, sources: ['Demo'], fromCache: false };
       }
 
-      // Save to client memory cache (keep last 24 charts max)
-      this.historyCache.set(cacheKey, {
-        ts: Date.now(),
-        candles: candles.map((c) => ({ ...c })),
-        sources: historySources,
-        meta: usMeta,
-      });
-      if (this.historyCache.size > 24) {
-        const firstKey = this.historyCache.keys().next().value;
-        this.historyCache.delete(firstKey);
+      // Silent background refresh for warm cache hits (merges missed bars without resetting zoom/pan)
+      if (needsBgRefresh) {
+        this.fetchHistoryOnce(market, symbol, interval, prepost, limit)
+          .then((fresh) => {
+            if (reqId !== this.currentReqId || !fresh || !fresh.candles || !fresh.candles.length) return;
+            if (fresh.meta && onTickerMeta) onTickerMeta(fresh.meta);
+            if (onBackgroundRefresh) {
+              onBackgroundRefresh({
+                candles: fresh.candles.map((c) => ({ ...c })),
+                sources: fresh.sources || [],
+                meta: fresh.meta || null,
+              });
+            }
+          })
+          .catch(() => {});
       }
 
       if (market === 'us') {
@@ -667,7 +743,7 @@
             if (onTradeTick) onTradeTick(m.lastPrice, 0, Date.now());
           } catch (_) {}
         }, 6000);
-        return { candles, isLive: true, sources: historySources };
+        return { candles, isLive: true, sources: historySources, meta: usMeta, fromCache };
       }
 
       const refreshMeta = async () => {
@@ -685,7 +761,7 @@
       }
 
       this.connectWsOrPoll(market, symbol, interval, onCandleUpdate, onTradeTick, onStatus, reqId);
-      return { candles, isLive: true, sources: historySources };
+      return { candles, isLive: true, sources: historySources, meta: usMeta, fromCache };
     }
 
     connectWsOrPoll(market, symbol, interval, onCandleUpdate, onTradeTick, onStatus, reqId) {
