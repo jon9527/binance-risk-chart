@@ -2543,15 +2543,17 @@
     const lx = plotW - lblW;
     const r = 4;
 
+    // Colorblind-safe & 100% distinct from Live Price (coral/green/red/charcoal):
+    // High = Calm Steel-Blue, Low = Crisp Matte Silver-Slate
     const bg = isHigh
-      ? (isLight ? '#c26a45' : '#b86b4b')
-      : (isLight ? '#64748b' : '#a1aab6');
+      ? (isLight ? '#25589e' : '#3b6fb6')
+      : (isLight ? '#64748b' : '#a6b0bd');
     const txtCol = isHigh
       ? '#ffffff'
-      : (isLight ? '#ffffff' : '#111827');
+      : (isLight ? '#ffffff' : '#0f172a');
     const sepCol = isHigh
-      ? (isLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(15, 23, 42, 0.24)')
-      : (isLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(15, 23, 42, 0.22)');
+      ? 'rgba(255, 255, 255, 0.28)'
+      : (isLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(15, 23, 42, 0.24)');
 
     c.save();
 
