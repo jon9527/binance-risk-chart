@@ -116,21 +116,8 @@
     activeRailTab: ['main', 'tools', 'watchlist', 'sim'].includes(saved.activeRailTab) ? saved.activeRailTab : 'main', // 'main' | 'tools' | 'watchlist' | 'sim'
     sim: {
       showOverlay: false,
-      horizon: 'day', // 'day' | 'week' | 'trend'
-      pinnedTrend: false, // true when user explicitly clicked '趋势推演', so switching 1h/4h/1d stays in trend mode
-      trendSpan: 12, // 8 | 12 | 20 future bars in 'trend' mode
-      matchMode: 'auto', // 'auto' | 'low' | 'high'
       outcomeFilter: 'all', // 'all' | 'a' | 'b'
-      autoTime: true,
-      cutSlot: 10,
-      atrScale: true,
-      weekdaysOnly: false,
-      raw: null,
-      rawKey: '',
-      cache: new Map(), // `${horizon}:${market}:${symbol}` -> { ts, data }
       result: null,
-      loading: false,
-      error: '',
       pendingFocus: false,
       lastLiveSyncTs: 0,
     },
@@ -1103,21 +1090,15 @@
     simPanel: document.getElementById('simPanel'),
     simTotalDaysBadge: document.getElementById('simTotalDaysBadge'),
     simOverlayToggle: document.getElementById('simOverlayToggle'),
-    simHorizonGroup: document.getElementById('simHorizonGroup'),
-    simStatusBanner: document.getElementById('simStatusBanner'),
+    simEmptyState: document.getElementById('simEmptyState'),
+    simQuickTfs: document.getElementById('simQuickTfs'),
+    simContent: document.getElementById('simContent'),
     simVerdictBox: document.getElementById('simVerdictBox'),
     simVerdictMain: document.getElementById('simVerdictMain'),
     simVerdictSub: document.getElementById('simVerdictSub'),
-    simMatchCount: document.getElementById('simMatchCount'),
-    simMatchGroup: document.getElementById('simMatchGroup'),
-    simMatchBtn0: document.getElementById('simMatchBtn0'),
-    simMatchBtn1: document.getElementById('simMatchBtn1'),
-    simMatchBtn2: document.getElementById('simMatchBtn2'),
     simOutcomeResetBtn: document.getElementById('simOutcomeResetBtn'),
     simOutcomeBtnA: document.getElementById('simOutcomeBtnA'),
     simOutcomeBtnB: document.getElementById('simOutcomeBtnB'),
-    simOutcomeLabelA: document.getElementById('simOutcomeLabelA'),
-    simOutcomeLabelB: document.getElementById('simOutcomeLabelB'),
     simOutcomePctA: document.getElementById('simOutcomePctA'),
     simOutcomePctB: document.getElementById('simOutcomePctB'),
     simOutcomeDaysA: document.getElementById('simOutcomeDaysA'),
@@ -1125,22 +1106,8 @@
     simProbBarA: document.getElementById('simProbBarA'),
     simProbBarB: document.getElementById('simProbBarB'),
     simOutcomeHint: document.getElementById('simOutcomeHint'),
-    simTimeBlock: document.getElementById('simTimeBlock'),
-    simTimeTitle: document.getElementById('simTimeTitle'),
-    simSlotLabel: document.getElementById('simSlotLabel'),
-    simTimeNowBtn: document.getElementById('simTimeNowBtn'),
-    simSlotSlider: document.getElementById('simSlotSlider'),
-    simSliderTicks: document.getElementById('simSliderTicks'),
-    simSpanBlock: document.getElementById('simSpanBlock'),
-    simLookbackHint: document.getElementById('simLookbackHint'),
-    simSpanGroup: document.getElementById('simSpanGroup'),
-    simSpanBtn8: document.getElementById('simSpanBtn8'),
-    simSpanBtn12: document.getElementById('simSpanBtn12'),
-    simSpanBtn20: document.getElementById('simSpanBtn20'),
     simTargetsTitle: document.getElementById('simTargetsTitle'),
     simOpenRef: document.getElementById('simOpenRef'),
-    simHiHead: document.getElementById('simHiHead'),
-    simLoHead: document.getElementById('simLoHead'),
     simHi80Price: document.getElementById('simHi80Price'),
     simHi80Pct: document.getElementById('simHi80Pct'),
     simHi50Price: document.getElementById('simHi50Price'),
@@ -1153,13 +1120,8 @@
     simLo50Pct: document.getElementById('simLo50Pct'),
     simLo20Price: document.getElementById('simLo20Price'),
     simLo20Pct: document.getElementById('simLo20Pct'),
-    simHiTimingTag: document.getElementById('simHiTimingTag'),
-    simLoTimingTag: document.getElementById('simLoTimingTag'),
     simHiTimingText: document.getElementById('simHiTimingText'),
     simLoTimingText: document.getElementById('simLoTimingText'),
-    simAtrScaleToggle: document.getElementById('simAtrScaleToggle'),
-    simWeekdaysWrap: document.getElementById('simWeekdaysWrap'),
-    simWeekdaysToggle: document.getElementById('simWeekdaysToggle'),
     liveClock: document.getElementById('liveClock'),
     symbolSearchInput: document.getElementById('symbolSearchInput'),
     symbolModalClose: document.getElementById('symbolModalClose'),
@@ -1973,10 +1935,10 @@
       lo = Math.min(lo, state.tool.tp, state.tool.sl, state.tool.entry);
     }
 
-    if (state.sim.showOverlay && state.sim.result && canDrawSimOnCurrentInterval(state.sim.result)) {
+    if (state.sim.showOverlay && state.sim.result && isSimSupportedInterval(state.interval)) {
       const sr = state.sim.result;
-      const openIdx = sr.horizon === 'trend' ? sr.anchorIdx : timeMsToIdx(sr.todayOpenTs);
-      const closeIdx = sr.horizon === 'trend' ? (sr.anchorIdx + sr.slotsPerDay) : timeMsToIdx(sr.todayOpenTs + sr.slotsPerDay * sr.slotMs);
+      const openIdx = sr.anchorIdx;
+      const closeIdx = sr.anchorIdx + sr.forecastBars;
       if (closeIdx >= leftIdx - 4 && openIdx <= rightIdx + 4) {
         if (Number.isFinite(sr.targets.hi20Price)) hi = Math.max(hi, sr.targets.hi20Price);
         if (Number.isFinite(sr.targets.lo20Price)) lo = Math.min(lo, sr.targets.lo20Price);
@@ -8252,8 +8214,7 @@
       syncWatchlistLiveStream();
     }
     if (isExpanded && state.activeRailTab === 'sim') {
-      syncSimHorizonForInterval();
-      ensureDailySimLoaded(false);
+      refreshTrendSim(false);
     }
     if (save) persistPrefs(false);
   }
@@ -9633,57 +9594,26 @@
     // Quietly pre-warm sibling timeframes & pinned tabs in background
     scheduleSmartPrefetch();
 
-    // Refresh Simulator (auto-adapts horizon to 1h -> 今日 / 4h -> 本周 / 1d+ -> 趋势推演)
-    syncSimHorizonForInterval();
+    // Refresh Minimal Probability Simulator (auto-follows 15m / 1h / 4h / 1d)
     if (state.sim.showOverlay || (state.panelState === 'expanded' && state.activeRailTab === 'sim')) {
-      ensureDailySimLoaded(false);
-    } else if (state.sim.rawKey !== `${state.sim.horizon}:${state.market}:${state.symbol}`) {
+      refreshTrendSim(Boolean(state.sim.pendingFocus && state.sim.showOverlay));
+    } else {
       state.sim.result = null;
     }
-    if (state.sim.pendingFocus && state.sim.result && canDrawSimOnCurrentInterval(state.sim.result)) {
-      state.sim.pendingFocus = false;
-      focusSimView(false);
-    }
   }
 
   // =========================================================================
-  // Multi-Horizon Trend & Daily/Weekly Simulator (1h / 4h / 1d Rolling-Ready)
+  // Minimal Probability Simulator (Auto-Follows 15m / 1h / 4h / 1d · 0ms)
   // =========================================================================
-  function resolveDefaultHorizonForInterval(interval) {
-    const ivMs = window.BinanceIntervalMs(interval || state.interval);
-    if (ivMs >= 86_400_000) return 'trend';       // 1d / 3d / 1w / 1M -> 趋势推演
-    if (ivMs >= 2 * 3_600_000) return 'week';     // 2h / 4h / 6h / 12h -> 本周 7d
-    return 'day';                                 // 1m..1h -> 今日 24h
-  }
+  const SIM_SUPPORTED_TFS = {
+    '15m': '3小时',
+    '1h': '12小时',
+    '4h': '2天',
+    '1d': '12天',
+  };
 
-  function syncSimHorizonForInterval() {
-    if (state.sim.pinnedTrend) {
-      state.sim.horizon = 'trend';
-    } else {
-      state.sim.horizon = resolveDefaultHorizonForInterval(state.interval);
-    }
-  }
-
-  function canDrawSimOnCurrentInterval(r) {
-    if (!r) return false;
-    if (r.horizon === 'trend') return true;
-    const ivMs = window.BinanceIntervalMs(state.interval);
-    if (r.horizon === 'week') return ivMs <= 86_400_000;
-    return ivMs <= 4 * 3_600_000;
-  }
-
-  function formatHorizonSpanLabel(bars, interval) {
-    const iv = interval || state.interval;
-    const m = /^(\d+)([mhdwM])$/.exec(iv);
-    if (!m) return `${bars}根`;
-    const n = Number(m[1]) * bars;
-    const u = m[2];
-    if (u === 'm') return n >= 60 && n % 60 === 0 ? `${n / 60}小时` : `${n}分`;
-    if (u === 'h') return n >= 48 && n % 24 === 0 ? `${n / 24}天` : `${n}h`;
-    if (u === 'd') return `${n}天`;
-    if (u === 'w') return `${n}周`;
-    if (u === 'M') return `${n}月`;
-    return `${bars}根`;
+  function isSimSupportedInterval(interval) {
+    return Object.prototype.hasOwnProperty.call(SIM_SUPPORTED_TFS, interval || state.interval);
   }
 
   function simQuantile(sortedArr, q) {
@@ -9697,59 +9627,30 @@
     return sortedArr[lo] + (sortedArr[hi] - sortedArr[lo]) * (pos - lo);
   }
 
-  function formatBjSlotRange(todayOpenTs, slotMs, startSlot, spanSlots, horizon) {
-    if (horizon === 'week') {
-      const wdNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-      const t1 = new Date(todayOpenTs + startSlot * slotMs + 8 * 3600_000);
-      const t2 = new Date(todayOpenTs + (startSlot + spanSlots) * slotMs + 8 * 3600_000);
-      const d1 = wdNames[t1.getUTCDay()];
-      const d2 = wdNames[t2.getUTCDay()];
-      return d1 === d2 ? d1 : `${d1}–${d2}`;
-    }
-    const fmt = (ms) => {
-      const dt = new Date(ms + 8 * 3600_000);
-      const hh = String(dt.getUTCHours()).padStart(2, '0');
-      const mm = String(dt.getUTCMinutes()).padStart(2, '0');
-      return `${hh}:${mm}`;
-    };
-    const t1 = todayOpenTs + startSlot * slotMs;
-    const t2 = todayOpenTs + (startSlot + spanSlots) * slotMs;
-    return `${fmt(t1)}–${fmt(t2)}`;
-  }
-
-  function formatWeekCutLabel(todayOpenTs, slotMs, cutSlot, isUs) {
-    const wdNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-    if (isUs) {
-      const idx = Math.min(5, Math.max(1, cutSlot));
-      const names = ['', '周一', '周二', '周三', '周四', '周五'];
-      return names[idx] || `第${idx}日`;
-    }
-    const dt = new Date(todayOpenTs + cutSlot * slotMs + 8 * 3600_000);
-    const wd = wdNames[dt.getUTCDay()];
-    const hh = String(dt.getUTCHours()).padStart(2, '0');
-    return `${wd} ${hh}:00`;
-  }
-
-  function findPeakWindow(hist, slotsPerDay) {
-    const win = slotsPerDay >= 30 ? 6 : (slotsPerDay >= 16 ? 4 : 2);
+  function findPeakWindow(hist, len) {
+    const win = 3;
     let bestStart = 0;
     let bestSum = -1;
-    for (let s = 0; s <= Math.max(0, slotsPerDay - win); s++) {
+    for (let s = 0; s <= Math.max(0, len - win); s++) {
       let sum = 0;
-      for (let k = 0; k < win && (s + k) < slotsPerDay; k++) sum += hist[s + k] || 0;
+      for (let k = 0; k < win && (s + k) < len; k++) sum += hist[s + k] || 0;
       if (sum > bestSum) {
         bestSum = sum;
         bestStart = s;
       }
     }
-    return { start: bestStart, span: Math.min(win, slotsPerDay) };
+    return { start: bestStart, span: Math.min(win, len) };
   }
 
-  // Trend Pattern Continuation Engine (0ms local on state.candles — tailored for 1h / 4h / 1d rolling!)
   function computeTrendSim() {
+    if (!isSimSupportedInterval(state.interval)) {
+      state.sim.result = null;
+      renderSimPanel();
+      return null;
+    }
     const candles = state.candles;
     const n = candles.length;
-    const F = [8, 12, 20].includes(state.sim.trendSpan) ? state.sim.trendSpan : 12;
+    const F = 12;
     const L = n >= 160 ? 16 : 12;
     if (n < L + F + 25) {
       state.sim.result = null;
@@ -9757,11 +9658,11 @@
       return null;
     }
 
-    // Causal 14-bar ATR% array in O(N)
+    // Causal 14-bar ATR% array in O(N) for automatic volatility calibration
     const atrPct = new Float64Array(n);
+    const trBuf = new Float64Array(n);
     let trSum = 0;
     const trWin = 14;
-    const trBuf = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       const c = candles[i];
       const prevC = i > 0 ? candles[i - 1].close : c.open;
@@ -9787,9 +9688,8 @@
         if (candles[k].high > wHi) wHi = candles[k].high;
         if (candles[k].low < wLo) wLo = candles[k].low;
       }
-      const posInRange = (wHi > wLo) ? ((refC - wLo) / (wHi - wLo)) : 0.5;
+      const posInRange = wHi > wLo ? (refC - wLo) / (wHi - wLo) : 0.5;
       const slope = ((refC - candles[startI].close) / Math.max(1e-9, refC)) * scale;
-      // 5 evenly spaced normalized checkpoints along the lookback curve
       const pts = [0, 0.25, 0.5, 0.75, 1.0].map((f) => {
         const idx = startI + Math.round((L - 1) * f);
         return ((candles[idx].close - refC) / Math.max(1e-9, refC)) * scale;
@@ -9799,12 +9699,11 @@
       const trendCode =
         (Number.isFinite(e21) ? (refC >= e21 ? 1 : -1) : 0) +
         (Number.isFinite(e55) ? (refC >= e55 ? 1 : -1) : 0) +
-        (Number.isFinite(e21) && Number.isFinite(e55) ? (e21 >= e55 ? 1 : -1) : 0); // -3..+3
+        (Number.isFinite(e21) && Number.isFinite(e55) ? (e21 >= e55 ? 1 : -1) : 0);
       return { pts, slope, posInRange, trendCode };
     };
 
     const curFeat = getWindowFeatures(curIdx, 1.0);
-    const useAtr = state.sim.atrScale;
     const scored = [];
     const startScan = Math.max(20, L);
     const endScan = curIdx - F - 1;
@@ -9813,7 +9712,7 @@
       const refC = candles[i].close;
       if (!refC || refC <= 0) continue;
       const histAtr = Math.max(0.002, atrPct[i]);
-      const scale = useAtr ? Math.max(0.45, Math.min(2.2, curAtr / histAtr)) : 1.0;
+      const scale = Math.max(0.45, Math.min(2.2, curAtr / histAtr));
       const feat = getWindowFeatures(i, scale);
 
       let shapeErr = 0;
@@ -9822,19 +9721,7 @@
       const slopeDist = Math.abs(feat.slope - curFeat.slope) / norm;
       const posDist = Math.abs(feat.posInRange - curFeat.posInRange);
       const emaPen = Math.abs(feat.trendCode - curFeat.trendCode) / 6.0;
-
-      let dist = 0;
-      if (state.sim.matchMode === 'low') {
-        // 顺势回调：强权重匹配均线趋势结构 + 区间回撤位置 + 形态
-        dist = 0.38 * emaPen + 0.28 * posDist + 0.24 * shapeDist + 0.10 * slopeDist;
-      } else if (state.sim.matchMode === 'high') {
-        // 纯看图形：不限制均线位置，纯比对近期 K 线走势几何形状
-        dist = 0.72 * shapeDist + 0.28 * slopeDist;
-      } else {
-        // 智能趋势：形态 + 斜率 + 位置 + 均线结构综合匹配
-        dist = 0.44 * shapeDist + 0.24 * slopeDist + 0.16 * posDist + 0.16 * emaPen;
-      }
-
+      const dist = 0.44 * shapeDist + 0.24 * slopeDist + 0.16 * posDist + 0.16 * emaPen;
       scored.push({ i, scale, dist, refC });
     }
 
@@ -9846,8 +9733,7 @@
 
     scored.sort((a, b) => a.dist - b.dist);
 
-    // Non-overlapping greedy selection so adjacent bars don't double-count the same swing
-    const minGap = Math.max(4, Math.floor(F / 2));
+    const minGap = 6;
     const targetK = Math.max(25, Math.min(95, Math.round(scored.length / (minGap * 2.5))));
     const matched = [];
     for (let k = 0; k < scored.length && matched.length < targetK; k++) {
@@ -9938,7 +9824,6 @@
     const loTimeHist = new Array(F).fill(0);
     let hitUpAtr = 0;
     let hitDnAtr = 0;
-    // Use 1.5x single-bar ATR as meaningful trend swing threshold for rolling
     const swingThreshold = curAtr * 1.5;
     active.forEach((x) => {
       hiTimeHist[x.fullHighSlot] = (hiTimeHist[x.fullHighSlot] || 0) + 1;
@@ -9950,31 +9835,20 @@
     const hiPeakWin = findPeakWindow(hiTimeHist, F);
     const loPeakWin = findPeakWindow(loTimeHist, F);
     const toPrice = (ret) => Math.max(MIN_LOG_PRICE, curClose * (1 + ret));
-    const stepMs = window.BinanceIntervalMs(state.interval);
-    const spanText = formatHorizonSpanLabel(F, state.interval);
-    const hiPeakLabel = `第${hiPeakWin.start + 1}–${Math.min(F, hiPeakWin.start + hiPeakWin.span)}根`;
-    const loPeakLabel = `第${loPeakWin.start + 1}–${Math.min(F, loPeakWin.start + loPeakWin.span)}根`;
+    const spanText = SIM_SUPPORTED_TFS[state.interval] || `${F}根`;
 
     const result = {
-      horizon: 'trend',
       symbol: state.symbol,
       market: state.market,
       interval: state.interval,
-      sessionType: state.market === 'us' ? 'us' : 'crypto',
       lookbackBars: L,
-      slotsPerDay: F,
-      slotMs: stepMs,
+      forecastBars: F,
       anchorIdx: curIdx,
-      todayOpenTs: candles[curIdx].time,
-      todayOpen: curClose,
-      liveCut: 0,
-      cutSlot: 0,
-      poolCount: n,
+      anchorPrice: curClose,
+      spanText,
       matchedCount,
       activeCount: active.length,
       activeFilter,
-      labelA: '延续上涨',
-      labelB: '回调下跌',
       countA: groupA.length,
       countB: groupB.length,
       pctA,
@@ -9997,16 +9871,12 @@
       },
       hiTimeHist,
       loTimeHist,
-      spanText,
-      swingThreshold,
       upAtrPrice: toPrice(swingThreshold),
       dnAtrPrice: toPrice(-swingThreshold),
       hitUpAtrPct: Math.round((hitUpAtr / Math.max(1, active.length)) * 100),
       hitDnAtrPct: Math.round((hitDnAtr / Math.max(1, active.length)) * 100),
-      hiPeakStr: hiPeakLabel,
-      loPeakStr: loPeakLabel,
-      keptLowAllPct: 0,
-      brokeHighAllPct: 0,
+      hiPeakStr: `第${hiPeakWin.start + 1}–${Math.min(F, hiPeakWin.start + hiPeakWin.span)}根`,
+      loPeakStr: `第${loPeakWin.start + 1}–${Math.min(F, loPeakWin.start + loPeakWin.span)}根`,
     };
 
     state.sim.result = result;
@@ -10014,424 +9884,76 @@
     return result;
   }
 
-  function computeDailySim() {
-    if (state.sim.horizon === 'trend') {
-      return computeTrendSim();
+  function refreshTrendSim(autoCenter = false) {
+    state.sim.pendingFocus = false;
+    computeTrendSim();
+    if (autoCenter && state.sim.showOverlay && state.sim.result) {
+      focusSimView();
+    } else if (state.sim.showOverlay) {
+      if (state.autoScaleY) computeAutoScaleY(false);
+      render();
     }
-
-    const raw = state.sim.raw;
-    if (!raw || !raw.today || !Array.isArray(raw.days) || raw.days.length < 5) {
-      state.sim.result = null;
-      renderSimPanel();
-      return null;
-    }
-
-    const horizon = raw.horizon === 'week' ? 'week' : 'day';
-    const slotsPerDay = raw.slotsPerDay || (horizon === 'week' ? 42 : 24);
-    const slotMs = raw.slotMs || (horizon === 'week' ? 14_400_000 : 3_600_000);
-    const todayBars = raw.today.bars || [];
-    const liveCut = Math.max(1, Math.min(slotsPerDay - 1, todayBars.length || 1));
-    if (state.sim.autoTime) {
-      state.sim.cutSlot = liveCut;
-    } else {
-      state.sim.cutSlot = Math.max(1, Math.min(slotsPerDay - 1, state.sim.cutSlot || liveCut));
-    }
-    const cutSlot = state.sim.cutSlot;
-    const effectiveTodayLen = Math.min(cutSlot, todayBars.length);
-    if (effectiveTodayLen < 1) {
-      state.sim.result = null;
-      renderSimPanel();
-      return null;
-    }
-
-    // Current period's features up to cutSlot (relative to period Open)
-    let tHigh = -Infinity;
-    let tLow = Infinity;
-    let tHighSlot = 0;
-    let tLowSlot = 0;
-    for (let s = 0; s < effectiveTodayLen; s++) {
-      const b = todayBars[s];
-      if (!b) continue;
-      if (b[0] > tHigh) { tHigh = b[0]; tHighSlot = s; }
-      if (b[1] < tLow) { tLow = b[1]; tLowSlot = s; }
-    }
-    const tClose = todayBars[effectiveTodayLen - 1][2];
-    const tOpen = raw.today.o;
-    const todayAtr = Math.max(0.004, Number(raw.todayAtrPct) || (horizon === 'week' ? 0.06 : 0.025));
-    const norm = Math.max(0.005, todayAtr);
-
-    const isUs = raw.sessionType === 'us';
-    const useWeekdays = horizon === 'day' && !isUs && state.sim.weekdaysOnly;
-    const useAtr = state.sim.atrScale;
-
-    const scored = [];
-    for (let i = 0; i < raw.days.length; i++) {
-      const day = raw.days[i];
-      if (useWeekdays && day.w > 4) continue;
-      const h = day.h;
-      if (!Array.isArray(h) || h.length < slotsPerDay) continue;
-
-      const dayAtr = Math.max(0.003, Number(day.a) || todayAtr);
-      const scale = useAtr ? Math.max(0.45, Math.min(2.2, todayAtr / dayAtr)) : 1.0;
-
-      let dHigh = -Infinity;
-      let dLow = Infinity;
-      let dHighSlot = 0;
-      let dLowSlot = 0;
-      for (let s = 0; s < cutSlot; s++) {
-        const hiV = h[s][0] * scale;
-        const loV = h[s][1] * scale;
-        if (hiV > dHigh) { dHigh = hiV; dHighSlot = s; }
-        if (loV < dLow) { dLow = loV; dLowSlot = s; }
-      }
-      const dClose = h[cutSlot - 1][2] * scale;
-
-      let fullHigh = dHigh;
-      let fullLow = dLow;
-      let fullHighSlot = dHighSlot;
-      let fullLowSlot = dLowSlot;
-      let postHigh = -Infinity;
-      let postLow = Infinity;
-      for (let s = cutSlot; s < slotsPerDay; s++) {
-        const hiV = h[s][0] * scale;
-        const loV = h[s][1] * scale;
-        if (hiV > postHigh) postHigh = hiV;
-        if (loV < postLow) postLow = loV;
-        if (hiV > fullHigh) { fullHigh = hiV; fullHighSlot = s; }
-        if (loV < fullLow) { fullLow = loV; fullLowSlot = s; }
-      }
-      const fullClose = h[slotsPerDay - 1][2] * scale;
-
-      let dist = 0;
-      if (state.sim.matchMode === 'low') {
-        dist = 0.80 * (Math.abs(dLow - tLow) / norm)
-             + 0.20 * (Math.abs(dLowSlot - tLowSlot) / Math.max(1, cutSlot));
-      } else if (state.sim.matchMode === 'high') {
-        dist = 0.80 * (Math.abs(dHigh - tHigh) / norm)
-             + 0.20 * (Math.abs(dHighSlot - tHighSlot) / Math.max(1, cutSlot));
-      } else {
-        const s1 = Math.max(0, Math.floor((effectiveTodayLen - 1) * 0.33));
-        const s2 = Math.max(0, Math.floor((effectiveTodayLen - 1) * 0.66));
-        const s3 = effectiveTodayLen - 1;
-        const e1 = Math.abs(h[s1][2] * scale - todayBars[s1][2]);
-        const e2 = Math.abs(h[s2][2] * scale - todayBars[s2][2]);
-        const e3 = Math.abs(h[s3][2] * scale - todayBars[s3][2]);
-        const pathErr = (e1 + e2 + e3) / 3;
-        dist = 0.35 * (Math.abs(dClose - tClose) / norm)
-             + 0.25 * (Math.abs(dHigh - tHigh) / norm)
-             + 0.25 * (Math.abs(dLow - tLow) / norm)
-             + 0.15 * (pathErr / norm);
-      }
-
-      scored.push({
-        day,
-        scale,
-        dist,
-        dHigh,
-        dLow,
-        fullHigh,
-        fullLow,
-        fullClose,
-        fullHighSlot,
-        fullLowSlot,
-        keptLow: postLow >= dLow - 1e-6,
-        brokeHigh: postHigh > dHigh + 1e-6,
-        closeUp: fullClose >= 0,
-      });
-    }
-
-    const poolCount = scored.length;
-    if (poolCount < 5) {
-      state.sim.result = null;
-      renderSimPanel();
-      return null;
-    }
-
-    scored.sort((a, b) => a.dist - b.dist);
-
-    let matched;
-    if (state.sim.matchMode === 'low' || state.sim.matchMode === 'high') {
-      const tolMatched = scored.filter((x) => x.dist <= 0.26);
-      const minK = Math.min(poolCount, Math.max(20, Math.round(poolCount * 0.10)));
-      const maxK = Math.min(poolCount, Math.max(36, Math.round(poolCount * 0.24)));
-      if (tolMatched.length < minK) matched = scored.slice(0, minK);
-      else if (tolMatched.length > maxK) matched = tolMatched.slice(0, maxK);
-      else matched = tolMatched;
-    } else {
-      const targetK = Math.min(poolCount, Math.max(26, Math.min(120, Math.round(poolCount * (horizon === 'week' ? 0.22 : 0.16)))));
-      matched = scored.slice(0, targetK);
-    }
-
-    let labelA = horizon === 'week' ? '本周收涨' : '当日收涨';
-    let labelB = horizon === 'week' ? '本周收跌' : '当日收跌';
-    let groupA = [];
-    let groupB = [];
-    if (state.sim.matchMode === 'low') {
-      labelA = horizon === 'week' ? '守住周低' : '守住低点';
-      labelB = horizon === 'week' ? '跌破周低' : '跌破低点';
-      groupA = matched.filter((x) => x.keptLow);
-      groupB = matched.filter((x) => !x.keptLow);
-    } else if (state.sim.matchMode === 'high') {
-      labelA = horizon === 'week' ? '突破周高' : '突破新高';
-      labelB = horizon === 'week' ? '守住周高' : '守住高点';
-      groupA = matched.filter((x) => x.brokeHigh);
-      groupB = matched.filter((x) => !x.brokeHigh);
-    } else {
-      groupA = matched.filter((x) => x.closeUp);
-      groupB = matched.filter((x) => !x.closeUp);
-    }
-
-    const matchedCount = matched.length;
-    const pctA = Math.round((groupA.length / Math.max(1, matchedCount)) * 100);
-    const pctB = 100 - pctA;
-
-    let active = matched;
-    let activeFilter = state.sim.outcomeFilter;
-    if (activeFilter === 'a' && groupA.length >= 3) active = groupA;
-    else if (activeFilter === 'b' && groupB.length >= 3) active = groupB;
-    else activeFilter = 'all';
-
-    const p10 = [0];
-    const p25 = [0];
-    const p50 = [0];
-    const p75 = [0];
-    const p90 = [0];
-    for (let s = 0; s < slotsPerDay; s++) {
-      const vals = active.map((x) => x.day.h[s][2] * x.scale).sort((a, b) => a - b);
-      p10.push(simQuantile(vals, 0.10));
-      p25.push(simQuantile(vals, 0.25));
-      p50.push(simQuantile(vals, 0.50));
-      p75.push(simQuantile(vals, 0.75));
-      p90.push(simQuantile(vals, 0.90));
-    }
-
-    const highs = active.map((x) => x.fullHigh).sort((a, b) => a - b);
-    const lows = active.map((x) => x.fullLow).sort((a, b) => a - b);
-    const closes = active.map((x) => x.fullClose).sort((a, b) => a - b);
-
-    const hi80 = simQuantile(highs, 0.20);
-    const hi50 = simQuantile(highs, 0.50);
-    const hi20 = simQuantile(highs, 0.80);
-    const lo80 = simQuantile(lows, 0.80);
-    const lo50 = simQuantile(lows, 0.50);
-    const lo20 = simQuantile(lows, 0.20);
-    const closeMed = simQuantile(closes, 0.50);
-
-    const hiTimeHist = new Array(slotsPerDay).fill(0);
-    const loTimeHist = new Array(slotsPerDay).fill(0);
-    let hiAfterCnt = 0;
-    let loAfterCnt = 0;
-    active.forEach((x) => {
-      hiTimeHist[x.fullHighSlot] = (hiTimeHist[x.fullHighSlot] || 0) + 1;
-      loTimeHist[x.fullLowSlot] = (loTimeHist[x.fullLowSlot] || 0) + 1;
-      if (x.fullHighSlot >= cutSlot) hiAfterCnt++;
-      if (x.fullLowSlot >= cutSlot) loAfterCnt++;
-    });
-
-    const pctHighAfterNow = Math.round((hiAfterCnt / Math.max(1, active.length)) * 100);
-    const pctLowAfterNow = Math.round((loAfterCnt / Math.max(1, active.length)) * 100);
-    const hiPeakWin = findPeakWindow(hiTimeHist, slotsPerDay);
-    const loPeakWin = findPeakWindow(loTimeHist, slotsPerDay);
-
-    const toPrice = (ret) => Math.max(MIN_LOG_PRICE, tOpen * (1 + ret));
-    const result = {
-      horizon,
-      symbol: raw.symbol,
-      market: raw.market,
-      sessionType: raw.sessionType || 'crypto',
-      slotsPerDay,
-      slotMs,
-      todayOpenTs: raw.today.d,
-      todayOpen: tOpen,
-      liveCut,
-      cutSlot,
-      poolCount,
-      matchedCount,
-      activeCount: active.length,
-      activeFilter,
-      labelA,
-      labelB,
-      countA: groupA.length,
-      countB: groupB.length,
-      pctA,
-      pctB,
-      closeMed,
-      p10,
-      p25,
-      p50,
-      p75,
-      p90,
-      targets: {
-        hi80, hi50, hi20,
-        lo80, lo50, lo20,
-        hi80Price: toPrice(hi80),
-        hi50Price: toPrice(hi50),
-        hi20Price: toPrice(hi20),
-        lo80Price: toPrice(lo80),
-        lo50Price: toPrice(lo50),
-        lo20Price: toPrice(lo20),
-      },
-      hiTimeHist,
-      loTimeHist,
-      pctHighAfterNow,
-      pctLowAfterNow,
-      hiPeakStr: formatBjSlotRange(raw.today.d, slotMs, hiPeakWin.start, hiPeakWin.span, horizon),
-      loPeakStr: formatBjSlotRange(raw.today.d, slotMs, loPeakWin.start, loPeakWin.span, horizon),
-      keptLowAllPct: Math.round((matched.filter((x) => x.keptLow).length / Math.max(1, matchedCount)) * 100),
-      brokeHighAllPct: Math.round((matched.filter((x) => x.brokeHigh).length / Math.max(1, matchedCount)) * 100),
-    };
-
-    state.sim.result = result;
-    renderSimPanel();
-    return result;
   }
 
   function renderSimPanel() {
     if (!el.simPanel) return;
-    const hMode = state.sim.horizon || 'day';
-    const isTrend = hMode === 'trend';
-    const isWeek = hMode === 'week';
-
-    if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !state.sim.showOverlay);
+    const supported = isSimSupportedInterval(state.interval);
+    if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !(state.sim.showOverlay && supported));
     if (el.simOverlayToggle) el.simOverlayToggle.checked = Boolean(state.sim.showOverlay);
-    if (el.simAtrScaleToggle) el.simAtrScaleToggle.checked = Boolean(state.sim.atrScale);
-    if (el.simWeekdaysToggle) el.simWeekdaysToggle.checked = Boolean(state.sim.weekdaysOnly);
-    if (el.simWeekdaysWrap) el.simWeekdaysWrap.classList.toggle('hidden', state.market === 'us' || isWeek || isTrend);
 
-    if (el.simHorizonGroup) {
-      el.simHorizonGroup.querySelectorAll('button[data-sim-horizon]').forEach((b) => {
-        b.classList.toggle('active', b.dataset.simHorizon === hMode);
-      });
-    }
+    if (el.simEmptyState) el.simEmptyState.classList.toggle('hidden', supported);
+    if (el.simContent) el.simContent.classList.toggle('hidden', !supported);
 
-    // Dynamic match-mode labels
-    if (el.simMatchBtn0 && el.simMatchBtn1 && el.simMatchBtn2) {
-      if (isTrend) {
-        el.simMatchBtn0.textContent = '智能趋势';
-        el.simMatchBtn1.textContent = '顺势回调';
-        el.simMatchBtn2.textContent = '纯看图形';
-      } else {
-        el.simMatchBtn0.textContent = '智能匹配';
-        el.simMatchBtn1.textContent = isWeek ? '相似周低' : '相似低点';
-        el.simMatchBtn2.textContent = isWeek ? '相似周高' : '相似高点';
-      }
-    }
-
-    if (el.simTimeBlock) el.simTimeBlock.classList.toggle('hidden', isTrend);
-    if (el.simSpanBlock) el.simSpanBlock.classList.toggle('hidden', !isTrend);
-    if (isTrend) {
-      if (el.simSpanBtn8) el.simSpanBtn8.textContent = `未来 ${formatHorizonSpanLabel(8, state.interval)}`;
-      if (el.simSpanBtn12) el.simSpanBtn12.textContent = `未来 ${formatHorizonSpanLabel(12, state.interval)}`;
-      if (el.simSpanBtn20) el.simSpanBtn20.textContent = `未来 ${formatHorizonSpanLabel(20, state.interval)}`;
-      if (el.simSpanGroup) {
-        el.simSpanGroup.querySelectorAll('button[data-sim-span]').forEach((b) => {
-          b.classList.toggle('active', Number(b.dataset.simSpan) === state.sim.trendSpan);
-        });
-      }
-    }
-
-    if (el.simStatusBanner) {
-      if (state.sim.loading) {
-        const lbl = isWeek ? '近 5 年周度历史轨迹' : '近 2 年小时级历史轨迹';
-        el.simStatusBanner.textContent = `正在加载 ${formatDisplaySymbol(state.symbol)} ${lbl}...`;
-        el.simStatusBanner.classList.remove('hidden');
-      } else if (state.sim.error) {
-        el.simStatusBanner.textContent = `加载失败：${state.sim.error}`;
-        el.simStatusBanner.classList.remove('hidden');
-      } else {
-        el.simStatusBanner.classList.add('hidden');
-      }
+    if (!supported) {
+      if (el.simTotalDaysBadge) el.simTotalDaysBadge.textContent = state.interval;
+      return;
     }
 
     const r = state.sim.result;
     if (!r) {
-      if (el.simTotalDaysBadge) el.simTotalDaysBadge.textContent = state.sim.loading ? '加载中' : '--';
-      if (el.simMatchCount) el.simMatchCount.textContent = '--';
-      if (el.simVerdictBox && !state.sim.loading) {
-        el.simVerdictBox.className = 'sim-verdict neutral';
-        if (el.simVerdictMain) el.simVerdictMain.textContent = '历史样本不足，暂无法统计';
-        if (el.simVerdictSub) el.simVerdictSub.textContent = '该品种上市时间较短，可切其他周期或品种';
-      }
+      if (el.simTotalDaysBadge) el.simTotalDaysBadge.textContent = `${state.interval}`;
+      if (el.simVerdictBox) el.simVerdictBox.className = 'sim-verdict neutral';
+      if (el.simVerdictMain) el.simVerdictMain.textContent = '历史 K 线样本不足';
+      if (el.simVerdictSub) el.simVerdictSub.textContent = '该品种上市较短，暂无足够历史图形比对';
       return;
     }
 
-    const unitNoun = isTrend ? '次' : (isWeek ? '周' : '天');
-    if (el.simTotalDaysBadge) {
-      el.simTotalDaysBadge.textContent = isTrend
-        ? `${r.interval} · ${r.poolCount}根`
-        : `近 ${r.poolCount} ${unitNoun}`;
-    }
-    const sampleRatio = Math.max(1, Math.round((r.matchedCount / Math.max(1, r.poolCount)) * 100));
-    if (el.simMatchCount) {
-      el.simMatchCount.textContent = isTrend
-        ? `匹配 ${r.matchedCount} 次相似形态`
-        : `匹配 ${r.matchedCount} ${unitNoun} (${sampleRatio}%)`;
-    }
-    if (el.simTargetsTitle) {
-      el.simTargetsTitle.textContent = isTrend
-        ? `未来 ${r.spanText} 目标参考`
-        : (isWeek ? '本周目标参考位' : '日内目标参考位');
-    }
-    if (el.simOpenRef) {
-      el.simOpenRef.textContent = isTrend
-        ? `现价 ${fmtPrice(r.todayOpen)}`
-        : `${isWeek ? '周开' : '今开'} ${fmtPrice(r.todayOpen)}`;
-    }
-    if (el.simLookbackHint && isTrend) {
-      el.simLookbackHint.textContent = `比对近 ${r.lookbackBars} 根 ${r.interval} 形态`;
-    }
+    if (el.simTotalDaysBadge) el.simTotalDaysBadge.textContent = `${r.interval} · 未来${r.spanText}`;
+    if (el.simTargetsTitle) el.simTargetsTitle.textContent = `未来 ${r.spanText} 目标参考`;
+    if (el.simOpenRef) el.simOpenRef.textContent = `现价 ${fmtPrice(r.anchorPrice)}`;
 
-    // 1. Foolproof one-sentence verdict
-    const lowSample = r.activeCount < (isWeek ? 16 : 20);
+    const lowSample = r.activeCount < 20;
+    const closePctStr = `${r.closeMed >= 0 ? '+' : ''}${(r.closeMed * 100).toFixed(2)}%`;
     let vClass = 'neutral';
     let vMain = '';
-    const closePctStr = `${r.closeMed >= 0 ? '+' : ''}${(r.closeMed * 100).toFixed(2)}%`;
-
     if (r.activeFilter === 'a') {
       vClass = lowSample ? 'warn' : 'bull';
-      vMain = `🟢 仅看「${r.labelA}」剧本 · 中位高点 ${fmtPrice(r.targets.hi50Price)}`;
+      vMain = `🟢 仅看上涨分支 · 中位高点 ${fmtPrice(r.targets.hi50Price)}`;
     } else if (r.activeFilter === 'b') {
       vClass = lowSample ? 'warn' : 'bear';
-      vMain = `🔴 仅看「${r.labelB}」剧本 · 中位低点 ${fmtPrice(r.targets.lo50Price)}`;
+      vMain = `🔴 仅看下跌分支 · 中位低点 ${fmtPrice(r.targets.lo50Price)}`;
     } else if (r.pctA >= 56) {
       vClass = lowSample ? 'warn' : 'bull';
-      vMain = isTrend
-        ? `🟢 趋势偏多 · ${r.pctA}% 相似形态未来${r.spanText}上涨`
-        : `🟢 历史偏多 · ${r.pctA}% 相似${unitNoun}「${r.labelA}」`;
+      vMain = `🟢 偏多 · ${r.pctA}% 相似图形未来 ${r.spanText} 上涨`;
     } else if (r.pctB >= 56) {
       vClass = lowSample ? 'warn' : 'bear';
-      vMain = isTrend
-        ? `🔴 趋势偏空 · ${r.pctB}% 相似形态未来${r.spanText}回调`
-        : `🔴 历史偏空 · ${r.pctB}% 相似${unitNoun}「${r.labelB}」`;
+      vMain = `🔴 偏空 · ${r.pctB}% 相似图形未来 ${r.spanText} 下跌`;
     } else {
       vClass = lowSample ? 'warn' : 'neutral';
-      vMain = `⚪ 方向均衡 · ${r.labelA} ${r.pctA}% vs ${r.labelB} ${r.pctB}%`;
+      vMain = `⚪ 方向均衡 · 上涨 ${r.pctA}% vs 下跌 ${r.pctB}%`;
     }
-
     const vSub = lowSample
-      ? `⚠️ 当前仅 ${r.activeCount} ${unitNoun}样本，偶然性偏大 · 中位收盘 ${closePctStr}`
-      : isTrend
-        ? `基于 ${r.activeCount} 次历史相似形态 · 期末中位涨跌 ${closePctStr}`
-        : `基于 ${r.activeCount} ${unitNoun}相似样本 · 历史中位收盘 ${closePctStr}${state.sim.matchMode === 'auto' ? ` · 守低${r.keptLowAllPct}% / 破高${r.brokeHighAllPct}%` : ''}`;
+      ? `⚠️ 仅 ${r.activeCount} 次相似样本，仅供参考 · 中位涨跌 ${closePctStr}`
+      : `匹配 ${r.activeCount} 次历史相似图形 · 中位涨跌 ${closePctStr}`;
 
     if (el.simVerdictBox) el.simVerdictBox.className = `sim-verdict ${vClass}`;
     if (el.simVerdictMain) el.simVerdictMain.textContent = vMain;
     if (el.simVerdictSub) el.simVerdictSub.textContent = vSub;
 
-    // 2. Match mode pills
-    if (el.simMatchGroup) {
-      el.simMatchGroup.querySelectorAll('button').forEach((b) => {
-        b.classList.toggle('active', b.dataset.simMatch === state.sim.matchMode);
-      });
-    }
-
-    // 3. Outcome fork cards
-    if (el.simOutcomeLabelA) el.simOutcomeLabelA.textContent = r.labelA;
-    if (el.simOutcomeLabelB) el.simOutcomeLabelB.textContent = r.labelB;
     if (el.simOutcomePctA) el.simOutcomePctA.textContent = `${r.pctA}%`;
     if (el.simOutcomePctB) el.simOutcomePctB.textContent = `${r.pctB}%`;
-    if (el.simOutcomeDaysA) el.simOutcomeDaysA.textContent = `${r.countA} ${unitNoun}`;
-    if (el.simOutcomeDaysB) el.simOutcomeDaysB.textContent = `${r.countB} ${unitNoun}`;
+    if (el.simOutcomeDaysA) el.simOutcomeDaysA.textContent = `${r.countA} 次`;
+    if (el.simOutcomeDaysB) el.simOutcomeDaysB.textContent = `${r.countB} 次`;
     if (el.simProbBarA) el.simProbBarA.style.width = `${r.pctA}%`;
     if (el.simProbBarB) el.simProbBarB.style.width = `${r.pctB}%`;
 
@@ -10449,40 +9971,13 @@
     if (el.simOutcomeHint) {
       el.simOutcomeHint.textContent =
         r.activeFilter === 'all'
-          ? '当前展示全部相似样本 · 点上方卡片可单独筛看某一剧本'
-          : `当前仅展示「${r.activeFilter === 'a' ? r.labelA : r.labelB}」的 ${r.activeCount} ${unitNoun}路径（再点恢复全部）`;
+          ? '点上方卡片可单独查看涨/跌分支，再点恢复全部'
+          : `当前仅展示「${r.activeFilter === 'a' ? '延续上涨' : '回调下跌'}」的 ${r.activeCount} 次路径`;
     }
 
-    // 4. Time slider (for Daily / Weekly)
-    if (!isTrend && el.simSlotSlider) {
-      el.simSlotSlider.min = '1';
-      el.simSlotSlider.max = String(Math.max(1, r.slotsPerDay - 1));
-      el.simSlotSlider.value = String(r.cutSlot);
-      if (el.simSlotLabel) {
-        const unit = isWeek
-          ? formatWeekCutLabel(r.todayOpenTs, r.slotMs, r.cutSlot, r.sessionType === 'us')
-          : (r.sessionType === 'us' ? `开盘第 ${r.cutSlot}h` : `${r.cutSlot}h 切片`);
-        el.simSlotLabel.textContent = state.sim.autoTime ? `此刻 (${unit})` : unit;
-      }
-      if (el.simTimeNowBtn) el.simTimeNowBtn.classList.toggle('hidden', state.sim.autoTime);
-      if (el.simSliderTicks) {
-        if (isWeek) {
-          el.simSliderTicks.innerHTML = r.sessionType === 'us'
-            ? '<span>周一</span><span>周二</span><span>周三</span><span>周四</span><span>周五</span>'
-            : '<span>周一</span><span>周三</span><span>周五</span><span>周日</span>';
-        } else {
-          el.simSliderTicks.innerHTML = r.sessionType === 'us'
-            ? '<span>开盘</span><span>2h</span><span>4h</span><span>6h</span><span>收盘</span>'
-            : '<span>开盘</span><span>6h</span><span>12h</span><span>18h</span><span>收盘</span>';
-        }
-      }
-    }
-
-    // 5. High & Low targets
-    const curPrice = state.candles.length ? state.candles[state.candles.length - 1].close : r.todayOpen;
     const fmtMove = (targetPrice) => {
-      if (!curPrice || curPrice <= 0) return '--';
-      const pct = ((targetPrice - curPrice) / curPrice) * 100;
+      if (!r.anchorPrice || r.anchorPrice <= 0) return '--';
+      const pct = ((targetPrice - r.anchorPrice) / r.anchorPrice) * 100;
       return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
     };
     const setTarget = (pEl, pctEl, price) => {
@@ -10496,197 +9991,32 @@
     setTarget(el.simLo50Price, el.simLo50Pct, r.targets.lo50Price);
     setTarget(el.simLo20Price, el.simLo20Pct, r.targets.lo20Price);
 
-    // 6. Timing Rhythm / Rolling ATR Odds
-    if (isTrend) {
-      if (el.simHiTimingTag) el.simHiTimingTag.textContent = '▲ 向上波幅';
-      if (el.simLoTimingTag) el.simLoTimingTag.textContent = '▼ 向下回撤';
-      if (el.simHiTimingText) {
-        el.simHiTimingText.textContent = `${r.hitUpAtrPct}% 摸到 +1.5ATR (${fmtPrice(r.upAtrPrice)}) · 高点多在${r.hiPeakStr}`;
-      }
-      if (el.simLoTimingText) {
-        el.simLoTimingText.textContent = `${r.hitDnAtrPct}% 跌破 -1.5ATR (${fmtPrice(r.dnAtrPrice)}) · 低点多在${r.loPeakStr}`;
-      }
-    } else {
-      if (el.simHiTimingTag) el.simHiTimingTag.textContent = isWeek ? '▲ 周高节奏' : '▲ 高点节奏';
-      if (el.simLoTimingTag) el.simLoTimingTag.textContent = isWeek ? '▼ 周低节奏' : '▼ 低点节奏';
-      const tzNote = isWeek ? '' : ' (UTC+8)';
-      if (el.simHiTimingText) {
-        el.simHiTimingText.textContent = `${r.pctHighAfterNow}% 在此之后才出${isWeek ? '本周' : '全天'}高点 · 高峰 ${r.hiPeakStr}${tzNote}`;
-      }
-      if (el.simLoTimingText) {
-        el.simLoTimingText.textContent = `${r.pctLowAfterNow}% 在此之后才出${isWeek ? '本周' : '全天'}低点 · 高峰 ${r.loPeakStr}${tzNote}`;
-      }
+    if (el.simHiTimingText) {
+      el.simHiTimingText.textContent = `${r.hitUpAtrPct}% 摸到 +1.5ATR (${fmtPrice(r.upAtrPrice)}) · 高点多在${r.hiPeakStr}`;
+    }
+    if (el.simLoTimingText) {
+      el.simLoTimingText.textContent = `${r.hitDnAtrPct}% 跌破 -1.5ATR (${fmtPrice(r.dnAtrPrice)}) · 低点多在${r.loPeakStr}`;
     }
   }
 
-  async function ensureDailySimLoaded(force = false, silent = false) {
-    const horizon = state.sim.horizon || 'day';
-    // Trend Pattern mode runs 100% locally on state.candles in <4ms (ZERO network wait!)
-    if (horizon === 'trend') {
-      state.sim.loading = false;
-      state.sim.error = '';
-      state.sim.rawKey = `trend:${state.market}:${state.symbol}:${state.interval}`;
-      computeTrendSim();
-      if (state.sim.pendingFocus) {
-        state.sim.pendingFocus = false;
-        focusSimView(false);
-      } else if (state.sim.showOverlay) {
-        if (state.autoScaleY) computeAutoScaleY(false);
-        render();
-      }
-      return;
-    }
-
-    const key = `${horizon}:${state.market}:${state.symbol}`;
-    const cached = state.sim.cache.get(key);
-    if (!force && cached && (Date.now() - cached.ts) < 120_000) {
-      state.sim.raw = cached.data;
-      state.sim.rawKey = key;
-      state.sim.loading = false;
-      state.sim.error = '';
-      syncSimTodayWithLiveCandles();
-      computeDailySim();
-      if (state.sim.pendingFocus) {
-        state.sim.pendingFocus = false;
-        focusSimView(false);
-      } else if (state.sim.showOverlay) {
-        render();
-      }
-      return;
-    }
-
-    if (!silent) {
-      state.sim.loading = true;
-      state.sim.error = '';
-      renderSimPanel();
-    }
-    const reqMkt = state.market;
-    const reqSym = state.symbol;
-    const reqHorizon = horizon;
-    try {
-      const resp = await fetch(`/api/daily_sim?market=${encodeURIComponent(reqMkt)}&symbol=${encodeURIComponent(reqSym)}&horizon=${encodeURIComponent(reqHorizon)}`);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
-      if (state.market !== reqMkt || state.symbol !== reqSym || state.sim.horizon !== reqHorizon) return;
-      state.sim.cache.set(key, { ts: Date.now(), data });
-      if (state.sim.cache.size > 32) {
-        const firstKey = state.sim.cache.keys().next().value;
-        state.sim.cache.delete(firstKey);
-      }
-      state.sim.raw = data;
-      state.sim.rawKey = key;
-      state.sim.loading = false;
-      state.sim.error = '';
-      syncSimTodayWithLiveCandles();
-      computeDailySim();
-      if (state.sim.pendingFocus) {
-        state.sim.pendingFocus = false;
-        focusSimView(false);
-      } else if (state.sim.showOverlay) {
-        if (state.autoScaleY) computeAutoScaleY(false);
-        render();
-      }
-    } catch (err) {
-      if (state.market !== reqMkt || state.symbol !== reqSym || state.sim.horizon !== reqHorizon) return;
-      state.sim.loading = false;
-      state.sim.error = err.message || '网络异常';
-      renderSimPanel();
-    }
-  }
-
-  function syncSimTodayWithLiveCandles() {
-    const raw = state.sim.raw;
-    if (!raw || !raw.today || !state.candles.length || state.sim.rawKey !== `${state.sim.horizon}:${state.market}:${state.symbol}`) return;
-    const last = state.candles[state.candles.length - 1];
-    const open = raw.today.o;
-    if (!last || !open || open <= 0 || !raw.today.bars || !raw.today.bars.length) return;
-    const slotIdx = Math.floor((last.time - raw.today.d) / (raw.slotMs || 3_600_000));
-    if (slotIdx < 0 || slotIdx >= (raw.slotsPerDay || 24)) return;
-    while (raw.today.bars.length <= slotIdx) {
-      const prev = raw.today.bars[raw.today.bars.length - 1];
-      raw.today.bars.push([prev[2], prev[2], prev[2]]);
-    }
-    const cur = raw.today.bars[slotIdx];
-    const rH = (last.high - open) / open;
-    const rL = (last.low - open) / open;
-    const rC = (last.close - open) / open;
-    if (rH > cur[0]) cur[0] = rH;
-    if (rL < cur[1]) cur[1] = rL;
-    cur[2] = rC;
-  }
-
-  function updateSimLiveTick(price) {
+  function updateSimLiveTick() {
+    if (!isSimSupportedInterval(state.interval)) return;
+    if (!state.sim.showOverlay && !(state.panelState === 'expanded' && state.activeRailTab === 'sim')) return;
     const now = Date.now();
-    if (state.sim.horizon === 'trend') {
-      if ((now - state.sim.lastLiveSyncTs) > 4000 && (state.sim.showOverlay || (state.panelState === 'expanded' && state.activeRailTab === 'sim'))) {
-        state.sim.lastLiveSyncTs = now;
-        computeTrendSim();
-      }
-      return;
-    }
-    if (!state.sim.raw || state.sim.rawKey !== `${state.sim.horizon}:${state.market}:${state.symbol}`) return;
-    const raw = state.sim.raw;
-    if (!raw.today || !raw.today.bars || !raw.today.bars.length || !raw.today.o) return;
-    const ret = (price - raw.today.o) / raw.today.o;
-    const lastSlot = raw.today.bars[raw.today.bars.length - 1];
-    let changed = false;
-    if (ret > lastSlot[0]) { lastSlot[0] = ret; changed = true; }
-    if (ret < lastSlot[1]) { lastSlot[1] = ret; changed = true; }
-    if (Math.abs(ret - lastSlot[2]) > 0.0002) { lastSlot[2] = ret; changed = true; }
-    if (changed && (now - state.sim.lastLiveSyncTs) > 2500 && (state.sim.showOverlay || state.activeRailTab === 'sim')) {
+    if ((now - state.sim.lastLiveSyncTs) > 3500) {
       state.sim.lastLiveSyncTs = now;
-      computeDailySim();
+      computeTrendSim();
     }
   }
 
-  function focusSimView(switchTfIfMacro = true) {
+  function focusSimView() {
     const r = state.sim.result;
-    if (!state.candles.length) return;
-    const horizon = (r && r.horizon) || state.sim.horizon || 'day';
-    const ivMs = window.BinanceIntervalMs(state.interval);
-
-    if (horizon === 'day' && ivMs > 4 * 3600_000) {
-      if (!switchTfIfMacro) return;
-      state.sim.pendingFocus = true;
-      state.sim.showOverlay = true;
-      if (el.simOverlayToggle) el.simOverlayToggle.checked = true;
-      state.interval = '15m';
-      el.intervalGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.interval === '15m'));
-      el.extraIntervalSelect.value = '';
-      el.extraIntervalSelect.classList.remove('active');
-      persistPrefs(false);
-      showToast('已切换到 15m 周期并居中展示今日 24h 云图');
-      loadMarket();
-      return;
-    }
-    if (horizon === 'week' && ivMs > 86_400_000) {
-      if (!switchTfIfMacro) return;
-      state.sim.pendingFocus = true;
-      state.sim.showOverlay = true;
-      if (el.simOverlayToggle) el.simOverlayToggle.checked = true;
-      state.interval = '4h';
-      el.intervalGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.interval === '4h'));
-      el.extraIntervalSelect.value = '';
-      el.extraIntervalSelect.classList.remove('active');
-      persistPrefs(false);
-      showToast('已切换到 4h 周期并居中展示本周 7 天云图');
-      loadMarket();
-      return;
-    }
-
-    if (!r) return;
+    if (!r || !state.candles.length || !isSimSupportedInterval(state.interval)) return;
     const { plotW } = getChartDims();
-    let openIdx;
-    let closeIdx;
-    if (horizon === 'trend') {
-      openIdx = Math.max(0, r.anchorIdx - r.lookbackBars * 1.4);
-      closeIdx = r.anchorIdx + r.slotsPerDay;
-    } else {
-      openIdx = timeMsToIdx(r.todayOpenTs);
-      closeIdx = timeMsToIdx(r.todayOpenTs + r.slotsPerDay * r.slotMs);
-    }
-    const spanBars = Math.max(8, closeIdx - openIdx);
-    const leftPad = Math.max(4, spanBars * 0.18);
+    const openIdx = Math.max(0, r.anchorIdx - r.lookbackBars * 1.5);
+    const closeIdx = r.anchorIdx + r.forecastBars;
+    const spanBars = Math.max(12, closeIdx - openIdx);
+    const leftPad = Math.max(4, spanBars * 0.16);
     const rightPad = Math.max(4, spanBars * 0.22);
     const totalBars = spanBars + leftPad + rightPad;
     state.barSpacing = Math.max(2.6, Math.min(28, plotW / totalBars));
@@ -10725,41 +10055,30 @@
     };
   }
 
-  function simSlotToX(r, s, plotW) {
-    if (r.horizon === 'trend') {
-      return idxToX(r.anchorIdx + s, plotW);
-    }
-    return idxToX(timeMsToIdx(r.todayOpenTs + s * r.slotMs), plotW);
-  }
-
   function drawDailySimOverlay(plotW, plotH, pal) {
     const r = state.sim.result;
-    if (!r || !state.candles.length || !canDrawSimOnCurrentInterval(r)) return;
+    if (!r || !state.candles.length || !isSimSupportedInterval(state.interval)) return;
 
     const isLight = state.chartTheme === 'light';
     const sp = getSimPalette(r, isLight);
-    const xAtSlot = (s) => simSlotToX(r, s, plotW);
-    const yAtRet = (ret) => priceToY(Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + ret)), plotH);
+    const xAtSlot = (s) => idxToX(r.anchorIdx + s, plotW);
+    const yAtRet = (ret) => priceToY(Math.max(MIN_LOG_PRICE, r.anchorPrice * (1 + ret)), plotH);
 
     const xOpen = xAtSlot(0);
-    const xCut = xAtSlot(r.cutSlot);
-    const xClose = xAtSlot(r.slotsPerDay);
+    const xClose = xAtSlot(r.forecastBars);
     if (xClose < -20 || xOpen > plotW + 20) return;
 
     ctx.save();
 
-    // 0. In Trend mode, softly tint the lookback pattern window so user sees which bars were matched
-    if (r.horizon === 'trend' && r.lookbackBars > 0) {
-      const xLbStart = idxToX(r.anchorIdx - r.lookbackBars + 1, plotW);
-      const lbL = Math.max(0, xLbStart);
-      const lbR = Math.min(plotW, xOpen);
-      if (lbR > lbL) {
-        ctx.fillStyle = isLight ? 'rgba(2, 132, 199, 0.045)' : 'rgba(56, 189, 248, 0.055)';
-        ctx.fillRect(lbL, 0, lbR - lbL, plotH);
-      }
+    // Softly tint the lookback pattern window so user sees which bars were matched
+    const xLbStart = idxToX(r.anchorIdx - r.lookbackBars + 1, plotW);
+    const lbL = Math.max(0, xLbStart);
+    const lbR = Math.min(plotW, xOpen);
+    if (lbR > lbL) {
+      ctx.fillStyle = isLight ? 'rgba(2, 132, 199, 0.045)' : 'rgba(56, 189, 248, 0.055)';
+      ctx.fillRect(lbL, 0, lbR - lbL, plotH);
     }
 
-    // 1. Subtle forecast/session background box
     const boxL = Math.max(0, xOpen);
     const boxR = Math.min(plotW, xClose);
     if (boxR > boxL) {
@@ -10767,7 +10086,6 @@
       ctx.fillRect(boxL, 0, boxR - boxL, plotH);
     }
 
-    // 2. Median High / Low target zone band
     const focusDown = r.activeFilter === 'b' || (r.activeFilter === 'all' && r.pctB >= 56);
     const zoneTopY = focusDown ? yAtRet(r.targets.lo80) : yAtRet(r.targets.hi50);
     const zoneBotY = focusDown ? yAtRet(r.targets.lo50) : yAtRet(r.targets.hi80);
@@ -10778,16 +10096,15 @@
       ctx.fillRect(boxL, zt, boxR - boxL, zh);
     }
 
-    // 3. Outer Quantile Cloud (P10 - P90) & Inner Cloud (P25 - P75)
     const drawBand = (upperArr, lowerArr, fillCol) => {
       ctx.beginPath();
-      for (let s = 0; s <= r.slotsPerDay; s++) {
+      for (let s = 0; s <= r.forecastBars; s++) {
         const x = xAtSlot(s);
         const y = yAtRet(upperArr[s]);
         if (s === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
-      for (let s = r.slotsPerDay; s >= 0; s--) {
+      for (let s = r.forecastBars; s >= 0; s--) {
         ctx.lineTo(xAtSlot(s), yAtRet(lowerArr[s]));
       }
       ctx.closePath();
@@ -10797,9 +10114,8 @@
     drawBand(r.p90, r.p10, sp.outer);
     drawBand(r.p75, r.p25, sp.inner);
 
-    // 4. Median Path Curve (P50)
     ctx.beginPath();
-    for (let s = 0; s <= r.slotsPerDay; s++) {
+    for (let s = 0; s <= r.forecastBars; s++) {
       const x = xAtSlot(s);
       const y = yAtRet(r.p50[s]);
       if (s === 0) ctx.moveTo(x, y);
@@ -10810,7 +10126,6 @@
     ctx.lineJoin = 'round';
     ctx.stroke();
 
-    // 5. Horizontal Target Percentile Dashed Lines (80% / 50% / 20%)
     const lineList = focusDown
       ? [
           { ret: r.targets.lo80, strong: false },
@@ -10843,7 +10158,6 @@
       ctx.setLineDash([]);
     });
 
-    // 6. Vertical Session / Horizon Lines
     const drawVLine = (x, color, dash, width) => {
       if (x < -2 || x > plotW + 2) return;
       const rx = Math.round(x) + 0.5;
@@ -10857,35 +10171,27 @@
       ctx.setLineDash([]);
     };
 
-    if (r.horizon === 'trend') {
-      drawVLine(xOpen, isLight ? 'rgba(2, 132, 199, 0.85)' : 'rgba(34, 211, 238, 0.85)', [], 1.5);
-      drawVLine(xClose, isLight ? 'rgba(225, 29, 72, 0.55)' : 'rgba(249, 115, 22, 0.58)', [4, 3], 1.2);
-    } else {
-      drawVLine(xOpen, isLight ? 'rgba(5, 150, 105, 0.65)' : 'rgba(16, 185, 129, 0.62)', [], 1.25);
-      drawVLine(xCut, isLight ? 'rgba(2, 132, 199, 0.85)' : 'rgba(34, 211, 238, 0.82)', [], 1.5);
-      drawVLine(xClose, isLight ? 'rgba(225, 29, 72, 0.55)' : 'rgba(249, 115, 22, 0.58)', [4, 3], 1.2);
-    }
+    drawVLine(xOpen, isLight ? 'rgba(2, 132, 199, 0.85)' : 'rgba(34, 211, 238, 0.85)', [], 1.5);
+    drawVLine(xClose, isLight ? 'rgba(225, 29, 72, 0.55)' : 'rgba(249, 115, 22, 0.58)', [4, 3], 1.2);
 
     ctx.restore();
   }
 
   function drawDailySimTopBar(plotW, plotH, pal) {
     const r = state.sim.result;
-    if (!r || !state.candles.length || !canDrawSimOnCurrentInterval(r)) return;
+    if (!r || !state.candles.length || !isSimSupportedInterval(state.interval)) return;
 
     const isLight = state.chartTheme === 'light';
     const sp = getSimPalette(r, isLight);
-    const xAtSlot = (s) => simSlotToX(r, s, plotW);
-    const yAtRet = (ret) => priceToY(Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + ret)), plotH);
+    const xAtSlot = (s) => idxToX(r.anchorIdx + s, plotW);
+    const yAtRet = (ret) => priceToY(Math.max(MIN_LOG_PRICE, r.anchorPrice * (1 + ret)), plotH);
 
     const xOpen = xAtSlot(0);
-    const xCut = xAtSlot(r.cutSlot);
-    const xClose = xAtSlot(r.slotsPerDay);
+    const xClose = xAtSlot(r.forecastBars);
     if (xClose < -20 || xOpen > plotW + 20) return;
 
     ctx.save();
 
-    // 1. Target Line Labels
     const focusDown = r.activeFilter === 'b' || (r.activeFilter === 'all' && r.pctB >= 56);
     const lineList = focusDown
       ? [
@@ -10913,7 +10219,7 @@
     lineList.forEach((item) => {
       const y = yAtRet(item.ret);
       if (y < 68 || y > plotH - 28) return;
-      const pVal = Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + item.ret));
+      const pVal = Math.max(MIN_LOG_PRICE, r.anchorPrice * (1 + item.ret));
       const txt = `${item.label} ${fmtPrice(pVal)}`;
       const tw = ctx.measureText(txt).width;
       const bx = alignRight ? tx - tw - 6 : tx - 3;
@@ -10926,7 +10232,7 @@
       ctx.fillText(txt, tx + (alignRight ? -2 : 2), y + 0.5);
     });
 
-    // 2. Top Timing Heatmap Bar (dynamically cleared below OHLC legend & MTF badges)
+    // Top Timing Heatmap Bar (dynamically cleared below OHLC legend & MTF badges)
     const barW = xClose - xOpen;
     const ohlcBottom = el.ohlcBar ? (el.ohlcBar.offsetTop + el.ohlcBar.offsetHeight) : 46;
     const mtfBottom = el.mtfStrip ? (el.mtfStrip.offsetTop + el.mtfStrip.offsetHeight) : 34;
@@ -10940,7 +10246,7 @@
       drawRoundRect(ctx, xOpen, barTop, barW, barH, 3);
       ctx.fill();
 
-      for (let s = 0; s < r.slotsPerDay; s++) {
+      for (let s = 0; s < r.forecastBars; s++) {
         const v = hist[s] || 0;
         if (v <= 0) continue;
         const x1 = xAtSlot(s);
@@ -10955,36 +10261,7 @@
       drawRoundRect(ctx, xOpen, barTop, barW, barH, 3);
       ctx.stroke();
 
-      const totalHits = hist.reduce((a, b) => a + b, 0) || 1;
-      let cum = 0;
-      const targets = [0.25, 0.50, 0.75];
-      let nextIdx = 0;
-      let lastLabelX = -999;
-      ctx.font = '600 9.5px "SF Mono", Menlo, monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      for (let s = 0; s < r.slotsPerDay && nextIdx < targets.length; s++) {
-        cum += hist[s] || 0;
-        const ratio = cum / totalHits;
-        while (nextIdx < targets.length && ratio >= targets[nextIdx]) {
-          const mx = xAtSlot(s + 1);
-          if (mx - lastLabelX >= 28 && mx >= xOpen + 12 && mx <= xClose - 10) {
-            ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.55)' : 'rgba(248, 250, 252, 0.75)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(Math.round(mx) + 0.5, barTop - 1);
-            ctx.lineTo(Math.round(mx) + 0.5, barTop + barH + 2);
-            ctx.stroke();
-            ctx.fillStyle = isLight ? '#334155' : '#cbd5e1';
-            ctx.fillText(`${Math.round(ratio * 100)}%`, mx, barTop + barH + 3);
-            lastLabelX = mx;
-          }
-          nextIdx++;
-        }
-      }
-
-      const unitNoun = r.horizon === 'trend' ? '次' : (r.horizon === 'week' ? '周' : '天');
-      const cap = `${focusDown ? '低点' : '高点'}出没分布 · ${r.activeCount}${unitNoun}`;
+      const cap = `${focusDown ? '低点' : '高点'}出没分布 · ${r.activeCount}次`;
       ctx.font = '600 10px -apple-system, BlinkMacSystemFont, sans-serif';
       const capW = ctx.measureText(cap).width;
       const capX = Math.max(8, xOpen);
@@ -10997,7 +10274,6 @@
       ctx.fillText(cap, capX + 4, barTop - 8);
     }
 
-    // 3. Bottom Session / Horizon Pill Badges
     const drawSessionPill = (x, text, bg, fg) => {
       if (x < 24 || x > plotW - 24) return;
       ctx.font = '700 10px -apple-system, BlinkMacSystemFont, "SF Mono", sans-serif';
@@ -11015,83 +10291,32 @@
       ctx.fillText(text, px + pw / 2, py + ph / 2 + 0.5);
     };
 
-    if (r.horizon === 'trend') {
-      drawSessionPill(xOpen, '此刻', isLight ? '#0284c7' : '#06b6d4', '#ffffff');
-      if (Math.abs(xClose - xOpen) > 48) {
-        drawSessionPill(xClose, `+${r.spanText}`, isLight ? '#e11d48' : '#ea580c', '#ffffff');
-      }
-      const xLbStart = idxToX(r.anchorIdx - r.lookbackBars + 1, plotW);
-      if (xOpen - xLbStart > 68 && xLbStart >= 16) {
-        drawSessionPill((xLbStart + xOpen) / 2, `比对 ${r.lookbackBars}根`, isLight ? 'rgba(15, 23, 42, 0.65)' : 'rgba(30, 41, 59, 0.85)', '#e2e8f0');
-      }
-    } else if (r.horizon === 'week') {
-      drawSessionPill(xOpen, '周开', isLight ? '#059669' : '#10b981', '#ffffff');
-      if (Math.abs(xCut - xOpen) > 44 && Math.abs(xClose - xCut) > 44) {
-        const wCut = formatWeekCutLabel(r.todayOpenTs, r.slotMs, r.cutSlot, r.sessionType === 'us').split(' ')[0];
-        drawSessionPill(xCut, wCut, isLight ? '#0284c7' : '#06b6d4', '#ffffff');
-      }
-      if (Math.abs(xClose - xOpen) > 48) {
-        drawSessionPill(xClose, '周收', isLight ? '#e11d48' : '#ea580c', '#ffffff');
-      }
-    } else {
-      drawSessionPill(xOpen, '今开', isLight ? '#059669' : '#10b981', '#ffffff');
-      if (Math.abs(xCut - xOpen) > 36 && Math.abs(xClose - xCut) > 36) {
-        drawSessionPill(xCut, `${r.cutSlot}h`, isLight ? '#0284c7' : '#06b6d4', '#ffffff');
-      }
-      if (Math.abs(xClose - xOpen) > 48) {
-        drawSessionPill(xClose, '今收', isLight ? '#e11d48' : '#ea580c', '#ffffff');
-      }
+    drawSessionPill(xOpen, '此刻', isLight ? '#0284c7' : '#06b6d4', '#ffffff');
+    if (Math.abs(xClose - xOpen) > 48) {
+      drawSessionPill(xClose, `+${r.spanText}`, isLight ? '#e11d48' : '#ea580c', '#ffffff');
+    }
+    const xLbStart = idxToX(r.anchorIdx - r.lookbackBars + 1, plotW);
+    if (xOpen - xLbStart > 68 && xLbStart >= 16) {
+      drawSessionPill((xLbStart + xOpen) / 2, `比对 ${r.lookbackBars}根`, isLight ? 'rgba(15, 23, 42, 0.65)' : 'rgba(30, 41, 59, 0.85)', '#e2e8f0');
     }
 
     ctx.restore();
   }
 
-  // Wire Simulator UI Controls
-  if (el.simHorizonGroup) {
-    el.simHorizonGroup.addEventListener('click', (e) => {
-      const btn = e.target.closest('button[data-sim-horizon]');
-      if (!btn) return;
-      const nextH = btn.dataset.simHorizon;
-      if (!['day', 'week', 'trend'].includes(nextH) || nextH === state.sim.horizon) return;
-      state.sim.horizon = nextH;
-      state.sim.pinnedTrend = nextH === 'trend';
-      state.sim.outcomeFilter = 'all';
-      state.sim.autoTime = true;
-      state.sim.matchMode = 'auto';
-      if (state.sim.showOverlay) state.sim.pendingFocus = true;
-      ensureDailySimLoaded(false);
-    });
-  }
-
-  if (el.simSpanGroup) {
-    el.simSpanGroup.addEventListener('click', (e) => {
-      const btn = e.target.closest('button[data-sim-span]');
-      if (!btn) return;
-      const span = Number(btn.dataset.simSpan);
-      if (![8, 12, 20].includes(span) || span === state.sim.trendSpan) return;
-      state.sim.trendSpan = span;
-      state.sim.outcomeFilter = 'all';
-      computeTrendSim();
-      if (state.sim.showOverlay) {
-        focusSimView(false);
-      }
-    });
-  }
-
+  // Wire Minimal Simulator Controls
   if (el.simOverlayToggle) {
     el.simOverlayToggle.addEventListener('change', () => {
-      state.sim.showOverlay = Boolean(el.simOverlayToggle.checked);
+      const wantOn = Boolean(el.simOverlayToggle.checked);
+      if (wantOn && !isSimSupportedInterval(state.interval)) {
+        el.simOverlayToggle.checked = false;
+        state.sim.showOverlay = false;
+        showToast('请先切换到 15m / 1h / 4h / 1d 周期查看模拟云图');
+        return;
+      }
+      state.sim.showOverlay = wantOn;
       if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !state.sim.showOverlay);
       if (state.sim.showOverlay) {
-        const expectedKey = state.sim.horizon === 'trend'
-          ? `trend:${state.market}:${state.symbol}:${state.interval}`
-          : `${state.sim.horizon}:${state.market}:${state.symbol}`;
-        if (!state.sim.result || state.sim.rawKey !== expectedKey) {
-          state.sim.pendingFocus = true;
-          ensureDailySimLoaded(false);
-        } else {
-          focusSimView(true);
-        }
+        refreshTrendSim(true);
       } else {
         if (state.autoScaleY) computeAutoScaleY(false);
         render();
@@ -11099,25 +10324,25 @@
     });
   }
 
-  if (el.simMatchGroup) {
-    el.simMatchGroup.addEventListener('click', (e) => {
-      const btn = e.target.closest('button[data-sim-match]');
+  if (el.simQuickTfs) {
+    el.simQuickTfs.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-tf]');
       if (!btn) return;
-      const mode = btn.dataset.simMatch;
-      if (!['auto', 'low', 'high'].includes(mode)) return;
-      state.sim.matchMode = mode;
-      state.sim.outcomeFilter = 'all';
-      computeDailySim();
-      if (state.sim.showOverlay) {
-        if (state.autoScaleY) computeAutoScaleY(false);
-        render();
-      }
+      const tf = btn.dataset.tf;
+      saveCurrentSymbolProfile(false);
+      state.interval = tf;
+      el.intervalGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.interval === tf));
+      el.extraIntervalSelect.value = '';
+      el.extraIntervalSelect.classList.remove('active');
+      if (state.sim.showOverlay) state.sim.pendingFocus = true;
+      persistPrefs();
+      loadMarket();
     });
   }
 
   const toggleSimOutcome = (side) => {
     state.sim.outcomeFilter = state.sim.outcomeFilter === side ? 'all' : side;
-    computeDailySim();
+    computeTrendSim();
     if (state.sim.showOverlay) {
       if (state.autoScaleY) computeAutoScaleY(false);
       render();
@@ -11128,47 +10353,7 @@
   if (el.simOutcomeResetBtn) {
     el.simOutcomeResetBtn.addEventListener('click', () => {
       state.sim.outcomeFilter = 'all';
-      computeDailySim();
-      if (state.sim.showOverlay) {
-        if (state.autoScaleY) computeAutoScaleY(false);
-        render();
-      }
-    });
-  }
-
-  if (el.simSlotSlider) {
-    el.simSlotSlider.addEventListener('input', () => {
-      const v = Math.max(1, Math.round(Number(el.simSlotSlider.value) || 1));
-      state.sim.autoTime = false;
-      state.sim.cutSlot = v;
-      computeDailySim();
-      if (state.sim.showOverlay) render();
-    });
-  }
-
-  if (el.simTimeNowBtn) {
-    el.simTimeNowBtn.addEventListener('click', () => {
-      state.sim.autoTime = true;
-      computeDailySim();
-      if (state.sim.showOverlay) render();
-    });
-  }
-
-  if (el.simAtrScaleToggle) {
-    el.simAtrScaleToggle.addEventListener('change', () => {
-      state.sim.atrScale = Boolean(el.simAtrScaleToggle.checked);
-      computeDailySim();
-      if (state.sim.showOverlay) {
-        if (state.autoScaleY) computeAutoScaleY(false);
-        render();
-      }
-    });
-  }
-
-  if (el.simWeekdaysToggle) {
-    el.simWeekdaysToggle.addEventListener('change', () => {
-      state.sim.weekdaysOnly = Boolean(el.simWeekdaysToggle.checked);
-      computeDailySim();
+      computeTrendSim();
       if (state.sim.showOverlay) {
         if (state.autoScaleY) computeAutoScaleY(false);
         render();
@@ -11186,7 +10371,7 @@
     }
   }, 1000);
 
-  // Refresh MTF trend chips every 30s, Futures OI every 25s, and Daily Sim every 3m (auto-rolls across new hours & UTC 00:00)
+  // Refresh MTF trend chips every 30s & Futures OI every 25s when enabled
   setInterval(() => {
     if (state.isLive) loadMtfStatus();
   }, 30_000);
@@ -11195,11 +10380,6 @@
       loadOiData();
     }
   }, 25_000);
-  setInterval(() => {
-    if (!document.hidden && (state.sim.showOverlay || (state.panelState === 'expanded' && state.activeRailTab === 'sim'))) {
-      ensureDailySimLoaded(true, true);
-    }
-  }, 180_000);
 
   // ---------------- Resize Handling ----------------
   function resizeCanvas() {
