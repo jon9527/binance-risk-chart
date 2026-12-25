@@ -2721,11 +2721,12 @@
         ctx.restore();
       }
     }
-    drawCandlesAndHiLo(plotW, plotH, pal);
+    const visHiLo = drawCandlesAndHiLo(plotW, plotH, pal);
     drawEMAs(plotW, plotH, pal);
     if (state.showVwap) drawVWAP(plotW, plotH);
     if (state.showTd9) drawTD9(plotW, plotH);
     if (state.showEma[21] && state.showEma[200]) drawMacroSignals(plotW, plotH);
+    drawVisibleHiLoCallouts(plotW, plotH, visHiLo);
     drawHLines(plotW, plotH);
     drawUserDrawings(plotW, plotH, pal);
     drawAlertLines(plotW, plotH);
@@ -3705,26 +3706,86 @@
       }
     }
 
-    // Binance / OpenMarket-style visible High & Low price callouts
-    ctx.font = '500 10.5px "SF Mono", Menlo, monospace';
-    ctx.fillStyle = pal.hiloText;
-    ctx.textBaseline = 'middle';
+    return { visHi, visHiIdx, visLo, visLoIdx };
+  }
 
-    if (visHiIdx >= 0) {
-      const hx = idxToX(visHiIdx, plotW);
-      const hy = priceToY(visHi, plotH);
-      const onRight = hx < plotW * 0.65;
-      ctx.textAlign = onRight ? 'left' : 'right';
-      ctx.fillText(onRight ? `← ${fmtPrice(visHi)}` : `${fmtPrice(visHi)} →`, onRight ? hx + 4 : hx - 4, Math.max(36, hy));
-    }
+  function drawVisibleHiLoCallouts(plotW, plotH, hiLo) {
+    if (!hiLo) return;
+    const isLight = state.chartTheme === 'light';
+    const dotCol = isLight ? '#1e293b' : '#f1f5f9';
+    const lineCol = isLight ? 'rgba(30, 41, 59, 0.72)' : 'rgba(241, 245, 249, 0.78)';
+    const pillBg = isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(24, 30, 40, 0.92)';
+    const pillBorder = isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(226, 232, 240, 0.16)';
+    const textCol = isLight ? '#0f172a' : '#f8fafc';
 
-    if (visLoIdx >= 0) {
-      const lx = idxToX(visLoIdx, plotW);
-      const ly = priceToY(visLo, plotH);
-      const onRight = lx < plotW * 0.65;
-      ctx.textAlign = onRight ? 'left' : 'right';
-      ctx.fillText(onRight ? `← ${fmtPrice(visLo)}` : `${fmtPrice(visLo)} →`, onRight ? lx + 4 : lx - 4, Math.min(plotH - 14, ly));
-    }
+    const drawOne = (idx, price, isHigh) => {
+      if (idx < 0 || !Number.isFinite(price)) return;
+      const anchorX = Math.round(idxToX(idx, plotW)) + 0.5;
+      const rawY = priceToY(price, plotH);
+      if (anchorX < 6 || anchorX > plotW - 6) return;
+
+      const label = fmtPrice(price);
+      ctx.save();
+      ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Mono", sans-serif';
+      const txtW = ctx.measureText(label).width;
+      const padX = 8;
+      const pillW = Math.ceil(txtW + padX * 2);
+      const pillH = 22;
+      const stemLen = 22;
+
+      // Prefer extending toward whichever side has more breathing room
+      const onRight = anchorX < plotW * 0.55;
+      const pillY = isHigh
+        ? Math.max(46, Math.min(plotH - pillH - 12, rawY))
+        : Math.max(46, Math.min(plotH - pillH / 2 - 10, rawY));
+      const lineY = Math.round(pillY) + 0.5;
+      const dotY = Math.max(6, Math.min(plotH - 6, rawY));
+
+      let lineEndX = onRight ? anchorX + stemLen : anchorX - stemLen;
+      let pillX = onRight ? lineEndX + 2 : lineEndX - pillW - 2;
+      if (pillX < 8) {
+        pillX = 8;
+        lineEndX = pillX + pillW + 2;
+      } else if (pillX + pillW > plotW - 8) {
+        pillX = plotW - pillW - 8;
+        lineEndX = pillX - 2;
+      }
+
+      // Leader line (straight horizontal, or crisp L-elbow if clamped vertically)
+      ctx.strokeStyle = lineCol;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(anchorX, dotY);
+      if (Math.abs(lineY - dotY) > 1.5) {
+        ctx.lineTo(anchorX, lineY);
+      }
+      ctx.lineTo(lineEndX, lineY);
+      ctx.stroke();
+
+      // Anchor dot right on the wick tip
+      ctx.fillStyle = dotCol;
+      ctx.beginPath();
+      ctx.arc(anchorX, dotY, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rounded high-contrast price pill
+      const boxTop = Math.round(lineY - pillH / 2);
+      ctx.fillStyle = pillBg;
+      drawRoundRect(ctx, pillX, boxTop, pillW, pillH, 5);
+      ctx.fill();
+      ctx.strokeStyle = pillBorder;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = textCol;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, pillX + pillW / 2, boxTop + pillH / 2 + 0.5);
+      ctx.restore();
+    };
+
+    drawOne(hiLo.visHiIdx, hiLo.visHi, true);
+    drawOne(hiLo.visLoIdx, hiLo.visLo, false);
   }
 
   function drawEMAs(plotW, plotH, pal) {
