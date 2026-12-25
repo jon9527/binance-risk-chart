@@ -10,6 +10,7 @@ Binance RiskChart Pro Server v3
   * All other Binance Futures: auto-backfills pre-futures history from Binance Spot seamlessly!
 """
 import argparse
+import concurrent.futures
 import datetime
 import gzip
 import html
@@ -882,6 +883,328 @@ def build_full_history(market, symbol, interval):
         'sources': sources,
         'count': len(primary),
         'candles': primary,
+    }
+
+
+def _us_eastern_offset_sec(utc_ts):
+    """Return America/New_York UTC offset in seconds (-14400 EDT or -18000 EST) without tzdata."""
+    dt = datetime.datetime.fromtimestamp(utc_ts, datetime.timezone.utc)
+    y = dt.year
+    # 2nd Sunday of March at 07:00 UTC (02:00 EST)
+    mar1 = datetime.datetime(y, 3, 1, tzinfo=datetime.timezone.utc)
+    dst_start_day = 1 + ((6 - mar1.weekday()) % 7) + 7
+    dst_start = datetime.datetime(y, 3, dst_start_day, 7, 0, tzinfo=datetime.timezone.utc)
+    # 1st Sunday of November at 06:00 UTC (02:00 EDT)
+    nov1 = datetime.datetime(y, 11, 1, tzinfo=datetime.timezone.utc)
+    dst_end_day = 1 + ((6 - nov1.weekday()) % 7)
+    dst_end = datetime.datetime(y, 11, dst_end_day, 6, 0, tzinfo=datetime.timezone.utc)
+    return -14400 if dst_start <= dt < dst_end else -18000
+
+
+def _fetch_binance_1h_history_for_sim(market, symbol, target_days=730):
+    """
+    Fetch up to ~2 years (730d = ~17,520 bars) of 1h klines from Binance with persistent
+    disk cache + fast incremental tail updates (<100ms after first warm).
+    """
+    safe_sym = symbol.replace('/', '_').replace('.', '_')
+    cache_key = f'sim_1h_{market}_{safe_sym}'
+    cached = load_disk_cache(cache_key, 86400 * 30)  # long-lived raw history cache
+    now_ms = int(time.time() * 1000)
+    hour_ms = 3_600_000
+
+    ep = 'fapi/v1/klines' if market == 'futures' else 'api/v3/klines'
+    bases = (
+        ['https://fapi.binance.com/']
+        if market == 'futures'
+        else ['https://api.binance.com/', 'https://data-api.binance.vision/']
+    )
+
+    def _fetch_batch(end_ms, limit=1000):
+        q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval=1h&limit={limit}'
+        if end_ms is not None:
+            q += f'&endTime={int(end_ms)}'
+        try:
+            raw = fetch_json([b + q for b in bases], timeout=9)
+            if isinstance(raw, list) and raw:
+                return parse_binance_klines(raw)
+        except Exception:
+            pass
+        return []
+
+    bars = []
+    if isinstance(cached, dict) and isinstance(cached.get('bars'), list) and cached['bars']:
+        bars = cached['bars']
+        last_ts = bars[-1][0]
+        age_hours = max(0, (now_ms - last_ts) // hour_ms)
+        if age_hours >= 0:
+            # Always grab fresh recent tail so today's in-progress bars are 100% live
+            tail_limit = min(1000, max(48, int(age_hours) + 24))
+            fresh = _fetch_batch(None, limit=tail_limit)
+            if fresh:
+                by_t = {b[0]: b for b in bars}
+                for b in fresh:
+                    by_t[b[0]] = b
+                bars = [by_t[t] for t in sorted(by_t.keys())]
+                # Trim to most recent (target_days + 20) days
+                cutoff = now_ms - (target_days + 25) * 86_400_000
+                bars = [b for b in bars if b[0] >= cutoff]
+                if (time.time() - (cached.get('savedAt') or 0)) > 1800:
+                    save_disk_cache(cache_key, {'bars': bars, 'savedAt': int(time.time())})
+        return bars
+
+    # Initial cold build: fetch 18 x 1000h batches (~750 days) in parallel (6 threads, ~0.8s)
+    num_batches = max(1, (target_days * 24 + 999) // 1000)
+    end_times = [None if k == 0 else (now_ms - k * 1000 * hour_ms) for k in range(num_batches)]
+    collected = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        futs = [pool.submit(_fetch_batch, et, 1000) for et in end_times]
+        for fut in concurrent.futures.as_completed(futs):
+            res = fut.result()
+            if res:
+                collected.extend(res)
+
+    if not collected:
+        return []
+
+    by_t = {}
+    for b in collected:
+        by_t[b[0]] = b
+    bars = [by_t[t] for t in sorted(by_t.keys())]
+
+    # If futures has < 365 days, try compatible Binance Spot backfill (e.g., XAUUSDT -> PAXGUSDT)
+    if market == 'futures' and len(bars) < 365 * 24:
+        spot_sym = 'PAXGUSDT' if symbol in GOLD_SYMBOLS else symbol
+        spot_bases = ['https://api.binance.com/', 'https://data-api.binance.vision/']
+        first_ts = bars[0][0]
+        needed_batches = min(12, max(1, (target_days * 24 - len(bars) + 999) // 1000))
+
+        def _fetch_spot_batch(et):
+            q = f'api/v3/klines?symbol={urllib.parse.quote(spot_sym)}&interval=1h&limit=1000&endTime={int(et)}'
+            try:
+                raw = fetch_json([b + q for b in spot_bases], timeout=8)
+                if isinstance(raw, list) and raw:
+                    return parse_binance_klines(raw)
+            except Exception:
+                pass
+            return []
+
+        spot_ets = [first_ts - 1 - k * 1000 * hour_ms for k in range(needed_batches)]
+        spot_collected = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(_fetch_spot_batch, et) for et in spot_ets]
+            for fut in concurrent.futures.as_completed(futs):
+                res = fut.result()
+                if res:
+                    spot_collected.extend(res)
+        if spot_collected:
+            s_map = {b[0]: b for b in spot_collected}
+            spot_bars = [s_map[t] for t in sorted(s_map.keys())]
+            if is_compatible_backfill(spot_bars, bars, '1h'):
+                bars = stitch_bars(spot_bars, bars)
+
+    cutoff = now_ms - (target_days + 25) * 86_400_000
+    bars = [b for b in bars if b[0] >= cutoff]
+    if bars:
+        save_disk_cache(cache_key, {'bars': bars, 'savedAt': int(time.time())})
+    return bars
+
+
+def build_daily_sim(market, symbol):
+    """
+    Build normalized historical intraday path dataset for the Daily Candle Simulator.
+    Returns compact day trajectories + causal 14-day ATR% so frontend can filter/slice in <2ms.
+    """
+    now_ms = int(time.time() * 1000)
+
+    if market == 'us':
+        hist = fetch_us_history(symbol, '1h', prepost=False)
+        raw_bars = hist.get('candles') or []
+        if not raw_bars:
+            return {'symbol': symbol, 'market': market, 'slotsPerDay': 7, 'slotMs': 3_600_000, 'days': [], 'today': None, 'todayAtrPct': 0.02}
+
+        by_date = {}
+        for b in raw_bars:
+            ts_s = b[0] / 1000.0
+            off = _us_eastern_offset_sec(ts_s)
+            dt_et = datetime.datetime.fromtimestamp(ts_s + off, datetime.timezone.utc)
+            dkey = (dt_et.year, dt_et.month, dt_et.day)
+            by_date.setdefault(dkey, []).append((b, dt_et.weekday()))
+
+        sorted_dates = sorted(by_date.keys())
+        day_objs = []
+        for dkey in sorted_dates:
+            entries = sorted(by_date[dkey], key=lambda x: x[0][0])
+            day_bars = [e[0] for e in entries][:7]
+            weekday = entries[0][1]
+            if not day_bars or day_bars[0][1] <= 0:
+                continue
+            day_objs.append((dkey, weekday, day_bars))
+
+        if not day_objs:
+            return {'symbol': symbol, 'market': market, 'slotsPerDay': 7, 'slotMs': 3_600_000, 'days': [], 'today': None, 'todayAtrPct': 0.02}
+
+        today_dkey, _, today_raw = day_objs[-1]
+        hist_objs = [d for d in day_objs[:-1] if len(d[2]) >= 6]
+
+        days_out = []
+        tr_pcts = []
+        prev_close = None
+        for _, weekday, dbars in hist_objs:
+            # Pad 6-bar sessions to 7 slots cleanly
+            while len(dbars) < 7:
+                last_c = dbars[-1][4]
+                dbars.append([dbars[-1][0] + 3_600_000, last_c, last_c, last_c, last_c, 0.0])
+            o = float(dbars[0][1])
+            d_hi = max(b[2] for b in dbars)
+            d_lo = min(b[3] for b in dbars)
+            d_cl = float(dbars[-1][4])
+            # Causal trailing 14-day ATR% computed strictly BEFORE this day
+            atr_pct = (sum(tr_pcts[-14:]) / len(tr_pcts[-14:])) if tr_pcts else ((d_hi - d_lo) / o)
+            slots = [
+                [round((b[2] - o) / o, 5), round((b[3] - o) / o, 5), round((b[4] - o) / o, 5)]
+                for b in dbars[:7]
+            ]
+            days_out.append({
+                'd': int(dbars[0][0]),
+                'w': int(weekday),
+                'o': round(o, 6),
+                'a': round(max(0.002, atr_pct), 5),
+                'h': slots,
+            })
+            base_ref = prev_close if (prev_close and prev_close > 0) else o
+            tr = max(d_hi - d_lo, abs(d_hi - base_ref), abs(d_lo - base_ref))
+            tr_pcts.append(max(0.002, tr / base_ref))
+            prev_close = d_cl
+
+        today_atr = (sum(tr_pcts[-14:]) / len(tr_pcts[-14:])) if tr_pcts else 0.02
+        t_o = float(today_raw[0][1])
+        today_slots = [
+            [round((b[2] - t_o) / t_o, 5), round((b[3] - t_o) / t_o, 5), round((b[4] - t_o) / t_o, 5)]
+            for b in today_raw[:7]
+        ]
+        return {
+            'symbol': symbol,
+            'market': market,
+            'slotsPerDay': 7,
+            'slotMs': 3_600_000,
+            'sessionType': 'us',
+            'todayAtrPct': round(max(0.002, today_atr), 5),
+            'today': {
+                'd': int(today_raw[0][0]),
+                'o': round(t_o, 6),
+                'bars': today_slots,
+                'lastSlotTs': int(today_raw[-1][0]),
+            },
+            'days': days_out,
+        }
+
+    # Crypto Futures / Spot (24h UTC session)
+    raw_bars = _fetch_binance_1h_history_for_sim(market, symbol, target_days=730)
+    if not raw_bars:
+        return {'symbol': symbol, 'market': market, 'slotsPerDay': 24, 'slotMs': 3_600_000, 'days': [], 'today': None, 'todayAtrPct': 0.03}
+
+    day_ms_unit = 86_400_000
+    today_ms = (now_ms // day_ms_unit) * day_ms_unit
+
+    by_day = {}
+    for b in raw_bars:
+        d_ms = (b[0] // day_ms_unit) * day_ms_unit
+        hr = int((b[0] - d_ms) // 3_600_000)
+        if 0 <= hr < 24:
+            by_day.setdefault(d_ms, {})[hr] = b
+
+    sorted_days = sorted(by_day.keys())
+    days_out = []
+    tr_pcts = []
+    prev_close = None
+
+    for d_ms in sorted_days:
+        if d_ms >= today_ms:
+            continue
+        hr_map = by_day[d_ms]
+        if len(hr_map) < 20:
+            continue
+        first_hr = min(hr_map.keys())
+        o = float(hr_map[first_hr][1])
+        if o <= 0:
+            continue
+        slots = []
+        last_c = o
+        d_hi = o
+        d_lo = o
+        for hr in range(24):
+            bar = hr_map.get(hr)
+            if bar is not None:
+                bh, bl, bc = float(bar[2]), float(bar[3]), float(bar[4])
+                last_c = bc
+            else:
+                bh = bl = bc = last_c
+            if bh > d_hi:
+                d_hi = bh
+            if bl < d_lo:
+                d_lo = bl
+            slots.append([
+                round((bh - o) / o, 5),
+                round((bl - o) / o, 5),
+                round((bc - o) / o, 5),
+            ])
+        atr_pct = (sum(tr_pcts[-14:]) / len(tr_pcts[-14:])) if tr_pcts else ((d_hi - d_lo) / o)
+        wd = datetime.datetime.fromtimestamp(d_ms / 1000.0, datetime.timezone.utc).weekday()
+        days_out.append({
+            'd': int(d_ms),
+            'w': int(wd),
+            'o': round(o, 6),
+            'a': round(max(0.002, atr_pct), 5),
+            'h': slots,
+        })
+        base_ref = prev_close if (prev_close and prev_close > 0) else o
+        tr = max(d_hi - d_lo, abs(d_hi - base_ref), abs(d_lo - base_ref))
+        tr_pcts.append(max(0.002, tr / base_ref))
+        prev_close = last_c
+
+    today_atr = (sum(tr_pcts[-14:]) / len(tr_pcts[-14:])) if tr_pcts else 0.03
+    today_map = by_day.get(today_ms)
+    active_day_ms = today_ms
+    if not today_map and sorted_days:
+        active_day_ms = sorted_days[-1]
+        today_map = by_day.get(active_day_ms)
+
+    today_payload = None
+    if today_map:
+        min_hr = min(today_map.keys())
+        max_hr = max(today_map.keys())
+        t_o = float(today_map[min_hr][1])
+        if t_o > 0:
+            t_bars = []
+            last_c = t_o
+            for hr in range(0, max_hr + 1):
+                bar = today_map.get(hr)
+                if bar is not None:
+                    bh, bl, bc = float(bar[2]), float(bar[3]), float(bar[4])
+                    last_c = bc
+                else:
+                    bh = bl = bc = last_c
+                t_bars.append([
+                    round((bh - t_o) / t_o, 5),
+                    round((bl - t_o) / t_o, 5),
+                    round((bc - t_o) / t_o, 5),
+                ])
+            today_payload = {
+                'd': int(active_day_ms),
+                'o': round(t_o, 6),
+                'bars': t_bars,
+                'lastSlotTs': int(active_day_ms + max_hr * 3_600_000),
+            }
+
+    return {
+        'symbol': symbol,
+        'market': market,
+        'slotsPerDay': 24,
+        'slotMs': 3_600_000,
+        'sessionType': 'crypto',
+        'todayAtrPct': round(max(0.002, today_atr), 5),
+        'today': today_payload,
+        'days': days_out,
     }
 
 
@@ -2101,6 +2424,50 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 self._send_bytes(200, data, 'application/json; charset=utf-8')
             except Exception as e:
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
+        if path == '/api/daily_sim':
+            qs = urllib.parse.parse_qs(parsed.query)
+            market = (qs.get('market', ['futures'])[0] or 'futures').lower()
+            symbol = (qs.get('symbol', ['BTCUSDT'])[0] or 'BTCUSDT').upper()
+            if market not in ('futures', 'spot', 'us') or not symbol:
+                self._send_bytes(400, b'{"error":"invalid parameters"}', 'application/json')
+                return
+            sim_ram_key = f'sim_ram_{market}_{symbol}'
+            with _cache_lock:
+                cached = _mem_cache.get(sim_ram_key)
+                if cached and (time.time() - cached[0]) < 60:
+                    self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
+                    return
+            owner = False
+            with _inflight_lock:
+                ev = _inflight_history.get(sim_ram_key)
+                if ev is None:
+                    ev = threading.Event()
+                    _inflight_history[sim_ram_key] = ev
+                    owner = True
+            if not owner:
+                ev.wait(timeout=20.0)
+                with _cache_lock:
+                    cached = _mem_cache.get(sim_ram_key)
+                    if cached and (time.time() - cached[0]) < 60:
+                        self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
+                        return
+            try:
+                res = build_daily_sim(market, symbol)
+                payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                gz_payload = gzip.compress(payload, compresslevel=3) if len(payload) > 1024 else None
+                with _cache_lock:
+                    _mem_cache[sim_ram_key] = (time.time(), payload, gz_payload)
+                self._send_precompressed(200, payload, gz_payload, 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            finally:
+                if owner:
+                    with _inflight_lock:
+                        ev_done = _inflight_history.pop(sim_ram_key, None)
+                        if ev_done:
+                            ev_done.set()
             return
 
         if path == '/api/us/catalog':

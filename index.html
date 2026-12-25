@@ -911,11 +911,165 @@
 
               <div class="wl-list" id="wlList"></div>
             </div>
+
+            <!-- GROUP 4: 日内相似路径模拟 (Brighter Data 傻瓜化复刻) -->
+            <div class="rail-group rail-group-sim hidden" data-rail-group="sim" id="simPanel">
+              <div class="sim-header">
+                <div class="sim-title-wrap">
+                  <span class="sim-title">日内模拟</span>
+                  <span class="sim-days-pill" id="simTotalDaysBadge">--</span>
+                </div>
+                <div class="sim-head-actions">
+                  <button type="button" class="sim-icon-btn" id="simFocusBtn" title="在 K 线图上居中查看今日 24h 模拟区间">居中</button>
+                  <label class="sim-chart-switch" title="在 K 线图上叠加显示历史相似路径云图、目标位虚线与高点时间热力条">
+                    <input type="checkbox" id="simOverlayToggle" />
+                    <span class="sim-sw-dot"></span>
+                    <span>图上显示</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="sim-body" id="simBody">
+                <!-- Loading / Notice State -->
+                <div class="sim-status-banner hidden" id="simStatusBanner">正在加载近 2 年小时级历史轨迹...</div>
+
+                <!-- 1. Foolproof One-Sentence Conclusion -->
+                <div class="sim-verdict neutral" id="simVerdictBox">
+                  <div class="sim-verdict-main" id="simVerdictMain">点击开启历史日内相似路径统计</div>
+                  <div class="sim-verdict-sub" id="simVerdictSub">自动比对过去 2 年相似走势日，给出高/低点目标与节奏</div>
+                </div>
+
+                <!-- 2. Match Mode (3 Simple Choices) -->
+                <div class="sim-block">
+                  <div class="sim-block-head">
+                    <span>匹配方式</span>
+                    <span class="sim-match-cnt" id="simMatchCount">--</span>
+                  </div>
+                  <div class="seg-group full-width sim-match-seg" id="simMatchGroup">
+                    <button type="button" class="seg-btn active" data-sim-match="auto" title="综合比对当前涨跌幅、高低点幅度与走势形态（推荐）">智能匹配</button>
+                    <button type="button" class="seg-btn" data-sim-match="low" title="找前段低点跌幅与今天相近的日子，测低点能否守住">相似低点</button>
+                    <button type="button" class="seg-btn" data-sim-match="high" title="找前段高点涨幅与今天相近的日子，测高点能否突破">相似高点</button>
+                  </div>
+                </div>
+
+                <!-- 3. Outcome Fork Cards (Click to Filter Cloud) -->
+                <div class="sim-block">
+                  <div class="sim-block-head">
+                    <span>历史后续剧本</span>
+                    <button type="button" class="sim-reset-link hidden" id="simOutcomeResetBtn">看全部</button>
+                  </div>
+                  <div class="sim-outcome-grid">
+                    <button type="button" class="sim-outcome-card side-a" id="simOutcomeBtnA" data-outcome="a">
+                      <span class="sim-oc-label"><i class="sim-oc-dot"></i><em id="simOutcomeLabelA">收涨</em></span>
+                      <strong class="sim-oc-pct" id="simOutcomePctA">--%</strong>
+                      <small class="sim-oc-days" id="simOutcomeDaysA">-- 天</small>
+                    </button>
+                    <button type="button" class="sim-outcome-card side-b" id="simOutcomeBtnB" data-outcome="b">
+                      <span class="sim-oc-label"><i class="sim-oc-dot"></i><em id="simOutcomeLabelB">收跌</em></span>
+                      <strong class="sim-oc-pct" id="simOutcomePctB">--%</strong>
+                      <small class="sim-oc-days" id="simOutcomeDaysB">-- 天</small>
+                    </button>
+                  </div>
+                  <div class="sim-prob-bar">
+                    <div class="sim-prob-a" id="simProbBarA" style="width:50%"></div>
+                    <div class="sim-prob-b" id="simProbBarB" style="width:50%"></div>
+                  </div>
+                  <div class="sim-outcome-hint" id="simOutcomeHint">点上方卡片可单独查看某一剧本路径，再点恢复全部</div>
+                </div>
+
+                <!-- 4. Compare-At Time Slider -->
+                <div class="sim-block sim-time-block">
+                  <div class="sim-block-head">
+                    <span>观察时间点</span>
+                    <div class="sim-time-right">
+                      <strong class="sim-slot-badge" id="simSlotLabel">此刻</strong>
+                      <button type="button" class="sim-reset-link hidden" id="simTimeNowBtn">回到此刻</button>
+                    </div>
+                  </div>
+                  <input type="range" class="sim-slider" id="simSlotSlider" min="1" max="23" step="1" value="10" />
+                  <div class="sim-slider-ticks" id="simSliderTicks">
+                    <span>开盘</span><span>6h</span><span>12h</span><span>18h</span><span>收盘</span>
+                  </div>
+                </div>
+
+                <!-- 5. High & Low Percentile Targets (Direct TP/SL Reference) -->
+                <div class="sim-block sim-targets-block">
+                  <div class="sim-block-head">
+                    <span>日内目标参考位</span>
+                    <span class="sim-open-ref" id="simOpenRef">今开 --</span>
+                  </div>
+                  <div class="sim-target-section">
+                    <div class="sim-target-subhead up">▲ 上方高点目标 (High)</div>
+                    <div class="sim-target-row" data-sim-target="hi80">
+                      <span class="sim-t-prob">80% 保守</span>
+                      <strong class="sim-t-price" id="simHi80Price">--</strong>
+                      <span class="sim-t-pct up" id="simHi80Pct">--</span>
+                      <button type="button" class="sim-line-btn" data-sim-line="hi80" title="在 K 线图上画一条该价位的水平参考线">+线</button>
+                    </div>
+                    <div class="sim-target-row highlight" data-sim-target="hi50">
+                      <span class="sim-t-prob">50% 中位</span>
+                      <strong class="sim-t-price" id="simHi50Price">--</strong>
+                      <span class="sim-t-pct up" id="simHi50Pct">--</span>
+                      <button type="button" class="sim-line-btn" data-sim-line="hi50" title="在 K 线图上画一条该价位的水平参考线">+线</button>
+                    </div>
+                    <div class="sim-target-row" data-sim-target="hi20">
+                      <span class="sim-t-prob">20% 乐观</span>
+                      <strong class="sim-t-price" id="simHi20Price">--</strong>
+                      <span class="sim-t-pct up" id="simHi20Pct">--</span>
+                      <button type="button" class="sim-line-btn" data-sim-line="hi20" title="在 K 线图上画一条该价位的水平参考线">+线</button>
+                    </div>
+                  </div>
+                  <div class="sim-target-section">
+                    <div class="sim-target-subhead down">▼ 下方低点目标 (Low)</div>
+                    <div class="sim-target-row" data-sim-target="lo80">
+                      <span class="sim-t-prob">80% 浅踩</span>
+                      <strong class="sim-t-price" id="simLo80Price">--</strong>
+                      <span class="sim-t-pct down" id="simLo80Pct">--</span>
+                      <button type="button" class="sim-line-btn" data-sim-line="lo80" title="在 K 线图上画一条该价位的水平参考线">+线</button>
+                    </div>
+                    <div class="sim-target-row highlight" data-sim-target="lo50">
+                      <span class="sim-t-prob">50% 中位</span>
+                      <strong class="sim-t-price" id="simLo50Price">--</strong>
+                      <span class="sim-t-pct down" id="simLo50Pct">--</span>
+                      <button type="button" class="sim-line-btn" data-sim-line="lo50" title="在 K 线图上画一条该价位的水平参考线">+线</button>
+                    </div>
+                    <div class="sim-target-row" data-sim-target="lo20">
+                      <span class="sim-t-prob">20% 极端</span>
+                      <strong class="sim-t-price" id="simLo20Price">--</strong>
+                      <span class="sim-t-pct down" id="simLo20Pct">--</span>
+                      <button type="button" class="sim-line-btn" data-sim-line="lo20" title="在 K 线图上画一条该价位的水平参考线">+线</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 6. Timing Rhythm & Simple Options -->
+                <div class="sim-block sim-timing-block">
+                  <div class="sim-timing-row">
+                    <span class="sim-tm-tag up">▲ 高点节奏</span>
+                    <span class="sim-tm-text" id="simHiTimingText">--</span>
+                  </div>
+                  <div class="sim-timing-row">
+                    <span class="sim-tm-tag down">▼ 低点节奏</span>
+                    <span class="sim-tm-text" id="simLoTimingText">--</span>
+                  </div>
+                  <div class="sim-opts-row">
+                    <label class="sim-opt-check" title="按近14日ATR自动校准历史振幅，避免牛熊波动差异失真（推荐开启）">
+                      <input type="checkbox" id="simAtrScaleToggle" checked />
+                      <span>ATR 波动校准</span>
+                    </label>
+                    <label class="sim-opt-check" id="simWeekdaysWrap" title="剔除周末低流动性日子，仅统计周一至周五">
+                      <input type="checkbox" id="simWeekdaysToggle" />
+                      <span>仅工作日</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </aside>
 
-      <!-- Far-Right 3-Button Vertical Activity Rail (Click to Show/Switch, Click Active Again to Hide) -->
+      <!-- Far-Right 4-Button Vertical Activity Rail (Click to Show/Switch, Click Active Again to Hide) -->
       <nav class="right-tool-rail" id="rightToolRail" aria-label="右侧功能切换栏">
         <button type="button" class="right-rail-item active" data-rail-tab="main" title="风控概览 + 本金仓位（再点隐藏面板）">
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none">
@@ -937,6 +1091,15 @@
             <path d="M10 3.1l2.12 4.3 4.74.69-3.43 3.34.81 4.72L10 13.92l-4.24 2.23.81-4.72L3.14 8.09l4.74-.69L10 3.1z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
           </svg>
           <span>自选</span>
+        </button>
+        <button type="button" class="right-rail-item" data-rail-tab="sim" title="日内历史相似路径模拟（再点隐藏面板）">
+          <span class="rail-sim-dot hidden" id="railSimDot"></span>
+          <svg viewBox="0 0 20 20" width="18" height="18" fill="none">
+            <path d="M3 14.5L7.5 11l3 1.8 6.5-7.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M10.5 12.8l6.5-3.3M10.5 12.8l6.5 2.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="2 2" opacity="0.72"/>
+            <circle cx="7.5" cy="11" r="1.5" fill="currentColor"/>
+          </svg>
+          <span>模拟</span>
         </button>
       </nav>
     </main>

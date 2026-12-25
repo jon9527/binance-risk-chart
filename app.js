@@ -113,7 +113,24 @@
     showGrid: saved.showGrid !== undefined ? Boolean(saved.showGrid) : true,
     panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // simple 2-state: 'expanded' | 'hidden'
     panelWidth: saved.panelWidth || 312,
-    activeRailTab: ['main', 'tools', 'watchlist'].includes(saved.activeRailTab) ? saved.activeRailTab : 'main', // 'main' | 'tools' | 'watchlist'
+    activeRailTab: ['main', 'tools', 'watchlist', 'sim'].includes(saved.activeRailTab) ? saved.activeRailTab : 'main', // 'main' | 'tools' | 'watchlist' | 'sim'
+    sim: {
+      showOverlay: false,
+      matchMode: 'auto', // 'auto' | 'low' | 'high'
+      outcomeFilter: 'all', // 'all' | 'a' | 'b'
+      autoTime: true,
+      cutSlot: 10,
+      atrScale: true,
+      weekdaysOnly: false,
+      raw: null,
+      rawKey: '',
+      cache: new Map(), // key -> { ts, data }
+      result: null,
+      loading: false,
+      error: '',
+      pendingFocus: false,
+      lastLiveSyncTs: 0,
+    },
     candles: [],
     isLive: false,
     loadingOlder: false,
@@ -1079,6 +1096,51 @@
     wlPushTabCnt: document.getElementById('wlPushTabCnt'),
     wlSortChgBtn: document.getElementById('wlSortChgBtn'),
     wlList: document.getElementById('wlList'),
+    railSimDot: document.getElementById('railSimDot'),
+    simPanel: document.getElementById('simPanel'),
+    simTotalDaysBadge: document.getElementById('simTotalDaysBadge'),
+    simFocusBtn: document.getElementById('simFocusBtn'),
+    simOverlayToggle: document.getElementById('simOverlayToggle'),
+    simStatusBanner: document.getElementById('simStatusBanner'),
+    simVerdictBox: document.getElementById('simVerdictBox'),
+    simVerdictMain: document.getElementById('simVerdictMain'),
+    simVerdictSub: document.getElementById('simVerdictSub'),
+    simMatchCount: document.getElementById('simMatchCount'),
+    simMatchGroup: document.getElementById('simMatchGroup'),
+    simOutcomeResetBtn: document.getElementById('simOutcomeResetBtn'),
+    simOutcomeBtnA: document.getElementById('simOutcomeBtnA'),
+    simOutcomeBtnB: document.getElementById('simOutcomeBtnB'),
+    simOutcomeLabelA: document.getElementById('simOutcomeLabelA'),
+    simOutcomeLabelB: document.getElementById('simOutcomeLabelB'),
+    simOutcomePctA: document.getElementById('simOutcomePctA'),
+    simOutcomePctB: document.getElementById('simOutcomePctB'),
+    simOutcomeDaysA: document.getElementById('simOutcomeDaysA'),
+    simOutcomeDaysB: document.getElementById('simOutcomeDaysB'),
+    simProbBarA: document.getElementById('simProbBarA'),
+    simProbBarB: document.getElementById('simProbBarB'),
+    simOutcomeHint: document.getElementById('simOutcomeHint'),
+    simSlotLabel: document.getElementById('simSlotLabel'),
+    simTimeNowBtn: document.getElementById('simTimeNowBtn'),
+    simSlotSlider: document.getElementById('simSlotSlider'),
+    simSliderTicks: document.getElementById('simSliderTicks'),
+    simOpenRef: document.getElementById('simOpenRef'),
+    simHi80Price: document.getElementById('simHi80Price'),
+    simHi80Pct: document.getElementById('simHi80Pct'),
+    simHi50Price: document.getElementById('simHi50Price'),
+    simHi50Pct: document.getElementById('simHi50Pct'),
+    simHi20Price: document.getElementById('simHi20Price'),
+    simHi20Pct: document.getElementById('simHi20Pct'),
+    simLo80Price: document.getElementById('simLo80Price'),
+    simLo80Pct: document.getElementById('simLo80Pct'),
+    simLo50Price: document.getElementById('simLo50Price'),
+    simLo50Pct: document.getElementById('simLo50Pct'),
+    simLo20Price: document.getElementById('simLo20Price'),
+    simLo20Pct: document.getElementById('simLo20Pct'),
+    simHiTimingText: document.getElementById('simHiTimingText'),
+    simLoTimingText: document.getElementById('simLoTimingText'),
+    simAtrScaleToggle: document.getElementById('simAtrScaleToggle'),
+    simWeekdaysWrap: document.getElementById('simWeekdaysWrap'),
+    simWeekdaysToggle: document.getElementById('simWeekdaysToggle'),
     liveClock: document.getElementById('liveClock'),
     symbolSearchInput: document.getElementById('symbolSearchInput'),
     symbolModalClose: document.getElementById('symbolModalClose'),
@@ -1890,6 +1952,16 @@
     if (includeTool && state.tool) {
       hi = Math.max(hi, state.tool.tp, state.tool.sl, state.tool.entry);
       lo = Math.min(lo, state.tool.tp, state.tool.sl, state.tool.entry);
+    }
+
+    if (state.sim.showOverlay && state.sim.result && window.BinanceIntervalMs(state.interval) <= 4 * 3600_000) {
+      const sr = state.sim.result;
+      const openIdx = timeMsToIdx(sr.todayOpenTs);
+      const closeIdx = timeMsToIdx(sr.todayOpenTs + sr.slotsPerDay * sr.slotMs);
+      if (closeIdx >= leftIdx - 4 && openIdx <= rightIdx + 4) {
+        if (Number.isFinite(sr.targets.hi20Price)) hi = Math.max(hi, sr.targets.hi20Price);
+        if (Number.isFinite(sr.targets.lo20Price)) lo = Math.min(lo, sr.targets.lo20Price);
+      }
     }
 
     if (!Number.isFinite(hi) || !Number.isFinite(lo) || hi <= lo) {
@@ -2750,6 +2822,9 @@
     drawVolume(plotW, plotH);
     if (state.showBoll) drawBOLL(plotW, plotH);
     if (state.showPdh) drawPdhPdl(plotW, plotH);
+    if (state.sim.showOverlay && state.sim.result) {
+      drawDailySimOverlay(plotW, plotH, pal);
+    }
     if (hasVisibleTool && state.toolLayer === 'behind') {
       drawPositionTool(plotW, plotH, metrics);
     }
@@ -2780,6 +2855,9 @@
     if (state.showTd9) drawTD9(plotW, plotH);
     if (state.showEma[21] && state.showEma[200]) drawMacroSignals(plotW, plotH);
     drawVisibleHiLoCallouts(plotW, plotH, visHiLo);
+    if (state.sim.showOverlay && state.sim.result) {
+      drawDailySimTopBar(plotW, plotH, pal);
+    }
     drawHLines(plotW, plotH);
     drawUserDrawings(plotW, plotH, pal);
     drawAlertLines(plotW, plotH);
@@ -8126,12 +8204,17 @@
   }
 
   function applyRailTabState(save = true) {
-    if (!['main', 'tools', 'watchlist'].includes(state.activeRailTab)) {
+    if (!['main', 'tools', 'watchlist', 'sim'].includes(state.activeRailTab)) {
       state.activeRailTab = 'main';
     }
     const isExpanded = state.panelState === 'expanded';
     if (el.riskPanel) {
-      el.riskPanel.dataset.railMode = state.activeRailTab === 'watchlist' ? 'watchlist' : 'risk';
+      el.riskPanel.dataset.railMode =
+        state.activeRailTab === 'watchlist'
+          ? 'watchlist'
+          : state.activeRailTab === 'sim'
+            ? 'sim'
+            : 'risk';
     }
     if (el.panelBody) {
       el.panelBody.querySelectorAll('.rail-group').forEach((grp) => {
@@ -8148,6 +8231,14 @@
       syncWatchlistLiveStream();
     } else {
       syncWatchlistLiveStream();
+    }
+    if (isExpanded && state.activeRailTab === 'sim') {
+      if (!state.sim._userToggledOverlay && !state.sim.showOverlay) {
+        state.sim.showOverlay = true;
+        if (el.simOverlayToggle) el.simOverlayToggle.checked = true;
+        if (el.railSimDot) el.railSimDot.classList.remove('hidden');
+      }
+      ensureDailySimLoaded(false);
     }
     if (save) persistPrefs(false);
   }
@@ -9474,6 +9565,7 @@
         updateTickerStrip();
         if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
         if (state.inspectedBarIdx >= 0) updateCandleDetailCard(false);
+        updateSimLiveTick(price);
         scheduleRender();
       },
       onCandleUpdate: (bar) => {
@@ -9490,6 +9582,7 @@
         updateTickerStrip();
         if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
         if (state.inspectedBarIdx >= 0) updateCandleDetailCard(false);
+        updateSimLiveTick(bar.close);
         scheduleRender();
       },
     });
@@ -9523,6 +9616,1055 @@
 
     // Quietly pre-warm sibling timeframes & pinned tabs in background
     scheduleSmartPrefetch();
+
+    // Refresh Daily Path Simulator if panel is open or chart overlay is active
+    if (state.sim.showOverlay || (state.panelState === 'expanded' && state.activeRailTab === 'sim')) {
+      ensureDailySimLoaded(false);
+    } else if (state.sim.rawKey !== `${state.market}:${state.symbol}`) {
+      state.sim.result = null;
+    }
+    if (state.sim.pendingFocus && state.sim.result && window.BinanceIntervalMs(state.interval) <= 4 * 3600_000) {
+      state.sim.pendingFocus = false;
+      focusSimView(false);
+    }
+  }
+
+  // =========================================================================
+  // Daily Path Simulator (Foolproof Brighter Data Replica — Zero-Lag Engine)
+  // =========================================================================
+  function simQuantile(sortedArr, q) {
+    const n = sortedArr.length;
+    if (!n) return 0;
+    if (n === 1) return sortedArr[0];
+    const pos = Math.max(0, Math.min(n - 1, (n - 1) * q));
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    if (lo === hi) return sortedArr[lo];
+    return sortedArr[lo] + (sortedArr[hi] - sortedArr[lo]) * (pos - lo);
+  }
+
+  function formatBjSlotRange(todayOpenTs, slotMs, startSlot, spanSlots) {
+    const fmt = (ms) => {
+      const dt = new Date(ms + 8 * 3600_000);
+      const hh = String(dt.getUTCHours()).padStart(2, '0');
+      const mm = String(dt.getUTCMinutes()).padStart(2, '0');
+      return `${hh}:${mm}`;
+    };
+    const t1 = todayOpenTs + startSlot * slotMs;
+    const t2 = todayOpenTs + (startSlot + spanSlots) * slotMs;
+    return `${fmt(t1)}–${fmt(t2)}`;
+  }
+
+  function findPeakWindow(hist, slotsPerDay) {
+    const win = slotsPerDay >= 16 ? 4 : 2;
+    let bestStart = 0;
+    let bestSum = -1;
+    for (let s = 0; s <= slotsPerDay - win; s++) {
+      let sum = 0;
+      for (let k = 0; k < win; k++) sum += hist[s + k] || 0;
+      if (sum > bestSum) {
+        bestSum = sum;
+        bestStart = s;
+      }
+    }
+    return { start: bestStart, span: win };
+  }
+
+  function computeDailySim() {
+    const raw = state.sim.raw;
+    if (!raw || !raw.today || !Array.isArray(raw.days) || raw.days.length < 5) {
+      state.sim.result = null;
+      renderSimPanel();
+      return null;
+    }
+
+    const slotsPerDay = raw.slotsPerDay || 24;
+    const slotMs = raw.slotMs || 3_600_000;
+    const todayBars = raw.today.bars || [];
+    const liveCut = Math.max(1, Math.min(slotsPerDay - 1, todayBars.length || 1));
+    if (state.sim.autoTime) {
+      state.sim.cutSlot = liveCut;
+    } else {
+      state.sim.cutSlot = Math.max(1, Math.min(slotsPerDay - 1, state.sim.cutSlot || liveCut));
+    }
+    const cutSlot = state.sim.cutSlot;
+    const effectiveTodayLen = Math.min(cutSlot, todayBars.length);
+    if (effectiveTodayLen < 1) {
+      state.sim.result = null;
+      renderSimPanel();
+      return null;
+    }
+
+    // Today's features up to cutSlot (relative to today's Daily Open)
+    let tHigh = -Infinity;
+    let tLow = Infinity;
+    let tHighSlot = 0;
+    let tLowSlot = 0;
+    for (let s = 0; s < effectiveTodayLen; s++) {
+      const b = todayBars[s];
+      if (!b) continue;
+      if (b[0] > tHigh) { tHigh = b[0]; tHighSlot = s; }
+      if (b[1] < tLow) { tLow = b[1]; tLowSlot = s; }
+    }
+    const tClose = todayBars[effectiveTodayLen - 1][2];
+    const tOpen = raw.today.o;
+    const todayAtr = Math.max(0.004, Number(raw.todayAtrPct) || 0.025);
+    const norm = Math.max(0.005, todayAtr);
+
+    // Build pool with optional Weekdays filter + ATR volatility scaling
+    const isUs = raw.sessionType === 'us';
+    const useWeekdays = !isUs && state.sim.weekdaysOnly;
+    const useAtr = state.sim.atrScale;
+
+    const scored = [];
+    for (let i = 0; i < raw.days.length; i++) {
+      const day = raw.days[i];
+      if (useWeekdays && day.w > 4) continue;
+      const h = day.h;
+      if (!Array.isArray(h) || h.length < slotsPerDay) continue;
+
+      const dayAtr = Math.max(0.003, Number(day.a) || todayAtr);
+      const scale = useAtr ? Math.max(0.45, Math.min(2.2, todayAtr / dayAtr)) : 1.0;
+
+      // Early-window features (0 .. cutSlot - 1)
+      let dHigh = -Infinity;
+      let dLow = Infinity;
+      let dHighSlot = 0;
+      let dLowSlot = 0;
+      for (let s = 0; s < cutSlot; s++) {
+        const hiV = h[s][0] * scale;
+        const loV = h[s][1] * scale;
+        if (hiV > dHigh) { dHigh = hiV; dHighSlot = s; }
+        if (loV < dLow) { dLow = loV; dLowSlot = s; }
+      }
+      const dClose = h[cutSlot - 1][2] * scale;
+
+      // Full-day & post-cut features
+      let fullHigh = dHigh;
+      let fullLow = dLow;
+      let fullHighSlot = dHighSlot;
+      let fullLowSlot = dLowSlot;
+      let postHigh = -Infinity;
+      let postLow = Infinity;
+      for (let s = cutSlot; s < slotsPerDay; s++) {
+        const hiV = h[s][0] * scale;
+        const loV = h[s][1] * scale;
+        if (hiV > postHigh) postHigh = hiV;
+        if (loV < postLow) postLow = loV;
+        if (hiV > fullHigh) { fullHigh = hiV; fullHighSlot = s; }
+        if (loV < fullLow) { fullLow = loV; fullLowSlot = s; }
+      }
+      const fullClose = h[slotsPerDay - 1][2] * scale;
+
+      let dist = 0;
+      if (state.sim.matchMode === 'low') {
+        dist = 0.80 * (Math.abs(dLow - tLow) / norm)
+             + 0.20 * (Math.abs(dLowSlot - tLowSlot) / Math.max(1, cutSlot));
+      } else if (state.sim.matchMode === 'high') {
+        dist = 0.80 * (Math.abs(dHigh - tHigh) / norm)
+             + 0.20 * (Math.abs(dHighSlot - tHighSlot) / Math.max(1, cutSlot));
+      } else {
+        // Composite shape + level matching (auto)
+        const s1 = Math.max(0, Math.floor((effectiveTodayLen - 1) * 0.33));
+        const s2 = Math.max(0, Math.floor((effectiveTodayLen - 1) * 0.66));
+        const s3 = effectiveTodayLen - 1;
+        const e1 = Math.abs(h[s1][2] * scale - todayBars[s1][2]);
+        const e2 = Math.abs(h[s2][2] * scale - todayBars[s2][2]);
+        const e3 = Math.abs(h[s3][2] * scale - todayBars[s3][2]);
+        const pathErr = (e1 + e2 + e3) / 3;
+        dist = 0.35 * (Math.abs(dClose - tClose) / norm)
+             + 0.25 * (Math.abs(dHigh - tHigh) / norm)
+             + 0.25 * (Math.abs(dLow - tLow) / norm)
+             + 0.15 * (pathErr / norm);
+      }
+
+      scored.push({
+        day,
+        scale,
+        dist,
+        dHigh,
+        dLow,
+        fullHigh,
+        fullLow,
+        fullClose,
+        fullHighSlot,
+        fullLowSlot,
+        keptLow: postLow >= dLow - 1e-6,
+        brokeHigh: postHigh > dHigh + 1e-6,
+        closeUp: fullClose >= 0,
+      });
+    }
+
+    const poolCount = scored.length;
+    if (poolCount < 5) {
+      state.sim.result = null;
+      renderSimPanel();
+      return null;
+    }
+
+    scored.sort((a, b) => a.dist - b.dist);
+
+    // Select matched days: adaptive K so sample is neither noisy nor overfitted
+    let matched;
+    if (state.sim.matchMode === 'low' || state.sim.matchMode === 'high') {
+      const tolMatched = scored.filter((x) => x.dist <= 0.26);
+      const minK = Math.min(poolCount, Math.max(24, Math.round(poolCount * 0.08)));
+      const maxK = Math.min(poolCount, Math.max(40, Math.round(poolCount * 0.22)));
+      if (tolMatched.length < minK) matched = scored.slice(0, minK);
+      else if (tolMatched.length > maxK) matched = tolMatched.slice(0, maxK);
+      else matched = tolMatched;
+    } else {
+      const targetK = Math.min(poolCount, Math.max(30, Math.min(120, Math.round(poolCount * 0.16))));
+      matched = scored.slice(0, targetK);
+    }
+
+    // Outcome split (A vs B) based on match mode
+    let labelA = '收涨';
+    let labelB = '收跌';
+    let groupA = [];
+    let groupB = [];
+    if (state.sim.matchMode === 'low') {
+      labelA = '守住低点';
+      labelB = '跌破低点';
+      groupA = matched.filter((x) => x.keptLow);
+      groupB = matched.filter((x) => !x.keptLow);
+    } else if (state.sim.matchMode === 'high') {
+      labelA = '突破新高';
+      labelB = '守住高点';
+      groupA = matched.filter((x) => x.brokeHigh);
+      groupB = matched.filter((x) => !x.brokeHigh);
+    } else {
+      labelA = '当日收涨';
+      labelB = '当日收跌';
+      groupA = matched.filter((x) => x.closeUp);
+      groupB = matched.filter((x) => !x.closeUp);
+    }
+
+    const matchedCount = matched.length;
+    const pctA = Math.round((groupA.length / Math.max(1, matchedCount)) * 100);
+    const pctB = 100 - pctA;
+
+    // Select active subset for fan cloud & targets
+    let active = matched;
+    let activeFilter = state.sim.outcomeFilter;
+    if (activeFilter === 'a' && groupA.length >= 3) active = groupA;
+    else if (activeFilter === 'b' && groupB.length >= 3) active = groupB;
+    else activeFilter = 'all';
+
+    // Per-slot quantiles (0 = Daily Open anchored at 0.0, 1..slotsPerDay = slot close returns)
+    const p10 = [0];
+    const p25 = [0];
+    const p50 = [0];
+    const p75 = [0];
+    const p90 = [0];
+    for (let s = 0; s < slotsPerDay; s++) {
+      const vals = active.map((x) => x.day.h[s][2] * x.scale).sort((a, b) => a - b);
+      p10.push(simQuantile(vals, 0.10));
+      p25.push(simQuantile(vals, 0.25));
+      p50.push(simQuantile(vals, 0.50));
+      p75.push(simQuantile(vals, 0.75));
+      p90.push(simQuantile(vals, 0.90));
+    }
+
+    // Full-day High & Low percentile targets
+    const highs = active.map((x) => x.fullHigh).sort((a, b) => a - b);
+    const lows = active.map((x) => x.fullLow).sort((a, b) => a - b);
+    const closes = active.map((x) => x.fullClose).sort((a, b) => a - b);
+
+    const hi80 = simQuantile(highs, 0.20); // 80% reached >= hi80
+    const hi50 = simQuantile(highs, 0.50);
+    const hi20 = simQuantile(highs, 0.80); // 20% reached >= hi20
+    const lo80 = simQuantile(lows, 0.80);  // 80% dipped <= lo80
+    const lo50 = simQuantile(lows, 0.50);
+    const lo20 = simQuantile(lows, 0.20);  // 20% dipped <= lo20
+    const closeMed = simQuantile(closes, 0.50);
+
+    // Timing histograms
+    const hiTimeHist = new Array(slotsPerDay).fill(0);
+    const loTimeHist = new Array(slotsPerDay).fill(0);
+    let hiAfterCnt = 0;
+    let loAfterCnt = 0;
+    active.forEach((x) => {
+      hiTimeHist[x.fullHighSlot] = (hiTimeHist[x.fullHighSlot] || 0) + 1;
+      loTimeHist[x.fullLowSlot] = (loTimeHist[x.fullLowSlot] || 0) + 1;
+      if (x.fullHighSlot >= cutSlot) hiAfterCnt++;
+      if (x.fullLowSlot >= cutSlot) loAfterCnt++;
+    });
+
+    const pctHighAfterNow = Math.round((hiAfterCnt / Math.max(1, active.length)) * 100);
+    const pctLowAfterNow = Math.round((loAfterCnt / Math.max(1, active.length)) * 100);
+    const hiPeakWin = findPeakWindow(hiTimeHist, slotsPerDay);
+    const loPeakWin = findPeakWindow(loTimeHist, slotsPerDay);
+
+    const toPrice = (ret) => Math.max(MIN_LOG_PRICE, tOpen * (1 + ret));
+    const result = {
+      symbol: raw.symbol,
+      market: raw.market,
+      sessionType: raw.sessionType || 'crypto',
+      slotsPerDay,
+      slotMs,
+      todayOpenTs: raw.today.d,
+      todayOpen: tOpen,
+      liveCut,
+      cutSlot,
+      poolCount,
+      matchedCount,
+      activeCount: active.length,
+      activeFilter,
+      labelA,
+      labelB,
+      countA: groupA.length,
+      countB: groupB.length,
+      pctA,
+      pctB,
+      closeMed,
+      p10,
+      p25,
+      p50,
+      p75,
+      p90,
+      targets: {
+        hi80, hi50, hi20,
+        lo80, lo50, lo20,
+        hi80Price: toPrice(hi80),
+        hi50Price: toPrice(hi50),
+        hi20Price: toPrice(hi20),
+        lo80Price: toPrice(lo80),
+        lo50Price: toPrice(lo50),
+        lo20Price: toPrice(lo20),
+      },
+      hiTimeHist,
+      loTimeHist,
+      pctHighAfterNow,
+      pctLowAfterNow,
+      hiPeakStr: formatBjSlotRange(raw.today.d, slotMs, hiPeakWin.start, hiPeakWin.span),
+      loPeakStr: formatBjSlotRange(raw.today.d, slotMs, loPeakWin.start, loPeakWin.span),
+      keptLowAllPct: Math.round((matched.filter((x) => x.keptLow).length / Math.max(1, matchedCount)) * 100),
+      brokeHighAllPct: Math.round((matched.filter((x) => x.brokeHigh).length / Math.max(1, matchedCount)) * 100),
+    };
+
+    state.sim.result = result;
+    renderSimPanel();
+    return result;
+  }
+
+  function renderSimPanel() {
+    if (!el.simPanel) return;
+    if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !state.sim.showOverlay);
+    if (el.simOverlayToggle) el.simOverlayToggle.checked = Boolean(state.sim.showOverlay);
+    if (el.simAtrScaleToggle) el.simAtrScaleToggle.checked = Boolean(state.sim.atrScale);
+    if (el.simWeekdaysToggle) el.simWeekdaysToggle.checked = Boolean(state.sim.weekdaysOnly);
+    if (el.simWeekdaysWrap) el.simWeekdaysWrap.classList.toggle('hidden', state.market === 'us');
+
+    if (el.simStatusBanner) {
+      if (state.sim.loading) {
+        el.simStatusBanner.textContent = `正在加载 ${formatDisplaySymbol(state.symbol)} 近 2 年小时级历史轨迹...`;
+        el.simStatusBanner.classList.remove('hidden');
+      } else if (state.sim.error) {
+        el.simStatusBanner.textContent = `加载失败：${state.sim.error}`;
+        el.simStatusBanner.classList.remove('hidden');
+      } else {
+        el.simStatusBanner.classList.add('hidden');
+      }
+    }
+
+    const r = state.sim.result;
+    if (!r) {
+      if (el.simTotalDaysBadge) el.simTotalDaysBadge.textContent = state.sim.loading ? '加载中' : '--';
+      if (el.simMatchCount) el.simMatchCount.textContent = '--';
+      if (el.simVerdictBox && !state.sim.loading) {
+        el.simVerdictBox.className = 'sim-verdict neutral';
+        if (el.simVerdictMain) el.simVerdictMain.textContent = '历史天数不足，暂无法统计';
+        if (el.simVerdictSub) el.simVerdictSub.textContent = '该品种上市时间较短或暂无小时级数据';
+      }
+      return;
+    }
+
+    if (el.simTotalDaysBadge) el.simTotalDaysBadge.textContent = `近 ${r.poolCount} 天`;
+    const sampleRatio = Math.max(1, Math.round((r.matchedCount / Math.max(1, r.poolCount)) * 100));
+    if (el.simMatchCount) el.simMatchCount.textContent = `匹配 ${r.matchedCount} 天 (${sampleRatio}%)`;
+    if (el.simOpenRef) el.simOpenRef.textContent = `今开 ${fmtPrice(r.todayOpen)}`;
+
+    // 1. Foolproof one-sentence verdict
+    const lowSample = r.activeCount < 22;
+    let vClass = 'neutral';
+    let vMain = '';
+    const closePctStr = `${r.closeMed >= 0 ? '+' : ''}${(r.closeMed * 100).toFixed(2)}%`;
+
+    if (r.activeFilter === 'a') {
+      vClass = lowSample ? 'warn' : 'bull';
+      vMain = `🟢 仅看「${r.labelA}」剧本 · 中位高点 ${fmtPrice(r.targets.hi50Price)}`;
+    } else if (r.activeFilter === 'b') {
+      vClass = lowSample ? 'warn' : 'bear';
+      vMain = `🔴 仅看「${r.labelB}」剧本 · 中位低点 ${fmtPrice(r.targets.lo50Price)}`;
+    } else if (r.pctA >= 56) {
+      vClass = lowSample ? 'warn' : 'bull';
+      vMain = `🟢 历史偏多 · ${r.pctA}% 相似日「${r.labelA}」`;
+    } else if (r.pctB >= 56) {
+      vClass = lowSample ? 'warn' : 'bear';
+      vMain = `🔴 历史偏空 · ${r.pctB}% 相似日「${r.labelB}」`;
+    } else {
+      vClass = lowSample ? 'warn' : 'neutral';
+      vMain = `⚪ 多空均衡 · ${r.labelA} ${r.pctA}% vs ${r.labelB} ${r.pctB}%`;
+    }
+    const vSub = lowSample
+      ? `⚠️ 当前仅 ${r.activeCount} 天样本，偶然性偏大 · 中位收盘 ${closePctStr}`
+      : `基于 ${r.activeCount} 天相似样本 · 历史中位收盘 ${closePctStr}${state.sim.matchMode === 'auto' ? ` · 守低${r.keptLowAllPct}% / 破高${r.brokeHighAllPct}%` : ''}`;
+
+    if (el.simVerdictBox) el.simVerdictBox.className = `sim-verdict ${vClass}`;
+    if (el.simVerdictMain) el.simVerdictMain.textContent = vMain;
+    if (el.simVerdictSub) el.simVerdictSub.textContent = vSub;
+
+    // 2. Match mode pills
+    if (el.simMatchGroup) {
+      el.simMatchGroup.querySelectorAll('button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.simMatch === state.sim.matchMode);
+      });
+    }
+
+    // 3. Outcome fork cards
+    if (el.simOutcomeLabelA) el.simOutcomeLabelA.textContent = r.labelA;
+    if (el.simOutcomeLabelB) el.simOutcomeLabelB.textContent = r.labelB;
+    if (el.simOutcomePctA) el.simOutcomePctA.textContent = `${r.pctA}%`;
+    if (el.simOutcomePctB) el.simOutcomePctB.textContent = `${r.pctB}%`;
+    if (el.simOutcomeDaysA) el.simOutcomeDaysA.textContent = `${r.countA} 天`;
+    if (el.simOutcomeDaysB) el.simOutcomeDaysB.textContent = `${r.countB} 天`;
+    if (el.simProbBarA) el.simProbBarA.style.width = `${r.pctA}%`;
+    if (el.simProbBarB) el.simProbBarB.style.width = `${r.pctB}%`;
+
+    if (el.simOutcomeBtnA) {
+      el.simOutcomeBtnA.classList.toggle('active', r.activeFilter === 'a');
+      el.simOutcomeBtnA.classList.toggle('dimmed', r.activeFilter === 'b');
+    }
+    if (el.simOutcomeBtnB) {
+      el.simOutcomeBtnB.classList.toggle('active', r.activeFilter === 'b');
+      el.simOutcomeBtnB.classList.toggle('dimmed', r.activeFilter === 'a');
+    }
+    if (el.simOutcomeResetBtn) {
+      el.simOutcomeResetBtn.classList.toggle('hidden', r.activeFilter === 'all');
+    }
+    if (el.simOutcomeHint) {
+      el.simOutcomeHint.textContent =
+        r.activeFilter === 'all'
+          ? '当前展示全部相似日 · 点上方卡片可单独筛看某一剧本'
+          : `当前仅展示「${r.activeFilter === 'a' ? r.labelA : r.labelB}」的 ${r.activeCount} 天路径（再点恢复全部）`;
+    }
+
+    // 4. Time slider
+    if (el.simSlotSlider) {
+      el.simSlotSlider.min = '1';
+      el.simSlotSlider.max = String(Math.max(1, r.slotsPerDay - 1));
+      el.simSlotSlider.value = String(r.cutSlot);
+    }
+    if (el.simSlotLabel) {
+      const unit = r.sessionType === 'us' ? `开盘第 ${r.cutSlot}h` : `${r.cutSlot}h 切片`;
+      el.simSlotLabel.textContent = state.sim.autoTime ? `此刻 (${unit})` : unit;
+    }
+    if (el.simTimeNowBtn) {
+      el.simTimeNowBtn.classList.toggle('hidden', state.sim.autoTime);
+    }
+    if (el.simSliderTicks) {
+      el.simSliderTicks.innerHTML =
+        r.sessionType === 'us'
+          ? '<span>开盘</span><span>2h</span><span>4h</span><span>6h</span><span>收盘</span>'
+          : '<span>开盘</span><span>6h</span><span>12h</span><span>18h</span><span>收盘</span>';
+    }
+
+    // 5. High & Low targets
+    const curPrice = state.candles.length ? state.candles[state.candles.length - 1].close : r.todayOpen;
+    const fmtMove = (targetPrice) => {
+      if (!curPrice || curPrice <= 0) return '--';
+      const pct = ((targetPrice - curPrice) / curPrice) * 100;
+      return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+    };
+    const setTarget = (pEl, pctEl, price) => {
+      if (pEl) pEl.textContent = fmtPrice(price);
+      if (pctEl) pctEl.textContent = fmtMove(price);
+    };
+    setTarget(el.simHi80Price, el.simHi80Pct, r.targets.hi80Price);
+    setTarget(el.simHi50Price, el.simHi50Pct, r.targets.hi50Price);
+    setTarget(el.simHi20Price, el.simHi20Pct, r.targets.hi20Price);
+    setTarget(el.simLo80Price, el.simLo80Pct, r.targets.lo80Price);
+    setTarget(el.simLo50Price, el.simLo50Pct, r.targets.lo50Price);
+    setTarget(el.simLo20Price, el.simLo20Pct, r.targets.lo20Price);
+
+    // 6. Timing rhythm (Beijing Time UTC+8)
+    if (el.simHiTimingText) {
+      el.simHiTimingText.textContent = `${r.pctHighAfterNow}% 在此之后才出全天高点 · 高峰 ${r.hiPeakStr} (UTC+8)`;
+    }
+    if (el.simLoTimingText) {
+      el.simLoTimingText.textContent = `${r.pctLowAfterNow}% 在此之后才出全天低点 · 高峰 ${r.loPeakStr} (UTC+8)`;
+    }
+  }
+
+  async function ensureDailySimLoaded(force = false) {
+    const key = `${state.market}:${state.symbol}`;
+    const cached = state.sim.cache.get(key);
+    if (!force && cached && (Date.now() - cached.ts) < 120_000) {
+      state.sim.raw = cached.data;
+      state.sim.rawKey = key;
+      state.sim.loading = false;
+      state.sim.error = '';
+      syncSimTodayWithLiveCandles();
+      computeDailySim();
+      if (state.sim.showOverlay) render();
+      return;
+    }
+
+    state.sim.loading = true;
+    state.sim.error = '';
+    renderSimPanel();
+    const reqMkt = state.market;
+    const reqSym = state.symbol;
+    try {
+      const resp = await fetch(`/api/daily_sim?market=${encodeURIComponent(reqMkt)}&symbol=${encodeURIComponent(reqSym)}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      if (state.market !== reqMkt || state.symbol !== reqSym) return;
+      state.sim.cache.set(key, { ts: Date.now(), data });
+      if (state.sim.cache.size > 24) {
+        const firstKey = state.sim.cache.keys().next().value;
+        state.sim.cache.delete(firstKey);
+      }
+      state.sim.raw = data;
+      state.sim.rawKey = key;
+      state.sim.loading = false;
+      state.sim.error = '';
+      syncSimTodayWithLiveCandles();
+      computeDailySim();
+      if (state.sim.pendingFocus) {
+        state.sim.pendingFocus = false;
+        focusSimView(false);
+      } else if (state.sim.showOverlay) {
+        if (state.autoScaleY) computeAutoScaleY(false);
+        render();
+      }
+    } catch (err) {
+      if (state.market !== reqMkt || state.symbol !== reqSym) return;
+      state.sim.loading = false;
+      state.sim.error = err.message || '网络异常';
+      renderSimPanel();
+    }
+  }
+
+  function syncSimTodayWithLiveCandles() {
+    const raw = state.sim.raw;
+    if (!raw || !raw.today || !state.candles.length || state.sim.rawKey !== `${state.market}:${state.symbol}`) return;
+    const last = state.candles[state.candles.length - 1];
+    const open = raw.today.o;
+    if (!last || !open || open <= 0 || !raw.today.bars || !raw.today.bars.length) return;
+    const slotIdx = Math.floor((last.time - raw.today.d) / (raw.slotMs || 3_600_000));
+    if (slotIdx < 0 || slotIdx >= (raw.slotsPerDay || 24)) return;
+    while (raw.today.bars.length <= slotIdx) {
+      const prev = raw.today.bars[raw.today.bars.length - 1];
+      raw.today.bars.push([prev[2], prev[2], prev[2]]);
+    }
+    const cur = raw.today.bars[slotIdx];
+    const rH = (last.high - open) / open;
+    const rL = (last.low - open) / open;
+    const rC = (last.close - open) / open;
+    if (rH > cur[0]) cur[0] = rH;
+    if (rL < cur[1]) cur[1] = rL;
+    cur[2] = rC;
+  }
+
+  function updateSimLiveTick(price) {
+    if (!state.sim.raw || state.sim.rawKey !== `${state.market}:${state.symbol}`) return;
+    const raw = state.sim.raw;
+    if (!raw.today || !raw.today.bars || !raw.today.bars.length || !raw.today.o) return;
+    const ret = (price - raw.today.o) / raw.today.o;
+    const lastSlot = raw.today.bars[raw.today.bars.length - 1];
+    let changed = false;
+    if (ret > lastSlot[0]) { lastSlot[0] = ret; changed = true; }
+    if (ret < lastSlot[1]) { lastSlot[1] = ret; changed = true; }
+    if (Math.abs(ret - lastSlot[2]) > 0.0002) { lastSlot[2] = ret; changed = true; }
+    const now = Date.now();
+    if (changed && (now - state.sim.lastLiveSyncTs) > 2500 && (state.sim.showOverlay || state.activeRailTab === 'sim')) {
+      state.sim.lastLiveSyncTs = now;
+      computeDailySim();
+    }
+  }
+
+  function focusSimView(switchTfIfMacro = true) {
+    const ivMs = window.BinanceIntervalMs(state.interval);
+    if (ivMs > 4 * 3600_000) {
+      if (!switchTfIfMacro) return;
+      state.sim.pendingFocus = true;
+      state.sim.showOverlay = true;
+      if (el.simOverlayToggle) el.simOverlayToggle.checked = true;
+      state.interval = '15m';
+      el.intervalGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.interval === '15m'));
+      el.extraIntervalSelect.value = '';
+      el.extraIntervalSelect.classList.remove('active');
+      persistPrefs(false);
+      showToast('已切换到 15m 周期并居中展示今日模拟云图');
+      loadMarket();
+      return;
+    }
+    const r = state.sim.result;
+    if (!r || !state.candles.length) return;
+    const { plotW } = getChartDims();
+    const openIdx = timeMsToIdx(r.todayOpenTs);
+    const closeIdx = timeMsToIdx(r.todayOpenTs + r.slotsPerDay * r.slotMs);
+    const spanBars = Math.max(8, closeIdx - openIdx);
+    const leftPad = Math.max(4, spanBars * 0.22);
+    const rightPad = Math.max(4, spanBars * 0.16);
+    const totalBars = spanBars + leftPad + rightPad;
+    state.barSpacing = Math.max(2.6, Math.min(28, plotW / totalBars));
+    state.scrollRightIdx = closeIdx + rightPad;
+    state.autoScaleY = true;
+    if (el.autoScaleBtn) el.autoScaleBtn.classList.add('active');
+    computeAutoScaleY(false);
+    render();
+  }
+
+  function getSimPalette(r, isLight) {
+    // Distinct palettes by outcome filter: Emerald (A), Rose (B), Warm Coral-Amber (All)
+    if (r.activeFilter === 'a') {
+      return {
+        outer: isLight ? 'rgba(16, 185, 129, 0.09)' : 'rgba(16, 185, 129, 0.10)',
+        inner: isLight ? 'rgba(16, 185, 129, 0.17)' : 'rgba(16, 185, 129, 0.19)',
+        median: isLight ? '#059669' : '#34d399',
+        bandTint: isLight ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.10)',
+        heatRgb: '16, 185, 129',
+      };
+    }
+    if (r.activeFilter === 'b') {
+      return {
+        outer: isLight ? 'rgba(225, 29, 72, 0.09)' : 'rgba(244, 63, 94, 0.11)',
+        inner: isLight ? 'rgba(225, 29, 72, 0.17)' : 'rgba(244, 63, 94, 0.21)',
+        median: isLight ? '#e11d48' : '#fb7185',
+        bandTint: isLight ? 'rgba(225, 29, 72, 0.08)' : 'rgba(244, 63, 94, 0.10)',
+        heatRgb: '244, 63, 94',
+      };
+    }
+    return {
+      outer: isLight ? 'rgba(217, 119, 6, 0.08)' : 'rgba(234, 88, 12, 0.11)',
+      inner: isLight ? 'rgba(217, 119, 6, 0.16)' : 'rgba(249, 115, 22, 0.20)',
+      median: isLight ? '#d97706' : '#fb923c',
+      bandTint: isLight ? 'rgba(217, 119, 6, 0.08)' : 'rgba(245, 158, 11, 0.09)',
+      heatRgb: '245, 158, 11',
+    };
+  }
+
+  function drawDailySimOverlay(plotW, plotH, pal) {
+    const r = state.sim.result;
+    if (!r || !state.candles.length) return;
+    if (window.BinanceIntervalMs(state.interval) > 4 * 3600_000) return;
+
+    const isLight = state.chartTheme === 'light';
+    const sp = getSimPalette(r, isLight);
+    const xAtSlot = (s) => idxToX(timeMsToIdx(r.todayOpenTs + s * r.slotMs), plotW);
+    const yAtRet = (ret) => priceToY(Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + ret)), plotH);
+
+    const xOpen = xAtSlot(0);
+    const xCut = xAtSlot(r.cutSlot);
+    const xClose = xAtSlot(r.slotsPerDay);
+    if (xClose < -20 || xOpen > plotW + 20) return;
+
+    ctx.save();
+
+    // 1. Subtle session background box (Daily Open -> Daily Close)
+    const boxL = Math.max(0, xOpen);
+    const boxR = Math.min(plotW, xClose);
+    if (boxR > boxL) {
+      ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.025)' : 'rgba(148, 163, 184, 0.035)';
+      ctx.fillRect(boxL, 0, boxR - boxL, plotH);
+    }
+
+    // 2. Median High / Low target zone band (Brighter Data signature horizontal focus band)
+    const focusDown = r.activeFilter === 'b' || (r.activeFilter === 'all' && r.pctB >= 56);
+    const zoneTopY = focusDown ? yAtRet(r.targets.lo80) : yAtRet(r.targets.hi50);
+    const zoneBotY = focusDown ? yAtRet(r.targets.lo50) : yAtRet(r.targets.hi80);
+    if (boxR > boxL && Number.isFinite(zoneTopY) && Number.isFinite(zoneBotY)) {
+      const zt = Math.min(zoneTopY, zoneBotY);
+      const zh = Math.max(2, Math.abs(zoneBotY - zoneTopY));
+      ctx.fillStyle = sp.bandTint;
+      ctx.fillRect(boxL, zt, boxR - boxL, zh);
+    }
+
+    // 3. Outer Quantile Cloud (P10 - P90) & Inner Cloud (P25 - P75)
+    const drawBand = (upperArr, lowerArr, fillCol) => {
+      ctx.beginPath();
+      for (let s = 0; s <= r.slotsPerDay; s++) {
+        const x = xAtSlot(s);
+        const y = yAtRet(upperArr[s]);
+        if (s === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      for (let s = r.slotsPerDay; s >= 0; s--) {
+        ctx.lineTo(xAtSlot(s), yAtRet(lowerArr[s]));
+      }
+      ctx.closePath();
+      ctx.fillStyle = fillCol;
+      ctx.fill();
+    };
+    drawBand(r.p90, r.p10, sp.outer);
+    drawBand(r.p75, r.p25, sp.inner);
+
+    // 4. Median Path Curve (P50)
+    ctx.beginPath();
+    for (let s = 0; s <= r.slotsPerDay; s++) {
+      const x = xAtSlot(s);
+      const y = yAtRet(r.p50[s]);
+      if (s === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = sp.median;
+    ctx.lineWidth = 2.0;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // 5. Horizontal Target Percentile Dashed Lines (80% / 50% / 20%)
+    const lineList = focusDown
+      ? [
+          { ret: r.targets.lo80, label: '80% 浅踩', strong: false },
+          { ret: r.targets.lo50, label: '50% 中位低点', strong: true },
+          { ret: r.targets.lo20, label: '20% 极端低点', strong: false },
+        ]
+      : [
+          { ret: r.targets.hi80, label: '80% 保守高点', strong: false },
+          { ret: r.targets.hi50, label: '50% 中位高点', strong: true },
+          { ret: r.targets.hi20, label: '20% 乐观高点', strong: false },
+        ];
+    // In unbiased "all" mode, also add the opposite side's 50% median reference line
+    if (r.activeFilter === 'all') {
+      if (focusDown) {
+        lineList.push({ ret: r.targets.hi50, label: '50% 中位高点', strong: false });
+      } else {
+        lineList.push({ ret: r.targets.lo50, label: '50% 中位低点', strong: false });
+      }
+    }
+
+    const lineStart = Math.max(0, xOpen);
+    const lineEnd = Math.min(plotW, xClose);
+    lineList.forEach((item) => {
+      const y = Math.round(yAtRet(item.ret)) + 0.5;
+      if (y < 24 || y > plotH - 18) return;
+      ctx.strokeStyle = item.strong
+        ? (isLight ? 'rgba(30, 41, 59, 0.50)' : 'rgba(226, 232, 240, 0.50)')
+        : (isLight ? 'rgba(71, 85, 105, 0.30)' : 'rgba(148, 163, 184, 0.30)');
+      ctx.lineWidth = item.strong ? 1.25 : 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(lineStart, y);
+      ctx.lineTo(lineEnd, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
+
+    // 6. Vertical Session Lines: Daily Open / Compare Cut / Daily Close
+    const drawVLine = (x, color, dash, width) => {
+      if (x < -2 || x > plotW + 2) return;
+      const rx = Math.round(x) + 0.5;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.moveTo(rx, 0);
+      ctx.lineTo(rx, plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+
+    drawVLine(xOpen, isLight ? 'rgba(5, 150, 105, 0.65)' : 'rgba(16, 185, 129, 0.62)', [], 1.25);
+    drawVLine(xCut, isLight ? 'rgba(2, 132, 199, 0.85)' : 'rgba(34, 211, 238, 0.82)', [], 1.5);
+    drawVLine(xClose, isLight ? 'rgba(225, 29, 72, 0.55)' : 'rgba(249, 115, 22, 0.58)', [4, 3], 1.2);
+
+    ctx.restore();
+  }
+
+  function drawDailySimTopBar(plotW, plotH, pal) {
+    const r = state.sim.result;
+    if (!r || !state.candles.length) return;
+    if (window.BinanceIntervalMs(state.interval) > 4 * 3600_000) return;
+
+    const isLight = state.chartTheme === 'light';
+    const sp = getSimPalette(r, isLight);
+    const xAtSlot = (s) => idxToX(timeMsToIdx(r.todayOpenTs + s * r.slotMs), plotW);
+    const yAtRet = (ret) => priceToY(Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + ret)), plotH);
+
+    const xOpen = xAtSlot(0);
+    const xCut = xAtSlot(r.cutSlot);
+    const xClose = xAtSlot(r.slotsPerDay);
+    if (xClose < -20 || xOpen > plotW + 20) return;
+
+    ctx.save();
+
+    // 1. Target Line Labels (drawn cleanly above candles on the right edge of xClose)
+    const focusDown = r.activeFilter === 'b' || (r.activeFilter === 'all' && r.pctB >= 56);
+    const lineList = focusDown
+      ? [
+          { ret: r.targets.lo80, label: '80% 浅踩', strong: false },
+          { ret: r.targets.lo50, label: '50% 中位低', strong: true },
+          { ret: r.targets.lo20, label: '20% 极端低', strong: false },
+        ]
+      : [
+          { ret: r.targets.hi80, label: '80% 保守高', strong: false },
+          { ret: r.targets.hi50, label: '50% 中位高', strong: true },
+          { ret: r.targets.hi20, label: '20% 乐观高', strong: false },
+        ];
+    if (r.activeFilter === 'all') {
+      if (focusDown) lineList.push({ ret: r.targets.hi50, label: '50% 中位高', strong: false });
+      else lineList.push({ ret: r.targets.lo50, label: '50% 中位低', strong: false });
+    }
+
+    ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "SF Mono", sans-serif';
+    ctx.textBaseline = 'middle';
+    const labelAnchorX = Math.min(plotW - 8, xClose + 6);
+    const alignRight = labelAnchorX > plotW - 125;
+    ctx.textAlign = alignRight ? 'right' : 'left';
+    const tx = alignRight ? Math.min(plotW - 8, xClose - 6) : labelAnchorX;
+
+    lineList.forEach((item) => {
+      const y = yAtRet(item.ret);
+      if (y < 68 || y > plotH - 28) return;
+      const pVal = Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + item.ret));
+      const txt = `${item.label} ${fmtPrice(pVal)}`;
+      const tw = ctx.measureText(txt).width;
+      const bx = alignRight ? tx - tw - 6 : tx - 3;
+      ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.84)' : 'rgba(15, 23, 36, 0.78)';
+      drawRoundRect(ctx, bx, y - 8, tw + 9, 16, 4);
+      ctx.fill();
+      ctx.fillStyle = item.strong
+        ? (isLight ? '#0f172a' : '#f1f5f9')
+        : (isLight ? '#475569' : '#cbd5e1');
+      ctx.fillText(txt, tx + (alignRight ? -2 : 2), y + 0.5);
+    });
+
+    // 2. Top Timing Heatmap Bar (dynamically cleared below OHLC legend & MTF badges so zero overlap!)
+    const barW = xClose - xOpen;
+    const ohlcBottom = el.ohlcBar ? (el.ohlcBar.offsetTop + el.ohlcBar.offsetHeight) : 46;
+    const mtfBottom = el.mtfStrip ? (el.mtfStrip.offsetTop + el.mtfStrip.offsetHeight) : 34;
+    const barTop = Math.min(Math.max(54, Math.max(ohlcBottom, mtfBottom) + 18), Math.max(54, plotH * 0.28));
+    if (barW >= 60) {
+      const barH = 11;
+      const hist = focusDown ? r.loTimeHist : r.hiTimeHist;
+      const maxVal = Math.max(1, ...hist);
+
+      ctx.fillStyle = isLight ? 'rgba(241, 245, 249, 0.90)' : 'rgba(18, 24, 34, 0.86)';
+      drawRoundRect(ctx, xOpen, barTop, barW, barH, 3);
+      ctx.fill();
+
+      for (let s = 0; s < r.slotsPerDay; s++) {
+        const v = hist[s] || 0;
+        if (v <= 0) continue;
+        const x1 = xAtSlot(s);
+        const x2 = xAtSlot(s + 1);
+        const alpha = 0.14 + 0.74 * (v / maxVal);
+        ctx.fillStyle = `rgba(${sp.heatRgb}, ${alpha.toFixed(2)})`;
+        ctx.fillRect(x1, barTop + 1, Math.max(1, x2 - x1), barH - 2);
+      }
+
+      ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(226, 232, 240, 0.20)';
+      ctx.lineWidth = 1;
+      drawRoundRect(ctx, xOpen, barTop, barW, barH, 3);
+      ctx.stroke();
+
+      // Cumulative timing milestones (25% / 50% / 75%)
+      const totalHits = hist.reduce((a, b) => a + b, 0) || 1;
+      let cum = 0;
+      const targets = [0.25, 0.50, 0.75];
+      let nextIdx = 0;
+      let lastLabelX = -999;
+      ctx.font = '600 9.5px "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      for (let s = 0; s < r.slotsPerDay && nextIdx < targets.length; s++) {
+        cum += hist[s] || 0;
+        const ratio = cum / totalHits;
+        while (nextIdx < targets.length && ratio >= targets[nextIdx]) {
+          const mx = xAtSlot(s + 1);
+          if (mx - lastLabelX >= 28 && mx >= xOpen + 12 && mx <= xClose - 10) {
+            ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.55)' : 'rgba(248, 250, 252, 0.75)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(Math.round(mx) + 0.5, barTop - 1);
+            ctx.lineTo(Math.round(mx) + 0.5, barTop + barH + 2);
+            ctx.stroke();
+            ctx.fillStyle = isLight ? '#334155' : '#cbd5e1';
+            ctx.fillText(`${Math.round(ratio * 100)}%`, mx, barTop + barH + 3);
+            lastLabelX = mx;
+          }
+          nextIdx++;
+        }
+      }
+
+      // Clean caption badge directly above heatmap bar
+      const cap = `${focusDown ? '低点' : '高点'}出没分布 · ${r.activeCount}天`;
+      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, sans-serif';
+      const capW = ctx.measureText(cap).width;
+      const capX = Math.max(8, xOpen);
+      ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.85)' : 'rgba(15, 23, 36, 0.78)';
+      drawRoundRect(ctx, capX, barTop - 15, capW + 8, 13, 3);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = isLight ? '#334155' : '#cbd5e1';
+      ctx.fillText(cap, capX + 4, barTop - 8);
+    }
+
+    // 3. Bottom Session Pill Badges (今开 / Xh切片 / 今收)
+    const drawSessionPill = (x, text, bg, fg) => {
+      if (x < 24 || x > plotW - 24) return;
+      ctx.font = '700 10px -apple-system, BlinkMacSystemFont, "SF Mono", sans-serif';
+      const tw = ctx.measureText(text).width;
+      const pw = Math.ceil(tw + 10);
+      const ph = 18;
+      const px = Math.round(x - pw / 2);
+      const py = plotH - ph - 6;
+      ctx.fillStyle = bg;
+      drawRoundRect(ctx, px, py, pw, ph, 5);
+      ctx.fill();
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, px + pw / 2, py + ph / 2 + 0.5);
+    };
+
+    drawSessionPill(xOpen, '今开', isLight ? '#059669' : '#10b981', '#ffffff');
+    if (Math.abs(xCut - xOpen) > 36 && Math.abs(xClose - xCut) > 36) {
+      drawSessionPill(xCut, `${r.cutSlot}h`, isLight ? '#0284c7' : '#06b6d4', '#ffffff');
+    }
+    if (Math.abs(xClose - xOpen) > 48) {
+      drawSessionPill(xClose, '今收', isLight ? '#e11d48' : '#ea580c', '#ffffff');
+    }
+
+    ctx.restore();
+  }
+
+  // Wire Simulator UI Controls
+  if (el.simOverlayToggle) {
+    el.simOverlayToggle.addEventListener('change', () => {
+      state.sim._userToggledOverlay = true;
+      state.sim.showOverlay = Boolean(el.simOverlayToggle.checked);
+      if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !state.sim.showOverlay);
+      if (state.sim.showOverlay) {
+        ensureDailySimLoaded(false);
+        if (window.BinanceIntervalMs(state.interval) > 4 * 3600_000) {
+          showToast('已开启模拟叠加 · 点击「居中」或切到 15m/1h 可查看日内云图');
+        } else {
+          if (state.autoScaleY) computeAutoScaleY(false);
+          showToast('已叠加日内历史相似路径云图');
+        }
+      } else {
+        if (state.autoScaleY) computeAutoScaleY(false);
+      }
+      render();
+    });
+  }
+
+  if (el.simFocusBtn) {
+    el.simFocusBtn.addEventListener('click', () => {
+      state.sim.showOverlay = true;
+      if (el.simOverlayToggle) el.simOverlayToggle.checked = true;
+      if (el.railSimDot) el.railSimDot.classList.remove('hidden');
+      if (!state.sim.result) {
+        state.sim.pendingFocus = true;
+        ensureDailySimLoaded(false);
+      } else {
+        focusSimView(true);
+      }
+    });
+  }
+
+  if (el.simMatchGroup) {
+    el.simMatchGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-sim-match]');
+      if (!btn) return;
+      const mode = btn.dataset.simMatch;
+      if (!['auto', 'low', 'high'].includes(mode)) return;
+      state.sim.matchMode = mode;
+      state.sim.outcomeFilter = 'all';
+      computeDailySim();
+      if (state.sim.showOverlay) {
+        if (state.autoScaleY) computeAutoScaleY(false);
+        render();
+      }
+    });
+  }
+
+  const toggleSimOutcome = (side) => {
+    state.sim.outcomeFilter = state.sim.outcomeFilter === side ? 'all' : side;
+    computeDailySim();
+    if (state.sim.showOverlay) {
+      if (state.autoScaleY) computeAutoScaleY(false);
+      render();
+    }
+  };
+  if (el.simOutcomeBtnA) el.simOutcomeBtnA.addEventListener('click', () => toggleSimOutcome('a'));
+  if (el.simOutcomeBtnB) el.simOutcomeBtnB.addEventListener('click', () => toggleSimOutcome('b'));
+  if (el.simOutcomeResetBtn) {
+    el.simOutcomeResetBtn.addEventListener('click', () => {
+      state.sim.outcomeFilter = 'all';
+      computeDailySim();
+      if (state.sim.showOverlay) {
+        if (state.autoScaleY) computeAutoScaleY(false);
+        render();
+      }
+    });
+  }
+
+  if (el.simSlotSlider) {
+    el.simSlotSlider.addEventListener('input', () => {
+      const v = Math.max(1, Math.round(Number(el.simSlotSlider.value) || 1));
+      state.sim.autoTime = false;
+      state.sim.cutSlot = v;
+      computeDailySim();
+      if (state.sim.showOverlay) render();
+    });
+  }
+
+  if (el.simTimeNowBtn) {
+    el.simTimeNowBtn.addEventListener('click', () => {
+      state.sim.autoTime = true;
+      computeDailySim();
+      if (state.sim.showOverlay) render();
+    });
+  }
+
+  if (el.simAtrScaleToggle) {
+    el.simAtrScaleToggle.addEventListener('change', () => {
+      state.sim.atrScale = Boolean(el.simAtrScaleToggle.checked);
+      computeDailySim();
+      if (state.sim.showOverlay) {
+        if (state.autoScaleY) computeAutoScaleY(false);
+        render();
+      }
+    });
+  }
+
+  if (el.simWeekdaysToggle) {
+    el.simWeekdaysToggle.addEventListener('change', () => {
+      state.sim.weekdaysOnly = Boolean(el.simWeekdaysToggle.checked);
+      computeDailySim();
+      if (state.sim.showOverlay) {
+        if (state.autoScaleY) computeAutoScaleY(false);
+        render();
+      }
+    });
+  }
+
+  if (el.simPanel) {
+    el.simPanel.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-sim-line]');
+      if (!btn || !state.sim.result) return;
+      const key = btn.dataset.simLine;
+      const map = {
+        hi80: [state.sim.result.targets.hi80Price, '80% 保守高点'],
+        hi50: [state.sim.result.targets.hi50Price, '50% 中位高点'],
+        hi20: [state.sim.result.targets.hi20Price, '20% 乐观高点'],
+        lo80: [state.sim.result.targets.lo80Price, '80% 浅回踩低点'],
+        lo50: [state.sim.result.targets.lo50Price, '50% 中位低点'],
+        lo20: [state.sim.result.targets.lo20Price, '20% 极端低点'],
+      };
+      const target = map[key];
+      if (!target || !Number.isFinite(target[0])) return;
+      state.hlines.push({ id: Date.now() + Math.random(), price: target[0] });
+      saveCurrentSymbolProfile(false);
+      render();
+      showToast(`已在图上标记 ${target[1]}：${fmtPrice(target[0])}（右键价位线可删除）`);
+    });
   }
 
   // Tick countdown timer every second (footer clock + crypto live bar countdown only)
