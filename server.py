@@ -968,6 +968,7 @@ DEFAULT_TG_CONFIG = {
     'botToken': '',
     'chatId': '',
     'priceAlerts': True,
+    'planAlerts': True,
     'emaCross': True,
     'emaTimeframes': ['15m', '1h', '4h', '1d'],
     'includePreAlert': False,
@@ -1017,6 +1018,8 @@ def save_tg_config(incoming):
             cur['chatId'] = str(incoming['chatId'] or '').strip()
         if 'priceAlerts' in incoming:
             cur['priceAlerts'] = bool(incoming['priceAlerts'])
+        if 'planAlerts' in incoming:
+            cur['planAlerts'] = bool(incoming['planAlerts'])
         if 'emaCross' in incoming:
             cur['emaCross'] = bool(incoming['emaCross'])
         if 'includePreAlert' in incoming:
@@ -1262,13 +1265,9 @@ def _format_ema_signal_message(mkt, sym, tf, sig_type, close_p, ema21_v, ema200_
     )
 
 
-def _check_price_alerts_once(cfg):
-    alerts = load_alerts()
-    active = [a for a in alerts if not a.get('triggered')]
-    if not active:
-        return
-
-    needed_mkts = set(a['market'] for a in active)
+def _fetch_live_prices_for_pairs(pairs):
+    """Batch-fetch live prices for a set of (market, symbol) tuples."""
+    needed_mkts = set(m for m, _ in pairs)
     price_map = {}
 
     if 'futures' in needed_mkts:
@@ -1295,7 +1294,7 @@ def _check_price_alerts_once(cfg):
             pass
 
     if 'us' in needed_mkts:
-        us_syms = sorted(set(a['symbol'] for a in active if a['market'] == 'us'))
+        us_syms = sorted(set(s for m, s in pairs if m == 'us'))
         for sym in us_syms:
             try:
                 m = fetch_us_quote(sym, prepost=True)
@@ -1304,12 +1303,161 @@ def _check_price_alerts_once(cfg):
             except Exception:
                 pass
 
+    return price_map
+
+
+def _get_open_plan_profiles():
+    """Returns list of (market, symbol, profile_dict) for every symbol whose R/R box is marked isOpen=True."""
+    profs = load_profiles()
+    out = []
+    for k, v in profs.items():
+        if not isinstance(k, str) or k.startswith('__') or ':' not in k or not isinstance(v, dict):
+            continue
+        tool = v.get('tool')
+        if not isinstance(tool, dict) or not tool.get('isOpen'):
+            continue
+        try:
+            entry = float(tool.get('entry', 0))
+            sl = float(tool.get('sl', 0))
+            tp = float(tool.get('tp', 0))
+        except Exception:
+            continue
+        if entry <= 0 or sl <= 0 or tp <= 0 or abs(entry - sl) <= 1e-12:
+            continue
+        mkt, sym = k.split(':', 1)
+        if mkt in ('futures', 'spot', 'us') and sym:
+            out.append((mkt, sym, v))
+    return out
+
+
+def _compute_plan_pyramid_numbers(prof, tool):
+    """Matches frontend 5:3:2 pyramid sizing & merged breakeven math exactly."""
+    side = 'short' if tool.get('side') == 'short' else 'long'
+    entry = float(tool['entry'])
+    sl = float(tool['sl'])
+    tp = float(tool['tp'])
+    d = 1.0 if side == 'long' else -1.0
+    r_dist = abs(entry - sl)
+    p2r = max(1e-9, entry + d * 2.0 * r_dist)
+    p3r = max(1e-9, entry + d * 3.0 * r_dist)
+
+    sizing = prof.get('sizingType') or 'notional'
+    lev = max(1.0, float(prof.get('leverage') or 1))
+    if sizing == 'margin':
+        base_notional = max(1.0, float(prof.get('margin') or 100) * lev)
+    elif sizing == 'qty':
+        base_notional = max(1.0, float(prof.get('fixedQty') or 0.01) * entry)
+    else:
+        base_notional = max(1.0, float(prof.get('notional') or prof.get('accountBalance') or 1000))
+
+    ratio_str = str(prof.get('pyrRatio') or '5:3:2')
+    parts = [float(x) for x in ratio_str.split(':') if x.replace('.', '', 1).isdigit()]
+    if len(parts) != 3 or parts[0] <= 0:
+        parts = [5.0, 3.0, 2.0]
+    r1, r2, r3 = parts
+    add2 = base_notional * (r2 / r1)
+    add3 = base_notional * (r3 / r1)
+
+    q1 = base_notional / entry
+    q2 = add2 / p2r
+    q3 = add3 / p3r
+    be2 = (base_notional + add2) / max(1e-12, q1 + q2)
+    be3 = (base_notional + add2 + add3) / max(1e-12, q1 + q2 + q3)
+    return {
+        'side': side, 'entry': entry, 'sl': sl, 'tp': tp,
+        'r_dist': r_dist, 'p2r': p2r, 'p3r': p3r,
+        'add2': add2, 'add3': add3, 'be2': be2, 'be3': be3,
+    }
+
+
+def _check_open_plan_alerts_once(cfg, price_map=None):
+    open_plans = _get_open_plan_profiles()
+    if not open_plans:
+        return
+    pairs = [(m, s) for m, s, _ in open_plans]
+    pm = price_map if price_map is not None else _fetch_live_prices_for_pairs(pairs)
+    seen = load_tg_seen()
+    seen_changed = False
+    now_ms = int(time.time() * 1000)
+
+    for mkt, sym, prof in open_plans:
+        cur_p = pm.get((mkt, sym))
+        if cur_p is None or cur_p <= 0:
+            continue
+        tool = prof['tool']
+        info = _compute_plan_pyramid_numbers(prof, tool)
+        is_long = info['side'] == 'long'
+        signed_move = (cur_p - info['entry']) if is_long else (info['entry'] - cur_p)
+        cur_r = signed_move / max(1e-12, info['r_dist'])
+
+        # Trade fingerprint resets automatically when user changes Entry/SL or creates a new trade box
+        fp = f'{mkt}:{sym}:{info["side"]}:{info["entry"]:.6g}:{info["sl"]:.6g}'
+        dir_txt = '🔵 <b>做多</b>' if is_long else '🟠 <b>做空</b>'
+        sym_e = html.escape(sym)
+        mkt_s = _mkt_cn(mkt)
+
+        events = []
+        hit_tp = (is_long and cur_p >= info['tp']) or ((not is_long) and cur_p <= info['tp'])
+        hit_sl = (is_long and cur_p <= info['sl']) or ((not is_long) and cur_p >= info['sl'])
+        if hit_tp:
+            events.append(('tp', (
+                f'🏆 <b>触及止盈 TP</b>  ·  <b>{sym_e}</b> {mkt_s}\n\n'
+                f'{dir_txt}  ·  目标 <code>{_fmt_price_str(info["tp"])}</code>\n'
+                f'现价  <code>{_fmt_price_str(cur_p)}</code>'
+            )))
+        if hit_sl:
+            events.append(('sl', (
+                f'🛑 <b>触及止损 SL</b>  ·  <b>{sym_e}</b> {mkt_s}\n\n'
+                f'{dir_txt}  ·  止损 <code>{_fmt_price_str(info["sl"])}</code>\n'
+                f'现价  <code>{_fmt_price_str(cur_p)}</code>'
+            )))
+        if cur_r >= 3.0:
+            events.append(('3r', (
+                f'🎯 <b>+3R 滚仓到位</b>  ·  <b>{sym_e}</b> {mkt_s}\n\n'
+                f'{dir_txt}  ·  建议加仓 <b>{info["add3"]:,.0f} U</b>\n'
+                f'现价  <code>{_fmt_price_str(cur_p)}</code>\n'
+                f'加后保本  <code>{_fmt_price_str(info["be3"])}</code>'
+            )))
+        elif cur_r >= 2.0:
+            events.append(('2r', (
+                f'🎯 <b>+2R 滚仓到位</b>  ·  <b>{sym_e}</b> {mkt_s}\n\n'
+                f'{dir_txt}  ·  建议加仓 <b>{info["add2"]:,.0f} U</b>\n'
+                f'现价  <code>{_fmt_price_str(cur_p)}</code>\n'
+                f'加后保本  <code>{_fmt_price_str(info["be2"])}</code>'
+            )))
+
+        for ev_code, msg in events:
+            sig_key = f'plan:{fp}:{ev_code}'
+            if sig_key in seen:
+                continue
+            try:
+                send_telegram_text(cfg['botToken'], cfg['chatId'], msg)
+                seen[sig_key] = now_ms
+                seen_changed = True
+                _tg_runtime['lastSignalText'] = f'{sym} {ev_code.upper()}'
+                _tg_runtime['lastError'] = ''
+            except Exception as e:
+                _tg_runtime['lastError'] = f'{sym} {ev_code}: {e}'
+
+    if seen_changed:
+        save_tg_seen(seen)
+
+
+def _check_price_alerts_once(cfg, price_map=None):
+    alerts = load_alerts()
+    active = [a for a in alerts if not a.get('triggered')]
+    if not active:
+        return
+
+    pairs = [(a['market'], a['symbol']) for a in active]
+    pm = price_map if price_map is not None else _fetch_live_prices_for_pairs(pairs)
+
     changed = False
     now_ms = int(time.time() * 1000)
     for al in alerts:
         if al.get('triggered'):
             continue
-        cur_p = price_map.get((al['market'], al['symbol']))
+        cur_p = pm.get((al['market'], al['symbol']))
         if cur_p is None or cur_p <= 0:
             continue
         target_p = float(al['price'])
@@ -1429,8 +1577,20 @@ def _telegram_monitor_loop():
             if cfg.get('enabled') and cfg.get('botToken') and cfg.get('chatId'):
                 now = time.time()
                 _tg_runtime['lastCheckTs'] = int(now * 1000)
-                if cfg.get('priceAlerts'):
-                    _check_price_alerts_once(cfg)
+                need_price_alerts = bool(cfg.get('priceAlerts'))
+                need_plan_alerts = bool(cfg.get('planAlerts', True))
+                if need_price_alerts or need_plan_alerts:
+                    pairs = []
+                    if need_price_alerts:
+                        pairs.extend((a['market'], a['symbol']) for a in load_alerts() if not a.get('triggered'))
+                    if need_plan_alerts:
+                        pairs.extend((m, s) for m, s, _ in _get_open_plan_profiles())
+                    if pairs:
+                        pm = _fetch_live_prices_for_pairs(pairs)
+                        if need_price_alerts:
+                            _check_price_alerts_once(cfg, pm)
+                        if need_plan_alerts:
+                            _check_open_plan_alerts_once(cfg, pm)
                 if cfg.get('emaCross'):
                     if now - last_fast_ema >= 30.0:
                         last_fast_ema = now
@@ -1615,6 +1775,7 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                         'maskedToken': mask_tg_token(cfg['botToken']),
                         'chatId': cfg['chatId'],
                         'priceAlerts': cfg['priceAlerts'],
+                        'planAlerts': cfg.get('planAlerts', True),
                         'emaCross': cfg['emaCross'],
                         'emaTimeframes': cfg['emaTimeframes'],
                         'includePreAlert': cfg['includePreAlert'],
@@ -1759,6 +1920,7 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             cfg = load_tg_config()
             active_alerts = len([a for a in load_alerts() if not a.get('triggered')])
             push_items = _get_monitored_watchlist()
+            open_plans = _get_open_plan_profiles()
             self._send_bytes(200, json.dumps({
                 'config': {
                     'enabled': cfg['enabled'],
@@ -1766,12 +1928,14 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                     'maskedToken': mask_tg_token(cfg['botToken']),
                     'chatId': cfg['chatId'],
                     'priceAlerts': cfg['priceAlerts'],
+                    'planAlerts': cfg.get('planAlerts', True),
                     'emaCross': cfg['emaCross'],
                     'emaTimeframes': cfg['emaTimeframes'],
                     'includePreAlert': cfg['includePreAlert'],
                 },
                 'stats': {
                     'activeAlerts': active_alerts,
+                    'openPlanCount': len(open_plans),
                     'watchlistCount': len(push_items),
                     'pushItems': [{'market': m, 'symbol': s} for m, s in push_items],
                     'lastCheckTs': _tg_runtime['lastCheckTs'],

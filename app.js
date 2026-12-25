@@ -339,6 +339,7 @@
       tp: tool.tp,
       sl: tool.sl,
       locked: Boolean(tool.locked),
+      isOpen: Boolean(tool.isOpen),
       visMode: tool.visMode || 'all',
       visAnchorMs: tool.visAnchorMs || null,
       visAnchorLabel: tool.visAnchorLabel || null,
@@ -372,6 +373,7 @@
       tp: savedTool.tp,
       sl: savedTool.sl,
       locked: Boolean(savedTool.locked),
+      isOpen: Boolean(savedTool.isOpen),
       visMode: savedTool.visMode || 'all',
       visAnchorMs: Number.isFinite(Number(savedTool.visAnchorMs)) ? Number(savedTool.visAnchorMs) : null,
       visAnchorLabel: savedTool.visAnchorLabel || null,
@@ -785,9 +787,12 @@
     railFitBtn: document.getElementById('railFitBtn'),
     railUndoBtn: document.getElementById('railUndoBtn'),
     railClearLinesBtn: document.getElementById('railClearLinesBtn'),
+    toolOpenPosBtn: document.getElementById('toolOpenPosBtn'),
     toolLockBtn: document.getElementById('toolLockBtn'),
     toolRestorePill: document.getElementById('toolRestorePill'),
     toolCtxMenu: document.getElementById('toolCtxMenu'),
+    ctxOpenPosBtn: document.getElementById('ctxOpenPosBtn'),
+    ctxOpenPosLabel: document.getElementById('ctxOpenPosLabel'),
     ctxSnapEntryBtn: document.getElementById('ctxSnapEntryBtn'),
     ctxFlipBtn: document.getElementById('ctxFlipBtn'),
     ctxFlipLabel: document.getElementById('ctxFlipLabel'),
@@ -966,6 +971,7 @@
     tgTokenInput: document.getElementById('tgTokenInput'),
     tgChatIdInput: document.getElementById('tgChatIdInput'),
     tgDetectChatBtn: document.getElementById('tgDetectChatBtn'),
+    tgPlanAlertsToggle: document.getElementById('tgPlanAlertsToggle'),
     tgPriceAlertsToggle: document.getElementById('tgPriceAlertsToggle'),
     tgEmaCrossToggle: document.getElementById('tgEmaCrossToggle'),
     tgTf15m: document.getElementById('tgTf15m'),
@@ -4178,7 +4184,9 @@
             ? `美股 ${m.effLeverage.toFixed(0)}x`
             : `永续 ${m.effLeverage.toFixed(0)}x`
         : '自动仓';
-    const entryStatus = tool.locked ? `🔒 ${baseEntryTag}` : baseEntryTag;
+    const openPrefix = tool.isOpen ? '●实盘 ' : '';
+    const lockPrefix = tool.locked ? '🔒 ' : '';
+    const entryStatus = `${lockPrefix}${openPrefix}${baseEntryTag}`;
     const entryCells = [
       fmtPrice(m.entry),
       basePosStr,
@@ -5477,6 +5485,9 @@
       if (entryGapPct <= 0.35) {
         return { kind: 'entry', text: '近开', title: `现价距计划开仓价 ${fmtPrice(tool.entry)} 仅 ${entryGapPct.toFixed(2)}%` };
       }
+    }
+    if (tool.isOpen) {
+      return { kind: 'open', text: '持仓', title: `已开仓实盘监控中 (${isLong ? 'Long' : 'Short'} @ ${fmtPrice(tool.entry)})` };
     }
     return { kind: 'plan', text: '', title: `已保存风控计划 (${isLong ? 'Long' : 'Short'} @ ${fmtPrice(tool.entry)})` };
   }
@@ -6782,8 +6793,10 @@
     const lastCheckStr = stats?.lastCheckTs
       ? new Date(stats.lastCheckTs).toLocaleTimeString('zh-CN', { hour12: false })
       : '就绪';
+    const openCnt = Number(stats?.openPlanCount) || 0;
+    const openPart = openCnt > 0 ? ` · 持仓 ${openCnt} 单` : '';
     el.tgStatusBar.className = 'tg-footer-status ok';
-    el.tgStatusBar.textContent = `运行中 · 上次巡检 ${lastCheckStr} · 监控 ${state.pushList.length} 品种`;
+    el.tgStatusBar.textContent = `运行中 · 巡检 ${lastCheckStr}${openPart} · 监控 ${state.pushList.length} 品种`;
     el.tgStatusBar.title = `${el.tgStatusBar.textContent}${stats?.lastSignalText ? ` · 最近推送：${stats.lastSignalText}` : ''}`;
   }
 
@@ -6804,6 +6817,7 @@
           : '粘贴 7123456789:AAHxxx...（来自 @BotFather）';
       }
       if (el.tgChatIdInput) el.tgChatIdInput.value = cfg.chatId || '';
+      if (el.tgPlanAlertsToggle) el.tgPlanAlertsToggle.checked = cfg.planAlerts !== undefined ? Boolean(cfg.planAlerts) : true;
       if (el.tgPriceAlertsToggle) el.tgPriceAlertsToggle.checked = Boolean(cfg.priceAlerts);
       if (el.tgEmaCrossToggle) el.tgEmaCrossToggle.checked = Boolean(cfg.emaCross);
       if (el.tgPreAlertToggle) el.tgPreAlertToggle.checked = Boolean(cfg.includePreAlert);
@@ -6829,6 +6843,7 @@
       enabled: Boolean(el.tgEnabledToggle && el.tgEnabledToggle.checked),
       botToken: (el.tgTokenInput?.value || '').trim(),
       chatId: (el.tgChatIdInput?.value || '').trim(),
+      planAlerts: Boolean(el.tgPlanAlertsToggle ? el.tgPlanAlertsToggle.checked : true),
       priceAlerts: Boolean(el.tgPriceAlertsToggle && el.tgPriceAlertsToggle.checked),
       emaCross: Boolean(el.tgEmaCrossToggle && el.tgEmaCrossToggle.checked),
       emaTimeframes: tfs,
@@ -7202,6 +7217,16 @@
     if (el.railLongBtn) el.railLongBtn.classList.toggle('active', isLongActive);
     if (el.railShortBtn) el.railShortBtn.classList.toggle('active', isShortActive);
 
+    if (el.toolOpenPosBtn) {
+      const isOpen = Boolean(state.tool && state.tool.isOpen);
+      el.toolOpenPosBtn.classList.toggle('hidden', !hasTool);
+      el.toolOpenPosBtn.classList.toggle('is-open', isOpen);
+      const txtEl = el.toolOpenPosBtn.querySelector('.open-pos-txt');
+      if (txtEl) txtEl.textContent = isOpen ? '已开仓' : '模拟中';
+      el.toolOpenPosBtn.title = isOpen
+        ? '已标记为实盘持仓：VPS 正在 24h 监控 +2R/+3R/止盈止损并推送 Telegram（点击切回模拟，删除框自动停止）'
+        : '手机真实下单后点击点亮「已开仓」，开启 VPS 24h +2R/+3R 滚仓推送';
+    }
     if (el.toolLockBtn) {
       el.toolLockBtn.classList.toggle('hidden', !hasTool);
       el.toolLockBtn.classList.toggle('locked', locked);
@@ -7248,11 +7273,22 @@
   function openToolCtxMenu(x, y) {
     if (!el.toolCtxMenu || !state.tool) return;
     const locked = Boolean(state.tool.locked);
+    const isOpen = Boolean(state.tool.isOpen);
     const behind = state.toolLayer === 'behind';
     const curMode = state.tool.visMode || 'all';
     const iv = state.interval;
     const anc = state.tool.visAnchorLabel || iv;
 
+    if (el.ctxOpenPosLabel) {
+      el.ctxOpenPosLabel.textContent = isOpen ? '取消已开仓 (转为模拟，停止推送)' : '标记为已开仓 (开启 +2R/+3R 推送)';
+    }
+    if (el.ctxOpenPosBtn) {
+      const ico = el.ctxOpenPosBtn.querySelector('.ctx-ico');
+      if (ico) {
+        ico.textContent = isOpen ? '●' : '○';
+        ico.style.color = isOpen ? 'var(--green)' : 'var(--text-muted)';
+      }
+    }
     if (el.ctxFlipLabel) {
       el.ctxFlipLabel.textContent = state.tool.side === 'long' ? '反转为空单 (Long → Short)' : '反转为多单 (Short → Long)';
     }
@@ -7483,6 +7519,33 @@
       only: `仅在当前 ${state.interval} 周期显示`,
     };
     showToast(`👁 显示规则：${labelMap[mode] || labelMap.all}`);
+  }
+
+  function toggleToolOpenPos() {
+    if (!state.tool) {
+      showToast('当前还没有放置风控框');
+      return;
+    }
+    state.tool.isOpen = !state.tool.isOpen;
+    saveCurrentSymbolProfile(true);
+    // Push immediately to VPS so 24/7 +2R/+3R monitor starts/stops within 1s
+    const key = getProfileKey();
+    if (symbolProfiles[key] && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
+      fetch('/api/profiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profiles: { [key]: symbolProfiles[key] } }),
+      }).catch(() => {});
+    }
+    updateToolControlStates();
+    updatePanelUI();
+    renderWatchlistPanel();
+    render();
+    showToast(
+      state.tool.isOpen
+        ? '● 已标记为「已开仓」：VPS 将 24h 监控 +2R / +3R / 止盈止损并推送 Telegram'
+        : '已切回「模拟中」：已停止该品种的滚仓 Telegram 推送'
+    );
   }
 
   function toggleToolLock() {
@@ -8433,6 +8496,15 @@
         closeToolCtxMenu();
         setToolVisibilityMode(btn.dataset.vis || 'all');
       });
+    });
+  }
+  if (el.toolOpenPosBtn) {
+    el.toolOpenPosBtn.addEventListener('click', toggleToolOpenPos);
+  }
+  if (el.ctxOpenPosBtn) {
+    el.ctxOpenPosBtn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      toggleToolOpenPos();
     });
   }
   if (el.ctxLockBtn) {

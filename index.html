@@ -444,6 +444,10 @@
 
           <!-- TradingView / OpenMarket-Style Right-Click Context Menu for Position Tool -->
           <div class="tool-ctx-menu hidden" id="toolCtxMenu" role="menu">
+            <button type="button" class="tool-ctx-item" id="ctxOpenPosBtn">
+              <span class="ctx-ico">●</span>
+              <span class="ctx-label" id="ctxOpenPosLabel">标记为已开仓 (开启 +2R/+3R 推送)</span>
+            </button>
             <button type="button" class="tool-ctx-item" id="ctxSnapEntryBtn">
               <span class="ctx-ico">🎯</span>
               <span class="ctx-label">开仓价对齐现价</span>
@@ -505,6 +509,10 @@
               <span class="ind-dot"></span>
               <span>盘前盘后</span>
             </label>
+            <button class="ghost-btn bar-open-pos-btn hidden" id="toolOpenPosBtn" title="手机真实下单后点亮「已开仓」，VPS 将 24h 自动监控 +2R/+3R/TP/SL 并推送 Telegram（删除框即停止）">
+              <span class="open-pos-dot"></span>
+              <span class="open-pos-txt">模拟中</span>
+            </button>
             <button class="ghost-btn bar-icon-btn tool-lock-btn hidden" id="toolLockBtn" title="锁定 / 解锁风控框位置，防误触拖动 (快捷键 L)" aria-label="锁定风控框">
               <svg class="lock-open-svg" viewBox="0 0 20 20" width="14" height="14" fill="none">
                 <rect x="4.5" y="9" width="11" height="8" rx="1.8" stroke="currentColor" stroke-width="1.5"/>
@@ -1068,6 +1076,17 @@
             </div>
 
             <div class="tg-rule-list">
+              <div class="tg-rule-item">
+                <div class="tg-rule-copy">
+                  <span>已开仓滚仓监控（+2R / +3R / 止盈止损）</span>
+                  <small>仅监控点亮「● 已开仓」的风控框 · 删除框即自动停止</small>
+                </div>
+                <label class="ui-switch sm">
+                  <input type="checkbox" id="tgPlanAlertsToggle" checked />
+                  <span class="ui-switch-track"></span>
+                </label>
+              </div>
+
               <div class="tg-rule-item">
                 <div class="tg-rule-copy">
                   <span>价格预警触发</span>

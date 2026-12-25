@@ -2140,6 +2140,18 @@ body[data-theme="light"] .wl-mkt-tag.us {
   flex-shrink: 0;
 }
 
+.wl-sig-badge.sig-open {
+  background: rgba(14, 203, 129, 0.14);
+  color: var(--green);
+  border: 1px solid rgba(14, 203, 129, 0.36);
+}
+
+body[data-theme="light"] .wl-sig-badge.sig-open {
+  background: rgba(5, 150, 105, 0.10);
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.32);
+}
+
 .wl-sig-badge.sig-r3 {
   background: rgba(14, 203, 129, 0.22);
   color: #34d399;
@@ -2170,7 +2182,19 @@ body[data-theme="light"] .wl-mkt-tag.us {
   border: 1px solid rgba(239, 68, 68, 0.5);
 }
 
-body[data-theme="light"] .wl-sig-badge.sig-r3 {
+body[data-theme="light"] .wl-sig-badge.sig-open {
+  background: rgba(14, 203, 129, 0.14);
+  color: var(--green);
+  border: 1px solid rgba(14, 203, 129, 0.36);
+}
+
+body[data-theme="light"] .wl-sig-badge.sig-open {
+  background: rgba(5, 150, 105, 0.10);
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.32);
+}
+
+.wl-sig-badge.sig-r3 {
   background: rgba(5, 150, 105, 0.14);
   color: #047857;
   border-color: rgba(5, 150, 105, 0.38);
@@ -4147,6 +4171,51 @@ body[data-theme="light"] .fav-wl-btn:hover {
   font-size: 11px;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.bar-open-pos-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.14s ease;
+}
+
+.bar-open-pos-btn.hidden {
+  display: none;
+}
+
+.open-pos-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+  transition: background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.bar-open-pos-btn.is-open {
+  background: rgba(14, 203, 129, 0.16);
+  border-color: rgba(14, 203, 129, 0.55);
+  color: var(--green);
+}
+
+.bar-open-pos-btn.is-open .open-pos-dot {
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+
+body[data-theme="light"] .bar-open-pos-btn.is-open {
+  background: rgba(5, 150, 105, 0.12);
+  border-color: rgba(5, 150, 105, 0.45);
+  color: #047857;
 }
 
 .bar-icon-btn {
