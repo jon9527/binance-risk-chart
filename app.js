@@ -10533,34 +10533,18 @@
   // Wire Simulator UI Controls
   if (el.simOverlayToggle) {
     el.simOverlayToggle.addEventListener('change', () => {
-      state.sim._userToggledOverlay = true;
       state.sim.showOverlay = Boolean(el.simOverlayToggle.checked);
       if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !state.sim.showOverlay);
       if (state.sim.showOverlay) {
-        ensureDailySimLoaded(false);
-        if (window.BinanceIntervalMs(state.interval) > 4 * 3600_000) {
-          showToast('已开启模拟叠加 · 点击「居中」或切到 15m/1h 可查看日内云图');
+        if (!state.sim.result || state.sim.rawKey !== `${state.market}:${state.symbol}`) {
+          state.sim.pendingFocus = true;
+          ensureDailySimLoaded(false);
         } else {
-          if (state.autoScaleY) computeAutoScaleY(false);
-          showToast('已叠加日内历史相似路径云图');
+          focusSimView(true);
         }
       } else {
         if (state.autoScaleY) computeAutoScaleY(false);
-      }
-      render();
-    });
-  }
-
-  if (el.simFocusBtn) {
-    el.simFocusBtn.addEventListener('click', () => {
-      state.sim.showOverlay = true;
-      if (el.simOverlayToggle) el.simOverlayToggle.checked = true;
-      if (el.railSimDot) el.railSimDot.classList.remove('hidden');
-      if (!state.sim.result) {
-        state.sim.pendingFocus = true;
-        ensureDailySimLoaded(false);
-      } else {
-        focusSimView(true);
+        render();
       }
     });
   }
@@ -10639,28 +10623,6 @@
         if (state.autoScaleY) computeAutoScaleY(false);
         render();
       }
-    });
-  }
-
-  if (el.simPanel) {
-    el.simPanel.addEventListener('click', (e) => {
-      const btn = e.target.closest('button[data-sim-line]');
-      if (!btn || !state.sim.result) return;
-      const key = btn.dataset.simLine;
-      const map = {
-        hi80: [state.sim.result.targets.hi80Price, '80% 保守高点'],
-        hi50: [state.sim.result.targets.hi50Price, '50% 中位高点'],
-        hi20: [state.sim.result.targets.hi20Price, '20% 乐观高点'],
-        lo80: [state.sim.result.targets.lo80Price, '80% 浅回踩低点'],
-        lo50: [state.sim.result.targets.lo50Price, '50% 中位低点'],
-        lo20: [state.sim.result.targets.lo20Price, '20% 极端低点'],
-      };
-      const target = map[key];
-      if (!target || !Number.isFinite(target[0])) return;
-      state.hlines.push({ id: Date.now() + Math.random(), price: target[0] });
-      saveCurrentSymbolProfile(false);
-      render();
-      showToast(`已在图上标记 ${target[1]}：${fmtPrice(target[0])}（右键价位线可删除）`);
     });
   }
 

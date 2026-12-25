@@ -2244,11 +2244,11 @@ body[data-theme="light"] .sim-target-subhead.down { color: #e11d48; }
 
 .sim-target-row {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr) 50px 30px;
+  grid-template-columns: 64px minmax(0, 1fr) 62px;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   height: 21px;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 5px;
   font-variant-numeric: tabular-nums;
 }
@@ -2284,25 +2284,6 @@ body[data-theme="light"] .sim-target-subhead.down { color: #e11d48; }
 .sim-t-pct.down { color: #fb7185; }
 body[data-theme="light"] .sim-t-pct.up { color: #059669; }
 body[data-theme="light"] .sim-t-pct.down { color: #e11d48; }
-
-.sim-line-btn {
-  height: 19px;
-  padding: 0 4px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: var(--bg-input);
-  color: var(--text-secondary);
-  font-size: 9.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.12s ease;
-}
-
-.sim-line-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
 
 .sim-timing-row {
   display: flex;
