@@ -325,6 +325,23 @@
     return c0.time + frac * (c1.time - c0.time);
   }
 
+  function barIdxToAxisTimeMs(idx) {
+    const n = state.candles.length;
+    if (!n) return null;
+    if (idx >= 0 && idx < n) return state.candles[idx].time;
+    if (state.market === 'us' && state.interval === '1d' && idx >= n) {
+      let curMs = state.candles[n - 1].time;
+      let rem = Math.round(idx - (n - 1));
+      while (rem > 0) {
+        curMs += 86_400_000;
+        const wd = new Date(curMs).getUTCDay();
+        if (wd !== 0 && wd !== 6) rem--;
+      }
+      return curMs;
+    }
+    return idxToTimeMs(idx);
+  }
+
   function timeMsToIdx(tMs) {
     const n = state.candles.length;
     if (!n) return 0;
@@ -2997,10 +3014,13 @@
       }
 
       const barIdx = Math.round(xToIdx(state.mouseX, plotW));
-      const c = state.candles[barIdx];
-      if (c) {
-        const dt = new Date(c.time);
-        const tStr = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      const tMs = state.candles.length ? barIdxToAxisTimeMs(barIdx) : null;
+      if (tMs !== null) {
+        const dt = new Date(tMs);
+        const tStr =
+          state.interval === '1d' || state.interval === '3d' || state.interval === '1w' || state.interval === '1M'
+            ? `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+            : `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
         ctx.font = '600 10.5px "SF Mono", Menlo, monospace';
         const tw = ctx.measureText(tStr).width + 14;
         const tx = Math.max(2, Math.min(plotW - tw - 2, state.mouseX - tw / 2));
@@ -3558,7 +3578,7 @@
       ctx.fillText(fmtPrice(p), plotW + 6, y);
     }
 
-    // Vertical time ticks (span full chart + sub-panes cleanly)
+    // Vertical time ticks (span full chart + future right margin + sub-panes cleanly)
     const stepBars = Math.max(4, Math.round(115 / state.barSpacing));
     const visibleBars = Math.ceil(plotW / state.barSpacing) + 2;
     const rightIdx = Math.floor(state.scrollRightIdx);
@@ -3567,26 +3587,28 @@
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    for (let i = firstBar; i <= Math.min(state.candles.length - 1, rightIdx); i += stepBars) {
-      const c = state.candles[i];
-      if (!c) continue;
-      const x = Math.round(idxToX(i, plotW)) + 0.5;
-      if (x < 24 || x > plotW - 24) continue;
-      if (state.showGrid) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, totalPlotH);
-        ctx.stroke();
-      }
+    if (state.candles.length) {
+      for (let i = firstBar; i <= rightIdx; i += stepBars) {
+        const tMs = barIdxToAxisTimeMs(i);
+        if (tMs === null) continue;
+        const x = Math.round(idxToX(i, plotW)) + 0.5;
+        if (x < 24 || x > plotW - 24) continue;
+        if (state.showGrid) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, totalPlotH);
+          ctx.stroke();
+        }
 
-      const dt = new Date(c.time);
-      const label =
-        state.interval === '1M'
-          ? `${dt.getFullYear()}/${String(dt.getMonth() + 1).padStart(2, '0')}`
-          : state.interval === '1d' || state.interval === '3d' || state.interval === '1w'
-            ? `${dt.getFullYear()}/${dt.getMonth() + 1}/${dt.getDate()}`
-            : `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-      ctx.fillText(label, x, totalPlotH + 7);
+        const dt = new Date(tMs);
+        const label =
+          state.interval === '1M'
+            ? `${dt.getFullYear()}/${String(dt.getMonth() + 1).padStart(2, '0')}`
+            : state.interval === '1d' || state.interval === '3d' || state.interval === '1w'
+              ? `${dt.getFullYear()}/${dt.getMonth() + 1}/${dt.getDate()}`
+              : `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+        ctx.fillText(label, x, totalPlotH + 7);
+      }
     }
 
     ctx.strokeStyle = pal.axisLine;
@@ -10703,12 +10725,24 @@
       ctx.fillText(text, px + pw / 2, py + ph / 2 + 0.5);
     };
 
+    const fmtCloseTag = () => {
+      const endMs = r.useBarIndex
+        ? barIdxToAxisTimeMs(Math.round(indices[r.slotsPerDay]))
+        : (r.todayOpenTs + r.slotsPerDay * r.slotMs);
+      if (!endMs) return r.meta.closeTag;
+      const dt = new Date(endMs);
+      if (r.horizon === '4h' || r.horizon === 'day') {
+        return `${r.meta.closeTag} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      }
+      return `${r.meta.closeTag} ${dt.getMonth() + 1}/${dt.getDate()}`;
+    };
+
     drawSessionPill(xOpen, r.meta.openTag, isLight ? '#059669' : '#10b981', '#ffffff');
     if (Math.abs(xCut - xOpen) > 36 && Math.abs(xClose - xCut) > 36) {
       drawSessionPill(xCut, formatSimCutPill(r), isLight ? '#0284c7' : '#06b6d4', '#ffffff');
     }
     if (Math.abs(xClose - xOpen) > 48) {
-      drawSessionPill(xClose, r.meta.closeTag, isLight ? '#e11d48' : '#ea580c', '#ffffff');
+      drawSessionPill(xClose, fmtCloseTag(), isLight ? '#e11d48' : '#ea580c', '#ffffff');
     }
 
     ctx.restore();
