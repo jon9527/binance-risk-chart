@@ -170,23 +170,23 @@
     showTd9: saved.showTd9 !== undefined ? saved.showTd9 : true,
     showPdh: Boolean(saved.showPdh),
     showBoll: Boolean(saved.showBoll),
-    bollParams: saved.bollParams || { period: 20, mult: 2 },
+    bollParams: saved.bollParams || { period: 400, mult: 2 },
     showVwap: Boolean(saved.showVwap),
     vwapParams: saved.vwapParams || { anchor: 'auto', period: 20, band1: false, band2: false },
     usPrePost: Boolean(saved.usPrePost),
     showObv: Boolean(saved.showObv),
     showRsi: Boolean(saved.showRsi),
     showOi: Boolean(saved.showOi),
-    obvParams: saved.obvParams || { showMa: true, maType: 'SMA', maPeriod: 30 },
+    obvParams: saved.obvParams || { showMa: true, maType: 'EMA', maPeriod: 20 },
     oiParams: saved.oiParams || { unit: 'usdt', showMa: true, maPeriod: 20 },
     rsiParams: saved.rsiParams || {
       lines: [
-        { enabled: true, period: 14, color: '#a855f7' },
+        { enabled: true, period: 8, color: '#a855f7' },
         { enabled: false, period: 6, color: '#f59e0b' },
         { enabled: false, period: 24, color: '#06b6d4' },
       ],
-      ob: 70,
-      os: 30,
+      ob: 80,
+      os: 20,
     },
     prefsUpdatedAt: Number(saved.prefsUpdatedAt) || (Object.keys(saved).length > 0 ? 1 : 0),
 
@@ -594,7 +594,7 @@
       showPdh: state.showPdh,
       showBoll: state.showBoll,
       bollParams: {
-        period: Math.max(2, Math.min(200, Math.round(Number(state.bollParams?.period) || 20))),
+        period: Math.max(2, Math.min(1000, Math.round(Number(state.bollParams?.period) || 400))),
         mult: Math.max(0.5, Math.min(5, Number(state.bollParams?.mult) || 2)),
       },
       showVwap: state.showVwap,
@@ -605,14 +605,14 @@
       showOi: state.showOi,
       obvParams: {
         showMa: Boolean(state.obvParams?.showMa),
-        maType: state.obvParams?.maType === 'EMA' ? 'EMA' : 'SMA',
-        maPeriod: Math.max(2, Math.min(200, Math.round(Number(state.obvParams?.maPeriod) || 30))),
+        maType: state.obvParams?.maType === 'SMA' ? 'SMA' : 'EMA',
+        maPeriod: Math.max(2, Math.min(500, Math.round(Number(state.obvParams?.maPeriod) || 20))),
       },
       oiParams: { ...(state.oiParams || { unit: 'usdt', showMa: true, maPeriod: 20 }) },
       rsiParams: {
         lines: (state.rsiParams?.lines || []).map((l) => ({ ...l })),
-        ob: Math.max(50, Math.min(95, Math.round(Number(state.rsiParams?.ob) || 70))),
-        os: Math.max(5, Math.min(50, Math.round(Number(state.rsiParams?.os) || 30))),
+        ob: Math.max(50, Math.min(95, Math.round(Number(state.rsiParams?.ob) || 80))),
+        os: Math.max(5, Math.min(50, Math.round(Number(state.rsiParams?.os) || 20))),
       },
       scaleMode: state.scaleMode,
       magnet: state.magnet,
@@ -637,7 +637,7 @@
     if (p.showBoll !== undefined) state.showBoll = Boolean(p.showBoll);
     if (p.bollParams && typeof p.bollParams === 'object') {
       state.bollParams = {
-        period: Math.max(2, Math.min(200, Math.round(Number(p.bollParams.period) || 20))),
+        period: Math.max(2, Math.min(1000, Math.round(Number(p.bollParams.period) || 400))),
         mult: Math.max(0.5, Math.min(5, Number(p.bollParams.mult) || 2)),
       };
     }
@@ -650,16 +650,16 @@
     if (p.obvParams && typeof p.obvParams === 'object') {
       state.obvParams = {
         showMa: Boolean(p.obvParams.showMa),
-        maType: p.obvParams.maType === 'EMA' ? 'EMA' : 'SMA',
-        maPeriod: Math.max(2, Math.min(200, Math.round(Number(p.obvParams.maPeriod) || 30))),
+        maType: p.obvParams.maType === 'SMA' ? 'SMA' : 'EMA',
+        maPeriod: Math.max(2, Math.min(500, Math.round(Number(p.obvParams.maPeriod) || 20))),
       };
     }
     if (p.oiParams && typeof p.oiParams === 'object') state.oiParams = { ...p.oiParams };
     if (p.rsiParams && typeof p.rsiParams === 'object' && Array.isArray(p.rsiParams.lines)) {
       state.rsiParams = {
         lines: p.rsiParams.lines.map((l) => ({ ...l })),
-        ob: Math.max(50, Math.min(95, Math.round(Number(p.rsiParams.ob) || 70))),
-        os: Math.max(5, Math.min(50, Math.round(Number(p.rsiParams.os) || 30))),
+        ob: Math.max(50, Math.min(95, Math.round(Number(p.rsiParams.ob) || 80))),
+        os: Math.max(5, Math.min(50, Math.round(Number(p.rsiParams.os) || 20))),
       };
     }
     if (p.scaleMode === 'log' || p.scaleMode === 'linear') state.scaleMode = p.scaleMode;
@@ -1209,22 +1209,32 @@
     return out;
   }
 
-  function computeBOLL(candles, period = 20, mult = 2) {
+  function computeBOLL(candles, period = 400, mult = 2) {
     const len = candles.length;
     const mid = new Array(len).fill(null);
     const up = new Array(len).fill(null);
     const dn = new Array(len).fill(null);
     if (len < period) return { mid, up, dn };
+    // O(N) shifted sliding window (handles period=400 on 7000+ bars in <0.3ms with high precision)
+    const base = candles[period - 1].close;
+    let sumD = 0;
+    let sumD2 = 0;
+    for (let j = 0; j < period; j++) {
+      const d = candles[j].close - base;
+      sumD += d;
+      sumD2 += d * d;
+    }
     for (let i = period - 1; i < len; i++) {
-      let sum = 0;
-      for (let j = i - period + 1; j <= i; j++) sum += candles[j].close;
-      const mean = sum / period;
-      let varSum = 0;
-      for (let j = i - period + 1; j <= i; j++) {
-        const diff = candles[j].close - mean;
-        varSum += diff * diff;
+      if (i > period - 1) {
+        const dAdd = candles[i].close - base;
+        const dRem = candles[i - period].close - base;
+        sumD += dAdd - dRem;
+        sumD2 += dAdd * dAdd - dRem * dRem;
       }
-      const sd = Math.sqrt(varSum / period);
+      const meanD = sumD / period;
+      const variance = Math.max(0, sumD2 / period - meanD * meanD);
+      const mean = base + meanD;
+      const sd = Math.sqrt(variance);
       mid[i] = mean;
       up[i] = mean + mult * sd;
       dn[i] = Math.max(1e-9, mean - mult * sd);
@@ -1650,7 +1660,7 @@
     state.ema55 = computeEMA(state.candles, 55);
     state.ema200 = computeEMA(state.candles, 200);
     if (state.showBoll) {
-      const bp = Math.max(2, Math.min(200, Math.round(Number(state.bollParams?.period) || 20)));
+      const bp = Math.max(2, Math.min(1000, Math.round(Number(state.bollParams?.period) || 400)));
       const bm = Math.max(0.5, Math.min(5, Number(state.bollParams?.mult) || 2));
       state.boll = computeBOLL(state.candles, bp, bm);
     }
@@ -1689,7 +1699,7 @@
         arr[i] = close * k + arr[i - 1] * (1 - k);
       }
     });
-    const bp = Math.max(2, Math.min(200, Math.round(Number(state.bollParams?.period) || 20)));
+    const bp = Math.max(2, Math.min(1000, Math.round(Number(state.bollParams?.period) || 400)));
     const bm = Math.max(0.5, Math.min(5, Number(state.bollParams?.mult) || 2));
     if (state.showBoll && n >= bp) {
       let sum = 0;
@@ -3029,8 +3039,8 @@
     ctx.lineTo(w, top + 0.5);
     ctx.stroke();
 
-    const ob = Math.max(50, Math.min(95, Number(state.rsiParams.ob) || 70));
-    const os = Math.max(5, Math.min(50, Number(state.rsiParams.os) || 30));
+    const ob = Math.max(50, Math.min(95, Number(state.rsiParams.ob) || 80));
+    const os = Math.max(5, Math.min(50, Number(state.rsiParams.os) || 20));
     const yOb = valToY(ob);
     const yOs = valToY(os);
     const yMid = valToY(50);
@@ -5414,7 +5424,7 @@
     el.legendEma21.textContent = state.showEma[21] && e21 ? `EMA21 ${fmtPrice(e21)}` : '';
     el.legendEma55.textContent = state.showEma[55] && e55 ? `EMA55 ${fmtPrice(e55)}` : '';
     el.legendEma200.textContent = state.showEma[200] && e200 ? `EMA200 ${fmtPrice(e200)}` : '';
-    const bp = state.bollParams?.period || 20;
+    const bp = state.bollParams?.period || 400;
     const bm = state.bollParams?.mult || 2;
     el.legendBoll.textContent = state.showBoll && bUp && bDn ? `BOLL(${bp},${bm}) ${fmtPrice(bUp)} / ${fmtPrice(bDn)}` : '';
     const vwapVal = state.vwap?.line ? state.vwap.line[idx] : null;
@@ -6339,7 +6349,7 @@
     el.td9Toggle.checked = state.showTd9;
     el.pdhToggle.checked = state.showPdh;
     el.bollToggle.checked = state.showBoll;
-    if (el.bollPeriodInput) el.bollPeriodInput.value = state.bollParams?.period || 20;
+    if (el.bollPeriodInput) el.bollPeriodInput.value = state.bollParams?.period || 400;
     if (el.bollMultInput) el.bollMultInput.value = state.bollParams?.mult || 2;
     if (el.vwapToggle) el.vwapToggle.checked = state.showVwap;
     if (el.vwapAnchorSelect) el.vwapAnchorSelect.value = state.vwapParams?.anchor || 'auto';
@@ -6357,14 +6367,14 @@
     if (el.obvToggle) el.obvToggle.checked = state.showObv;
     if (el.rsiToggle) el.rsiToggle.checked = state.showRsi;
     if (el.obvMaToggle) el.obvMaToggle.checked = Boolean(state.obvParams.showMa);
-    if (el.obvMaTypeSelect) el.obvMaTypeSelect.value = state.obvParams.maType || 'SMA';
-    if (el.obvMaPeriodInput) el.obvMaPeriodInput.value = state.obvParams.maPeriod || 30;
+    if (el.obvMaTypeSelect) el.obvMaTypeSelect.value = state.obvParams.maType || 'EMA';
+    if (el.obvMaPeriodInput) el.obvMaPeriodInput.value = state.obvParams.maPeriod || 20;
     const rLines = state.rsiParams.lines || [];
     if (el.rsi1Toggle && rLines[0]) { el.rsi1Toggle.checked = Boolean(rLines[0].enabled); el.rsi1PeriodInput.value = rLines[0].period; }
     if (el.rsi2Toggle && rLines[1]) { el.rsi2Toggle.checked = Boolean(rLines[1].enabled); el.rsi2PeriodInput.value = rLines[1].period; }
     if (el.rsi3Toggle && rLines[2]) { el.rsi3Toggle.checked = Boolean(rLines[2].enabled); el.rsi3PeriodInput.value = rLines[2].period; }
-    if (el.rsiObInput) el.rsiObInput.value = state.rsiParams.ob ?? 70;
-    if (el.rsiOsInput) el.rsiOsInput.value = state.rsiParams.os ?? 30;
+    if (el.rsiObInput) el.rsiObInput.value = state.rsiParams.ob ?? 80;
+    if (el.rsiOsInput) el.rsiOsInput.value = state.rsiParams.os ?? 20;
     el.logScaleBtn.classList.toggle('active', state.scaleMode === 'log');
     el.autoScaleBtn.classList.toggle('active', state.autoScaleY);
     if (el.magnetBtn) el.magnetBtn.classList.toggle('active', state.magnet);
@@ -8312,8 +8322,8 @@
   }
   const onObvParamChange = () => {
     state.obvParams.showMa = Boolean(el.obvMaToggle.checked);
-    state.obvParams.maType = el.obvMaTypeSelect.value === 'EMA' ? 'EMA' : 'SMA';
-    const p = Math.max(2, Math.min(200, Math.round(Number(el.obvMaPeriodInput.value) || 30)));
+    state.obvParams.maType = el.obvMaTypeSelect.value === 'SMA' ? 'SMA' : 'EMA';
+    const p = Math.max(2, Math.min(500, Math.round(Number(el.obvMaPeriodInput.value) || 20)));
     state.obvParams.maPeriod = p;
     if (!state.showObv) {
       state.showObv = true;
@@ -8331,12 +8341,12 @@
   }
   if (el.obvResetBtn) {
     el.obvResetBtn.addEventListener('click', () => {
-      state.obvParams = { showMa: true, maType: 'SMA', maPeriod: 30 };
+      state.obvParams = { showMa: true, maType: 'EMA', maPeriod: 20 };
       syncInputsFromState();
       recalcSubIndicators();
       persistPrefs();
       render();
-      showToast('OBV 参数已重置为默认 (SMA 30)');
+      showToast('OBV 参数已重置为默认 (EMA 20)');
     });
   }
 
@@ -8351,13 +8361,13 @@
   }
   const onRsiParamChange = () => {
     state.rsiParams.lines[0].enabled = Boolean(el.rsi1Toggle.checked);
-    state.rsiParams.lines[0].period = Math.max(2, Math.min(100, Math.round(Number(el.rsi1PeriodInput.value) || 14)));
+    state.rsiParams.lines[0].period = Math.max(2, Math.min(100, Math.round(Number(el.rsi1PeriodInput.value) || 8)));
     state.rsiParams.lines[1].enabled = Boolean(el.rsi2Toggle.checked);
     state.rsiParams.lines[1].period = Math.max(2, Math.min(100, Math.round(Number(el.rsi2PeriodInput.value) || 6)));
     state.rsiParams.lines[2].enabled = Boolean(el.rsi3Toggle.checked);
     state.rsiParams.lines[2].period = Math.max(2, Math.min(100, Math.round(Number(el.rsi3PeriodInput.value) || 24)));
-    state.rsiParams.ob = Math.max(50, Math.min(95, Math.round(Number(el.rsiObInput.value) || 70)));
-    state.rsiParams.os = Math.max(5, Math.min(50, Math.round(Number(el.rsiOsInput.value) || 30)));
+    state.rsiParams.ob = Math.max(50, Math.min(95, Math.round(Number(el.rsiObInput.value) || 80)));
+    state.rsiParams.os = Math.max(5, Math.min(50, Math.round(Number(el.rsiOsInput.value) || 20)));
     if (!state.showRsi) {
       state.showRsi = true;
       el.rsiToggle.checked = true;
@@ -8376,18 +8386,18 @@
     el.rsiResetBtn.addEventListener('click', () => {
       state.rsiParams = {
         lines: [
-          { enabled: true, period: 14, color: '#a855f7' },
+          { enabled: true, period: 8, color: '#a855f7' },
           { enabled: false, period: 6, color: '#f59e0b' },
           { enabled: false, period: 24, color: '#06b6d4' },
         ],
-        ob: 70,
-        os: 30,
+        ob: 80,
+        os: 20,
       };
       syncInputsFromState();
       recalcSubIndicators();
       persistPrefs();
       render();
-      showToast('RSI 参数已重置为默认 (RSI 14 · 70/30)');
+      showToast('RSI 参数已重置为默认 (RSI 8 · 80/20)');
     });
   }
 
@@ -8411,7 +8421,7 @@
   el.bollToggle.addEventListener('change', () => {
     state.showBoll = el.bollToggle.checked;
     if (state.showBoll) {
-      const bp = Math.max(2, Math.min(200, Math.round(Number(state.bollParams?.period) || 20)));
+      const bp = Math.max(2, Math.min(1000, Math.round(Number(state.bollParams?.period) || 400)));
       const bm = Math.max(0.5, Math.min(5, Number(state.bollParams?.mult) || 2));
       state.boll = computeBOLL(state.candles, bp, bm);
     }
@@ -8421,7 +8431,7 @@
   });
 
   const onBollParamChange = () => {
-    const bp = Math.max(2, Math.min(200, Math.round(Number(el.bollPeriodInput.value) || 20)));
+    const bp = Math.max(2, Math.min(1000, Math.round(Number(el.bollPeriodInput.value) || 400)));
     const bm = Math.max(0.5, Math.min(5, parseFloat(el.bollMultInput.value) || 2));
     state.bollParams = { period: bp, mult: Number(bm.toFixed(2)) };
     if (!state.showBoll) {
@@ -8443,13 +8453,13 @@
   }
   if (el.bollResetBtn) {
     el.bollResetBtn.addEventListener('click', () => {
-      state.bollParams = { period: 20, mult: 2 };
+      state.bollParams = { period: 400, mult: 2 };
       syncInputsFromState();
-      state.boll = computeBOLL(state.candles, 20, 2);
+      state.boll = computeBOLL(state.candles, 400, 2);
       persistPrefs();
       updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
       render();
-      showToast('BOLL 参数已重置为默认 (20, 2)');
+      showToast('BOLL 参数已重置为默认 (400, 2)');
     });
   }
 

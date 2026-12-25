@@ -111,7 +111,7 @@
               <div class="param-grid-2">
                 <label class="param-field">
                   <span>周期 (N)</span>
-                  <input type="number" id="bollPeriodInput" value="20" min="2" max="200" step="1" />
+                  <input type="number" id="bollPeriodInput" value="400" min="2" max="1000" step="1" />
                 </label>
                 <label class="param-field">
                   <span>标准差倍数 (K)</span>
@@ -185,12 +185,12 @@
                   <span>均线类型</span>
                   <select id="obvMaTypeSelect">
                     <option value="SMA">SMA</option>
-                    <option value="EMA">EMA</option>
+                    <option value="EMA" selected>EMA</option>
                   </select>
                 </label>
                 <label class="param-field">
                   <span>均线周期</span>
-                  <input type="number" id="obvMaPeriodInput" value="30" min="2" max="200" step="1" />
+                  <input type="number" id="obvMaPeriodInput" value="20" min="2" max="500" step="1" />
                 </label>
               </div>
             </div>
@@ -218,7 +218,7 @@
                     <span class="dot-sm" style="background:#a855f7"></span>
                     <span>RSI 1</span>
                   </label>
-                  <input class="param-num-sm" type="number" id="rsi1PeriodInput" value="14" min="2" max="100" step="1" />
+                  <input class="param-num-sm" type="number" id="rsi1PeriodInput" value="8" min="2" max="100" step="1" />
                 </div>
                 <div class="param-rsi-row">
                   <label class="param-check-row">
@@ -241,11 +241,11 @@
               <div class="param-grid-2">
                 <label class="param-field">
                   <span>超买线 (OB)</span>
-                  <input type="number" id="rsiObInput" value="70" min="50" max="95" step="1" />
+                  <input type="number" id="rsiObInput" value="80" min="50" max="95" step="1" />
                 </label>
                 <label class="param-field">
                   <span>超卖线 (OS)</span>
-                  <input type="number" id="rsiOsInput" value="30" min="5" max="50" step="1" />
+                  <input type="number" id="rsiOsInput" value="20" min="5" max="50" step="1" />
                 </label>
               </div>
             </div>
