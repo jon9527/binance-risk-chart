@@ -166,7 +166,7 @@
       55: saved.ema55 !== undefined ? saved.ema55 : true,
       200: saved.ema200 !== undefined ? saved.ema200 : true,
     },
-    showMacroSignals: true,
+    showMacroSignals: saved.showMacroSignals !== undefined ? Boolean(saved.showMacroSignals) : true,
     showTd9: saved.showTd9 !== undefined ? saved.showTd9 : true,
     showPdh: Boolean(saved.showPdh),
     showBoll: Boolean(saved.showBoll),
@@ -188,6 +188,7 @@
       ob: 70,
       os: 30,
     },
+    prefsUpdatedAt: Number(saved.prefsUpdatedAt) || (Object.keys(saved).length > 0 ? 1 : 0),
 
     // Viewport & Scaling (Linear + Log transformed space)
     barSpacing: 10.5,
@@ -579,6 +580,94 @@
     }
   }
 
+  function buildGlobalPrefsPayload() {
+    return {
+      updatedAt: state.prefsUpdatedAt || Date.now(),
+      candleStyleV3: state.candleStyle,
+      chartTheme: state.chartTheme,
+      showGrid: state.showGrid,
+      ema21: state.showEma[21],
+      ema55: state.showEma[55],
+      ema200: state.showEma[200],
+      showMacroSignals: state.showMacroSignals,
+      showTd9: state.showTd9,
+      showPdh: state.showPdh,
+      showBoll: state.showBoll,
+      bollParams: {
+        period: Math.max(2, Math.min(200, Math.round(Number(state.bollParams?.period) || 20))),
+        mult: Math.max(0.5, Math.min(5, Number(state.bollParams?.mult) || 2)),
+      },
+      showVwap: state.showVwap,
+      vwapParams: { ...(state.vwapParams || { anchor: 'auto', period: 20, band1: false, band2: false }) },
+      usPrePost: state.usPrePost,
+      showObv: state.showObv,
+      showRsi: state.showRsi,
+      showOi: state.showOi,
+      obvParams: {
+        showMa: Boolean(state.obvParams?.showMa),
+        maType: state.obvParams?.maType === 'EMA' ? 'EMA' : 'SMA',
+        maPeriod: Math.max(2, Math.min(200, Math.round(Number(state.obvParams?.maPeriod) || 30))),
+      },
+      oiParams: { ...(state.oiParams || { unit: 'usdt', showMa: true, maPeriod: 20 }) },
+      rsiParams: {
+        lines: (state.rsiParams?.lines || []).map((l) => ({ ...l })),
+        ob: Math.max(50, Math.min(95, Math.round(Number(state.rsiParams?.ob) || 70))),
+        os: Math.max(5, Math.min(50, Math.round(Number(state.rsiParams?.os) || 30))),
+      },
+      scaleMode: state.scaleMode,
+      magnet: state.magnet,
+      toolLayer: state.toolLayer,
+    };
+  }
+
+  function applyGlobalPrefs(p) {
+    if (!p || typeof p !== 'object') return;
+    if (p.chartTheme === 'light' || p.chartTheme === 'dark') {
+      state.chartTheme = p.chartTheme;
+      document.body.dataset.theme = state.chartTheme;
+    }
+    if (p.showGrid !== undefined) state.showGrid = Boolean(p.showGrid);
+    if (p.candleStyleV3) state.candleStyle = p.candleStyleV3;
+    if (p.ema21 !== undefined) state.showEma[21] = Boolean(p.ema21);
+    if (p.ema55 !== undefined) state.showEma[55] = Boolean(p.ema55);
+    if (p.ema200 !== undefined) state.showEma[200] = Boolean(p.ema200);
+    if (p.showMacroSignals !== undefined) state.showMacroSignals = Boolean(p.showMacroSignals);
+    if (p.showTd9 !== undefined) state.showTd9 = Boolean(p.showTd9);
+    if (p.showPdh !== undefined) state.showPdh = Boolean(p.showPdh);
+    if (p.showBoll !== undefined) state.showBoll = Boolean(p.showBoll);
+    if (p.bollParams && typeof p.bollParams === 'object') {
+      state.bollParams = {
+        period: Math.max(2, Math.min(200, Math.round(Number(p.bollParams.period) || 20))),
+        mult: Math.max(0.5, Math.min(5, Number(p.bollParams.mult) || 2)),
+      };
+    }
+    if (p.showVwap !== undefined) state.showVwap = Boolean(p.showVwap);
+    if (p.vwapParams && typeof p.vwapParams === 'object') state.vwapParams = { ...p.vwapParams };
+    if (p.usPrePost !== undefined) state.usPrePost = Boolean(p.usPrePost);
+    if (p.showObv !== undefined) state.showObv = Boolean(p.showObv);
+    if (p.showRsi !== undefined) state.showRsi = Boolean(p.showRsi);
+    if (p.showOi !== undefined) state.showOi = Boolean(p.showOi);
+    if (p.obvParams && typeof p.obvParams === 'object') {
+      state.obvParams = {
+        showMa: Boolean(p.obvParams.showMa),
+        maType: p.obvParams.maType === 'EMA' ? 'EMA' : 'SMA',
+        maPeriod: Math.max(2, Math.min(200, Math.round(Number(p.obvParams.maPeriod) || 30))),
+      };
+    }
+    if (p.oiParams && typeof p.oiParams === 'object') state.oiParams = { ...p.oiParams };
+    if (p.rsiParams && typeof p.rsiParams === 'object' && Array.isArray(p.rsiParams.lines)) {
+      state.rsiParams = {
+        lines: p.rsiParams.lines.map((l) => ({ ...l })),
+        ob: Math.max(50, Math.min(95, Math.round(Number(p.rsiParams.ob) || 70))),
+        os: Math.max(5, Math.min(50, Math.round(Number(p.rsiParams.os) || 30))),
+      };
+    }
+    if (p.scaleMode === 'log' || p.scaleMode === 'linear') state.scaleMode = p.scaleMode;
+    if (p.magnet !== undefined) state.magnet = Boolean(p.magnet);
+    if (p.toolLayer === 'behind' || p.toolLayer === 'front') state.toolLayer = p.toolLayer;
+    if (p.updatedAt) state.prefsUpdatedAt = Number(p.updatedAt);
+  }
+
   async function pullProfilesFromVps() {
     if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
     try {
@@ -592,6 +681,7 @@
       let curUpdated = false;
       let wlUpdated = false;
       let plUpdated = false;
+      let prefsUpdated = false;
       Object.entries(remote).forEach(([k, v]) => {
         if (!v || typeof v !== 'object') return;
         const local = symbolProfiles[k];
@@ -609,14 +699,38 @@
             state.pushListUpdatedAt = v.updatedAt || Date.now();
             plUpdated = true;
           }
+          if (k === '__prefs__' && (v.updatedAt || 0) > (state.prefsUpdatedAt || 0)) {
+            applyGlobalPrefs(v);
+            prefsUpdated = true;
+          }
         }
       });
+
+      // First-time migration: if browser has saved prefs and VPS __prefs__ is absent/older, push up to VPS
+      const remotePrefsTs = Number(remote.__prefs__?.updatedAt) || 0;
+      if (!prefsUpdated && (state.prefsUpdatedAt || 0) > remotePrefsTs) {
+        state.prefsUpdatedAt = Date.now();
+        symbolProfiles.__prefs__ = buildGlobalPrefsPayload();
+        changed = true;
+        persistPrefs(false, false);
+        flushProfilesToVps('__prefs__');
+      }
+
       if (changed) {
         try {
           localStorage.setItem(PROFILES_KEY, JSON.stringify(symbolProfiles));
         } catch (_) {}
+        if (prefsUpdated) {
+          persistPrefs(false, false);
+          syncInputsFromState();
+          if (state.candles.length) {
+            recalcIndicators();
+            updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
+            render();
+          }
+        }
         if (wlUpdated || plUpdated) {
-          persistPrefs(false);
+          persistPrefs(false, false);
           renderWatchlistPanel();
           renderTgPushChips();
           if (state.panelState === 'expanded' && state.activeRailTab === 'watchlist') {
@@ -632,11 +746,15 @@
     } catch (_) {}
   }
 
-  function persistPrefs(alsoSaveProfile = true) {
+  function persistPrefs(alsoSaveProfile = true, syncVps = true) {
+    if (syncVps) {
+      state.prefsUpdatedAt = Date.now();
+    }
     try {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
+          prefsUpdatedAt: state.prefsUpdatedAt,
           market: state.market,
           symbol: state.symbol,
           lastCryptoSymbol: state.lastCryptoSymbol,
@@ -683,6 +801,13 @@
         })
       );
     } catch (_) {}
+    if (syncVps) {
+      symbolProfiles.__prefs__ = buildGlobalPrefsPayload();
+      try {
+        localStorage.setItem(PROFILES_KEY, JSON.stringify(symbolProfiles));
+      } catch (_) {}
+      flushProfilesToVps('__prefs__');
+    }
     if (alsoSaveProfile && !isHydratingSymbol) {
       saveCurrentSymbolProfile(false);
     }
@@ -8200,7 +8325,10 @@
   };
   if (el.obvMaToggle) el.obvMaToggle.addEventListener('change', onObvParamChange);
   if (el.obvMaTypeSelect) el.obvMaTypeSelect.addEventListener('change', onObvParamChange);
-  if (el.obvMaPeriodInput) el.obvMaPeriodInput.addEventListener('input', onObvParamChange);
+  if (el.obvMaPeriodInput) {
+    el.obvMaPeriodInput.addEventListener('input', onObvParamChange);
+    el.obvMaPeriodInput.addEventListener('change', onObvParamChange);
+  }
   if (el.obvResetBtn) {
     el.obvResetBtn.addEventListener('click', () => {
       state.obvParams = { showMa: true, maType: 'SMA', maPeriod: 30 };
@@ -8239,9 +8367,11 @@
     render();
   };
   [el.rsi1Toggle, el.rsi2Toggle, el.rsi3Toggle].forEach((c) => c && c.addEventListener('change', onRsiParamChange));
-  [el.rsi1PeriodInput, el.rsi2PeriodInput, el.rsi3PeriodInput, el.rsiObInput, el.rsiOsInput].forEach(
-    (inp) => inp && inp.addEventListener('input', onRsiParamChange)
-  );
+  [el.rsi1PeriodInput, el.rsi2PeriodInput, el.rsi3PeriodInput, el.rsiObInput, el.rsiOsInput].forEach((inp) => {
+    if (!inp) return;
+    inp.addEventListener('input', onRsiParamChange);
+    inp.addEventListener('change', onRsiParamChange);
+  });
   if (el.rsiResetBtn) {
     el.rsiResetBtn.addEventListener('click', () => {
       state.rsiParams = {
@@ -8303,8 +8433,14 @@
     updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
     render();
   };
-  if (el.bollPeriodInput) el.bollPeriodInput.addEventListener('input', onBollParamChange);
-  if (el.bollMultInput) el.bollMultInput.addEventListener('input', onBollParamChange);
+  if (el.bollPeriodInput) {
+    el.bollPeriodInput.addEventListener('input', onBollParamChange);
+    el.bollPeriodInput.addEventListener('change', onBollParamChange);
+  }
+  if (el.bollMultInput) {
+    el.bollMultInput.addEventListener('input', onBollParamChange);
+    el.bollMultInput.addEventListener('change', onBollParamChange);
+  }
   if (el.bollResetBtn) {
     el.bollResetBtn.addEventListener('click', () => {
       state.bollParams = { period: 20, mult: 2 };
