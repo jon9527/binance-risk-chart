@@ -787,7 +787,6 @@
     railFitBtn: document.getElementById('railFitBtn'),
     railUndoBtn: document.getElementById('railUndoBtn'),
     railClearLinesBtn: document.getElementById('railClearLinesBtn'),
-    toolOpenPosBtn: document.getElementById('toolOpenPosBtn'),
     toolLockBtn: document.getElementById('toolLockBtn'),
     toolRestorePill: document.getElementById('toolRestorePill'),
     toolCtxMenu: document.getElementById('toolCtxMenu'),
@@ -4184,7 +4183,7 @@
             ? `美股 ${m.effLeverage.toFixed(0)}x`
             : `永续 ${m.effLeverage.toFixed(0)}x`
         : '自动仓';
-    const openPrefix = tool.isOpen ? '●实盘 ' : '';
+    const openPrefix = tool.isOpen ? '🔔 ' : '';
     const lockPrefix = tool.locked ? '🔒 ' : '';
     const entryStatus = `${lockPrefix}${openPrefix}${baseEntryTag}`;
     const entryCells = [
@@ -5487,7 +5486,7 @@
       }
     }
     if (tool.isOpen) {
-      return { kind: 'open', text: '持仓', title: `已开仓实盘监控中 (${isLong ? 'Long' : 'Short'} @ ${fmtPrice(tool.entry)})` };
+      return { kind: 'open', text: '推送', title: `已开启风控框推送监控 (${isLong ? 'Long' : 'Short'} @ ${fmtPrice(tool.entry)})` };
     }
     return { kind: 'plan', text: '', title: `已保存风控计划 (${isLong ? 'Long' : 'Short'} @ ${fmtPrice(tool.entry)})` };
   }
@@ -6794,7 +6793,7 @@
       ? new Date(stats.lastCheckTs).toLocaleTimeString('zh-CN', { hour12: false })
       : '就绪';
     const openCnt = Number(stats?.openPlanCount) || 0;
-    const openPart = openCnt > 0 ? ` · 持仓 ${openCnt} 单` : '';
+    const openPart = openCnt > 0 ? ` · 推送框 ${openCnt} 个` : '';
     el.tgStatusBar.className = 'tg-footer-status ok';
     el.tgStatusBar.textContent = `运行中 · 巡检 ${lastCheckStr}${openPart} · 监控 ${state.pushList.length} 品种`;
     el.tgStatusBar.title = `${el.tgStatusBar.textContent}${stats?.lastSignalText ? ` · 最近推送：${stats.lastSignalText}` : ''}`;
@@ -7217,16 +7216,6 @@
     if (el.railLongBtn) el.railLongBtn.classList.toggle('active', isLongActive);
     if (el.railShortBtn) el.railShortBtn.classList.toggle('active', isShortActive);
 
-    if (el.toolOpenPosBtn) {
-      const isOpen = Boolean(state.tool && state.tool.isOpen);
-      el.toolOpenPosBtn.classList.toggle('hidden', !hasTool);
-      el.toolOpenPosBtn.classList.toggle('is-open', isOpen);
-      const txtEl = el.toolOpenPosBtn.querySelector('.open-pos-txt');
-      if (txtEl) txtEl.textContent = isOpen ? '已开仓' : '模拟中';
-      el.toolOpenPosBtn.title = isOpen
-        ? '已标记为实盘持仓：VPS 正在 24h 监控 +2R/+3R/止盈止损并推送 Telegram（点击切回模拟，删除框自动停止）'
-        : '手机真实下单后点击点亮「已开仓」，开启 VPS 24h +2R/+3R 滚仓推送';
-    }
     if (el.toolLockBtn) {
       el.toolLockBtn.classList.toggle('hidden', !hasTool);
       el.toolLockBtn.classList.toggle('locked', locked);
@@ -7280,13 +7269,13 @@
     const anc = state.tool.visAnchorLabel || iv;
 
     if (el.ctxOpenPosLabel) {
-      el.ctxOpenPosLabel.textContent = isOpen ? '取消已开仓 (转为模拟，停止推送)' : '标记为已开仓 (开启 +2R/+3R 推送)';
+      el.ctxOpenPosLabel.textContent = isOpen ? '关闭推送 (恢复纯模拟)' : '开启推送 (+2R / +3R / 止盈止损)';
     }
     if (el.ctxOpenPosBtn) {
       const ico = el.ctxOpenPosBtn.querySelector('.ctx-ico');
       if (ico) {
-        ico.textContent = isOpen ? '●' : '○';
-        ico.style.color = isOpen ? 'var(--green)' : 'var(--text-muted)';
+        ico.textContent = isOpen ? '🔕' : '🔔';
+        ico.style.color = '';
       }
     }
     if (el.ctxFlipLabel) {
@@ -7543,8 +7532,8 @@
     render();
     showToast(
       state.tool.isOpen
-        ? '● 已标记为「已开仓」：VPS 将 24h 监控 +2R / +3R / 止盈止损并推送 Telegram'
-        : '已切回「模拟中」：已停止该品种的滚仓 Telegram 推送'
+        ? '🔔 已开启该风控框推送：VPS 将 24h 监控 +2R / +3R / 止盈止损（删框即停）'
+        : '🔕 已关闭该风控框推送（恢复纯模拟）'
     );
   }
 
@@ -8497,9 +8486,6 @@
         setToolVisibilityMode(btn.dataset.vis || 'all');
       });
     });
-  }
-  if (el.toolOpenPosBtn) {
-    el.toolOpenPosBtn.addEventListener('click', toggleToolOpenPos);
   }
   if (el.ctxOpenPosBtn) {
     el.ctxOpenPosBtn.addEventListener('click', () => {
