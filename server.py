@@ -969,9 +969,11 @@ DEFAULT_TG_CONFIG = {
     'chatId': '',
     'priceAlerts': True,
     'emaCross': True,
-    'emaTimeframes': ['4h', '1d'],
+    'emaTimeframes': ['15m', '1h', '4h', '1d'],
     'includePreAlert': False,
 }
+
+VALID_EMA_TFS = ('15m', '1h', '4h', '1d')
 
 
 def load_tg_config():
@@ -985,8 +987,8 @@ def load_tg_config():
                         cfg.update(raw)
         except Exception:
             pass
-        tfs = [tf for tf in (cfg.get('emaTimeframes') or []) if tf in ('1h', '4h', '1d')]
-        cfg['emaTimeframes'] = tfs if tfs else ['4h', '1d']
+        tfs = [tf for tf in (cfg.get('emaTimeframes') or []) if tf in VALID_EMA_TFS]
+        cfg['emaTimeframes'] = tfs if tfs else list(VALID_EMA_TFS)
         return cfg
 
 
@@ -1020,8 +1022,8 @@ def save_tg_config(incoming):
         if 'includePreAlert' in incoming:
             cur['includePreAlert'] = bool(incoming['includePreAlert'])
         if 'emaTimeframes' in incoming and isinstance(incoming['emaTimeframes'], list):
-            tfs = [tf for tf in incoming['emaTimeframes'] if tf in ('1h', '4h', '1d')]
-            cur['emaTimeframes'] = tfs if tfs else ['4h', '1d']
+            tfs = [tf for tf in incoming['emaTimeframes'] if tf in VALID_EMA_TFS]
+            cur['emaTimeframes'] = tfs
         tmp = TG_CONFIG_FILE + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(cur, f, ensure_ascii=False, separators=(',', ':'))
@@ -1154,7 +1156,27 @@ def _compute_ema_series(closes, period):
 
 
 def _get_monitored_watchlist():
+    """Returns the user's dedicated Push List (__pushlist__). Falls back to __watchlist__ only if __pushlist__ has never been set."""
     profs = load_profiles()
+    pl = profs.get('__pushlist__')
+    if isinstance(pl, dict) and isinstance(pl.get('items'), list):
+        items = pl.get('items')
+        out = []
+        seen = set()
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            mkt = it.get('market') if it.get('market') in ('futures', 'spot', 'us') else 'futures'
+            sym = str(it.get('symbol') or '').upper().strip()
+            if not sym:
+                continue
+            k = (mkt, sym)
+            if k not in seen:
+                seen.add(k)
+                out.append(k)
+        return out[:60]
+
+    # Backward-compatible fallback before user sets Push List
     wl = profs.get('__watchlist__')
     items = wl.get('items') if isinstance(wl, dict) else None
     out = []
@@ -1183,6 +1205,11 @@ def _fetch_bars_for_ema(market, symbol, tf):
             data = fetch_json(url, timeout=10)
             res = data['chart']['result'][0]
             return parse_yahoo_chart_result(res, normalize_day=True)
+        if tf == '15m':
+            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=15m&range=30d'
+            data = fetch_json(url, timeout=10)
+            res = data['chart']['result'][0]
+            return parse_yahoo_chart_result(res, normalize_day=False)
         # 1h or 4h US bars
         rng = '120d' if tf == '4h' else '60d'
         url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=60m&range={rng}'
@@ -1203,6 +1230,72 @@ def _fetch_bars_for_ema(market, symbol, tf):
         ]
         raw = fetch_json(urls, timeout=8)
     return parse_binance_klines(raw) if isinstance(raw, list) else []
+
+
+def _format_ema_signal_message(mkt, sym, tf, sig_type, close_p, ema21_v, ema200_v, bar_close_ts):
+    """Per-timeframe distinct visual templates & colorblind-safe direction icons (🔵 ▲ 多 / 🟠 ▼ 空)."""
+    sym_e = html.escape(sym)
+    mkt_s = _mkt_cn(mkt)
+    c_str = _fmt_price_str(close_p)
+    e21_str = _fmt_price_str(ema21_v)
+    e200_str = _fmt_price_str(ema200_v)
+    diff_pct = ((close_p - ema200_v) / max(1e-9, ema200_v)) * 100.0
+    diff_str = f'{diff_pct:+.2f}%'
+    t_str = _fmt_bj_time(bar_close_ts)
+
+    if sig_type == 'golden':
+        dir_badge = '🔵 <b>▲ 多</b> · EMA21 金叉上穿 EMA200'
+        dir_short = '🔵 <b>▲ 多头金叉</b>（EMA21 上穿 EMA200）'
+    elif sig_type == 'dead':
+        dir_badge = '🟠 <b>▼ 空</b> · EMA21 死叉下穿 EMA200'
+        dir_short = '🟠 <b>▼ 空头死叉</b>（EMA21 下穿 EMA200）'
+    elif sig_type == 'dot_up':
+        dir_badge = '🔵 <b>● 多头先行</b> · 连续 3 根站稳 EMA200'
+        dir_short = '🔵 <b>● 多头先行预警</b>（站稳 EMA200）'
+    else:
+        dir_badge = '🟠 <b>● 空头先行</b> · 连续 3 根跌破 EMA200'
+        dir_short = '🟠 <b>● 空头先行预警</b>（跌破 EMA200）'
+
+    if tf == '15m':
+        # ⚪️ Compact silver template for fast 15m intraday pings
+        return (
+            f'⚪️ <b>[15m 短线] {sym_e} · {mkt_s}</b>\n'
+            f'{dir_short}\n'
+            f'现价 <code>{c_str}</code>  |  EMA21 <code>{e21_str}</code>  |  EMA200 <code>{e200_str}</code>\n'
+            f'⏱ {t_str} (已收线)'
+        )
+
+    if tf == '1h':
+        # 🩵 Ice-Blue template for 1h intraday trend
+        return (
+            f'🩵 <b>【1H 日内】{sym_e} · {mkt_s}</b>\n'
+            f'────────────────\n'
+            f'信号：{dir_badge}\n'
+            f'收盘：<code>{c_str}</code>（距EMA200 {diff_str}）\n'
+            f'均线：EMA21 <code>{e21_str}</code> / EMA200 <code>{e200_str}</code>\n'
+            f'⏰ 收线：{t_str}'
+        )
+
+    if tf == '4h':
+        # 🟣 Bold Purple framed template for 4h core swing signals
+        return (
+            f'🟣 ══ <b>【4H 核心波段】{sym_e} · {mkt_s}</b> ══\n'
+            f'方向：{dir_badge}\n'
+            f'💰 收盘价：<code>{c_str}</code>（偏离EMA200 {diff_str}）\n'
+            f'📊 EMA21：<code>{e21_str}</code>  |  EMA200：<code>{e200_str}</code>\n'
+            f'⏰ 确认时间：{t_str}'
+        )
+
+    # 🟨 High-priority Gold boxed template for 1d macro trend reversals
+    return (
+        f'🟨 ★★★ <b>【1D 日线大趋势】{sym_e} · {mkt_s}</b> ★★★\n'
+        f'┏━━━━━━━━━━━━━━━━━━\n'
+        f'┃ {dir_badge}\n'
+        f'┃ 💰 收盘价：<code>{c_str}</code>（偏离 {diff_str}）\n'
+        f'┃ 📊 EMA21：<code>{e21_str}</code> | EMA200：<code>{e200_str}</code>\n'
+        f'┃ ⏰ 日线收线：{t_str}\n'
+        f'┗━━━━━━━━━━━━━━━━━━'
+    )
 
 
 def _check_price_alerts_once(cfg):
@@ -1282,17 +1375,20 @@ def _check_price_alerts_once(cfg):
         save_alerts(alerts)
 
 
-def _scan_ema_cross_once(cfg):
-    tfs = [tf for tf in (cfg.get('emaTimeframes') or ['4h', '1d']) if tf in ('1h', '4h', '1d')]
+def _scan_ema_cross_once(cfg, target_tfs=None):
+    allowed = target_tfs if target_tfs is not None else VALID_EMA_TFS
+    tfs = [tf for tf in (cfg.get('emaTimeframes') or list(VALID_EMA_TFS)) if tf in allowed]
     if not tfs:
         return
-    watchlist = _get_monitored_watchlist()
+    push_list = _get_monitored_watchlist()
+    if not push_list:
+        return
     seen = load_tg_seen()
     seen_changed = False
     now_ms = int(time.time() * 1000)
     include_pre = bool(cfg.get('includePreAlert', False))
 
-    for mkt, sym in watchlist:
+    for mkt, sym in push_list:
         for tf in tfs:
             try:
                 bars = _fetch_bars_for_ema(mkt, sym, tf)
@@ -1309,7 +1405,7 @@ def _scan_ema_cross_once(cfg):
                 tf_ms = INTERVAL_MS.get(tf, 3600_000)
                 bar_open_ts = int(bars[i][0])
                 bar_close_ts = bar_open_ts + tf_ms
-                max_age = max(3 * tf_ms, 4 * 86400_000 if (mkt == 'us' and tf == '1d') else 2 * tf_ms)
+                max_age = max(2 * tf_ms, 4 * 86400_000 if (mkt == 'us' and tf == '1d') else 2 * tf_ms)
                 if now_ms - bar_close_ts > max_age:
                     continue
 
@@ -1346,41 +1442,24 @@ def _scan_ema_cross_once(cfg):
                 if sig_key in seen:
                     continue
 
-                if sig_type == 'golden':
-                    title = f'🟢 <b>均线金叉多头信号 · {html.escape(sym)} ({_mkt_cn(mkt)} · {tf})</b>'
-                    desc = '▲ 多 · EMA21 上穿 EMA200（已收线确认）'
-                elif sig_type == 'dead':
-                    title = f'🔴 <b>均线死叉空头信号 · {html.escape(sym)} ({_mkt_cn(mkt)} · {tf})</b>'
-                    desc = '▼ 空 · EMA21 下穿 EMA200（已收线确认）'
-                elif sig_type == 'dot_up':
-                    title = f'🟡 <b>多头先行预警 · {html.escape(sym)} ({_mkt_cn(mkt)} · {tf})</b>'
-                    desc = '● 连续 3 根收盘站稳 EMA200 上方'
-                else:
-                    title = f'🟠 <b>空头先行预警 · {html.escape(sym)} ({_mkt_cn(mkt)} · {tf})</b>'
-                    desc = '● 连续 3 根收盘跌破 EMA200 下方'
-
-                msg = (
-                    f'{title}\n'
-                    f'信号：{desc}\n'
-                    f'收盘价：<code>{_fmt_price_str(closes[i])}</code>\n'
-                    f'EMA21：<code>{_fmt_price_str(e21[i])}</code>  |  EMA200：<code>{_fmt_price_str(e200[i])}</code>\n'
-                    f'收线时间：{_fmt_bj_time(bar_close_ts)}'
-                )
+                msg = _format_ema_signal_message(mkt, sym, tf, sig_type, closes[i], e21[i], e200[i], bar_close_ts)
                 send_telegram_text(cfg['botToken'], cfg['chatId'], msg)
                 seen[sig_key] = now_ms
                 seen_changed = True
-                _tg_runtime['lastSignalText'] = f'{sym} {tf} {sig_type}'
+                lbl_map = {'golden': '▲多', 'dead': '▼空', 'dot_up': '●多预警', 'dot_down': '●空预警'}
+                _tg_runtime['lastSignalText'] = f'{sym} {tf} {lbl_map.get(sig_type, sig_type)}'
                 _tg_runtime['lastError'] = ''
             except Exception as e:
                 _tg_runtime['lastError'] = f'{sym} {tf}: {e}'
-            time.sleep(0.22)
+            time.sleep(0.18)
 
     if seen_changed:
         save_tg_seen(seen)
 
 
 def _telegram_monitor_loop():
-    last_ema_run = 0.0
+    last_fast_ema = 0.0
+    last_slow_ema = 0.0
     while True:
         try:
             cfg = load_tg_config()
@@ -1389,10 +1468,15 @@ def _telegram_monitor_loop():
                 _tg_runtime['lastCheckTs'] = int(now * 1000)
                 if cfg.get('priceAlerts'):
                     _check_price_alerts_once(cfg)
-                if cfg.get('emaCross') and (now - last_ema_run >= 60.0):
-                    last_ema_run = now
-                    _tg_runtime['lastEmaScanTs'] = int(now * 1000)
-                    _scan_ema_cross_once(cfg)
+                if cfg.get('emaCross'):
+                    if now - last_fast_ema >= 30.0:
+                        last_fast_ema = now
+                        _tg_runtime['lastEmaScanTs'] = int(now * 1000)
+                        _scan_ema_cross_once(cfg, target_tfs=('15m',))
+                    if now - last_slow_ema >= 60.0:
+                        last_slow_ema = now
+                        _tg_runtime['lastEmaScanTs'] = int(now * 1000)
+                        _scan_ema_cross_once(cfg, target_tfs=('1h', '4h', '1d'))
         except Exception as e:
             _tg_runtime['lastError'] = str(e)
         _tg_wakeup.wait(timeout=10.0)
@@ -1596,14 +1680,22 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 cid = str((body or {}).get('chatId') or '').strip() or cfg.get('chatId', '')
                 if not tok or not cid:
                     raise RuntimeError('请先填写 Bot Token 和 Chat ID')
-                wl_cnt = len(_get_monitored_watchlist())
+                push_items = _get_monitored_watchlist()
+                wl_cnt = len(push_items)
                 active_al = len([a for a in load_alerts() if not a.get('triggered')])
-                tfs = ', '.join(cfg.get('emaTimeframes') or ['4h', '1d'])
+                tfs = cfg.get('emaTimeframes') or list(VALID_EMA_TFS)
+                tf_badges = {'15m': '⚪️15m', '1h': '🩵1h', '4h': '🟣4h', '1d': '🟨1d'}
+                tf_line = '  '.join(tf_badges.get(t, t) for t in tfs) or '未勾选'
+                preview_syms = ', '.join(f'{s.replace("USDT", "")}({_mkt_cn(m)})' for m, s in push_items[:6])
+                if wl_cnt > 6:
+                    preview_syms += f' 等{wl_cnt}个'
                 msg = (
                     f'✅ <b>RiskChart Pro Telegram 推送连接成功！</b>\n'
-                    f'📡 24h VPS 后台监控状态：{"已开启" if cfg.get("enabled") else "已就绪（记得勾选开启）"}\n'
+                    f'📡 24h VPS 状态：{"🟢 运行中" if cfg.get("enabled") else "⚪️ 已就绪（请勾选开启并保存）"}\n'
                     f'🔔 价格预警：活跃 {active_al} 条\n'
-                    f'📈 EMA21×EMA200 交叉：监控 {wl_cnt} 个自选品种（{tfs}）\n'
+                    f'📋 推送列表：{wl_cnt} 个品种' + (f'（{html.escape(preview_syms)}）' if preview_syms else '') + '\n'
+                    f'🎨 周期色标：{tf_line}\n'
+                    f'🧭 方向图标：🔵 ▲ 多头金叉  |  🟠 ▼ 空头死叉\n'
                     f'⏰ {_fmt_bj_time()}'
                 )
                 send_telegram_text(tok, cid, msg)
@@ -1703,7 +1795,7 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         if path == '/api/telegram/config':
             cfg = load_tg_config()
             active_alerts = len([a for a in load_alerts() if not a.get('triggered')])
-            wl_count = len(_get_monitored_watchlist())
+            push_items = _get_monitored_watchlist()
             self._send_bytes(200, json.dumps({
                 'config': {
                     'enabled': cfg['enabled'],
@@ -1717,7 +1809,8 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 },
                 'stats': {
                     'activeAlerts': active_alerts,
-                    'watchlistCount': wl_count,
+                    'watchlistCount': len(push_items),
+                    'pushItems': [{'market': m, 'symbol': s} for m, s in push_items],
                     'lastCheckTs': _tg_runtime['lastCheckTs'],
                     'lastEmaScanTs': _tg_runtime['lastEmaScanTs'],
                     'lastSignalText': _tg_runtime['lastSignalText'],

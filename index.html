@@ -874,6 +874,7 @@
                   <button type="button" class="seg-btn" data-wl-filter="futures">永续</button>
                   <button type="button" class="seg-btn" data-wl-filter="spot">现货</button>
                   <button type="button" class="seg-btn" data-wl-filter="us">美股</button>
+                  <button type="button" class="seg-btn wl-push-tab" data-wl-filter="push" title="Telegram 24h 推送监控列表">推送<em id="wlPushTabCnt"></em></button>
                 </div>
               </div>
 
@@ -1016,47 +1017,82 @@
         <div class="tg-form-body">
           <label class="tg-switch-row">
             <div>
-              <strong>开启 VPS 24 小时后台推送</strong>
-              <small>电脑关机/关闭网页照常监测，配置仅保存在你自己的 VPS</small>
+              <div class="tg-switch-head">
+                <strong>开启 VPS 24 小时后台推送</strong>
+                <span class="tg-live-pill" id="tgModeBadge">已暂停</span>
+              </div>
+              <small>电脑关机/关闭网页照常监测，Token 仅加密保存在你自己的 VPS</small>
             </div>
             <input type="checkbox" id="tgEnabledToggle" />
           </label>
 
-          <div class="tg-field-group">
-            <label class="param-field">
-              <span>Bot Token（来自 @BotFather）</span>
-              <input type="password" id="tgTokenInput" placeholder="粘贴 7123456789:AAHxxx...（已保存时留空即保留）" autocomplete="off" />
-            </label>
+          <div class="tg-card-box">
+            <span class="tg-section-label">机器人连接</span>
+            <div class="tg-field-group">
+              <label class="param-field">
+                <span>Bot Token（来自 @BotFather）</span>
+                <input type="password" id="tgTokenInput" placeholder="粘贴 7123456789:AAHxxx...（已保存时留空即保留）" autocomplete="off" />
+              </label>
 
-            <label class="param-field">
-              <span>Chat ID（你的 Telegram 接收 ID）</span>
-              <div class="tg-chat-row">
-                <input type="text" id="tgChatIdInput" placeholder="如 123456789，或先给机器人发句 hi 后点右侧获取" autocomplete="off" />
-                <button type="button" class="tg-sub-btn" id="tgDetectChatBtn" title="读取机器人最近收到的消息自动填入 Chat ID">自动获取</button>
-              </div>
-            </label>
+              <label class="param-field">
+                <span>Chat ID（你的 Telegram 接收 ID）</span>
+                <div class="tg-chat-row">
+                  <input type="text" id="tgChatIdInput" placeholder="如 123456789，或给机器人发句 hi 后点右侧获取" autocomplete="off" />
+                  <button type="button" class="tg-sub-btn" id="tgDetectChatBtn" title="读取机器人最近收到的消息自动填入 Chat ID">自动获取</button>
+                </div>
+              </label>
+            </div>
           </div>
 
-          <div class="tg-rules-box">
-            <span class="tg-section-label">推送规则</span>
+          <div class="tg-card-box">
+            <div class="tg-card-head-row">
+              <span class="tg-section-label">推送信号与周期分色模板</span>
+              <span class="tg-dir-legend"><b class="tg-dir-long">🔵 ▲多</b> / <b class="tg-dir-short">🟠 ▼空</b></span>
+            </div>
             <label class="param-check-row">
               <input type="checkbox" id="tgPriceAlertsToggle" checked />
               <span>价格预警触发推送（手动预警线 · 每 10 秒监测）</span>
             </label>
             <label class="param-check-row">
               <input type="checkbox" id="tgEmaCrossToggle" checked />
-              <span>EMA21 × EMA200 均线交叉多空信号（监控自选全部品种 · 收线确认防假突破）</span>
+              <span>EMA21 × EMA200 多空交叉信号（收线确认 · 分周期模板推送）</span>
             </label>
-            <div class="tg-tf-row">
-              <span class="tg-tf-label">交叉监控周期：</span>
-              <label class="tg-tf-chip"><input type="checkbox" id="tgTf1h" value="1h" /><span>1h</span></label>
-              <label class="tg-tf-chip"><input type="checkbox" id="tgTf4h" value="4h" checked /><span>4h</span></label>
-              <label class="tg-tf-chip"><input type="checkbox" id="tgTf1d" value="1d" checked /><span>1d</span></label>
+            <div class="tg-tf-grid">
+              <label class="tg-tf-card tf-15m" title="⚪️ 简洁银灰短线模板（每30秒巡检）">
+                <input type="checkbox" id="tgTf15m" value="15m" checked />
+                <span class="tg-tf-dot">⚪️</span>
+                <span class="tg-tf-main"><b>15m</b><small>短线</small></span>
+              </label>
+              <label class="tg-tf-card tf-1h" title="🩵 冰蓝分隔线模板">
+                <input type="checkbox" id="tgTf1h" value="1h" checked />
+                <span class="tg-tf-dot">🩵</span>
+                <span class="tg-tf-main"><b>1h</b><small>日内</small></span>
+              </label>
+              <label class="tg-tf-card tf-4h" title="🟣 亮紫双框核心波段模板">
+                <input type="checkbox" id="tgTf4h" value="4h" checked />
+                <span class="tg-tf-dot">🟣</span>
+                <span class="tg-tf-main"><b>4h</b><small>波段</small></span>
+              </label>
+              <label class="tg-tf-card tf-1d" title="🟨 金色星标大趋势方框模板">
+                <input type="checkbox" id="tgTf1d" value="1d" checked />
+                <span class="tg-tf-dot">🟨</span>
+                <span class="tg-tf-main"><b>1d</b><small>趋势</small></span>
+              </label>
             </div>
             <label class="param-check-row">
               <input type="checkbox" id="tgPreAlertToggle" />
-              <span>附加：连续 3 根站稳 / 跌破 EMA200 先行预警（可选）</span>
+              <span>附加：● 连续 3 根站稳 / 跌破 EMA200 先行预警（蓝/橙圆点）</span>
             </label>
+          </div>
+
+          <div class="tg-card-box">
+            <div class="tg-card-head-row">
+              <span class="tg-section-label">当前推送列表（<b id="tgPushCountLabel">0</b> 个品种）</span>
+              <button type="button" class="tg-link-btn" id="tgManagePushListBtn">去自选管理 →</button>
+            </div>
+            <div class="tg-push-chips" id="tgPushPreviewChips">
+              <span class="tg-push-empty">暂无品种，请在右侧「自选」点击交易对前的 🔔 加入</span>
+            </div>
           </div>
 
           <div class="tg-actions-row">

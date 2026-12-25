@@ -83,6 +83,24 @@
     return normalizeWatchlistItems(seed);
   }
 
+  function buildInitialPushList(savedObj, profilesObj) {
+    const remotePl = profilesObj && profilesObj.__pushlist__;
+    const savedTs = Number(savedObj.pushListUpdatedAt) || 0;
+    const remoteTs = Number(remotePl && remotePl.updatedAt) || 0;
+    if (remotePl && Array.isArray(remotePl.items) && remoteTs >= savedTs && (remotePl.items.length || savedObj.pushList !== undefined)) {
+      return normalizeWatchlistItems(remotePl.items);
+    }
+    if (Array.isArray(savedObj.pushList)) {
+      return normalizeWatchlistItems(savedObj.pushList);
+    }
+    return normalizeWatchlistItems([
+      { market: 'futures', symbol: 'BTCUSDT' },
+      { market: 'futures', symbol: 'ETHUSDT' },
+      { market: 'futures', symbol: 'SOLUSDT' },
+      { market: 'futures', symbol: 'XAUUSDT' },
+    ]);
+  }
+
   // ---------------- State ----------------
   const state = {
     market: saved.market || 'futures',
@@ -112,12 +130,15 @@
       ? saved.usPinnedTabs
       : ['NVDA', 'AAPL', 'TSLA', 'SPY', 'QQQ', 'COIN'],
     watchlist: buildInitialWatchlist(saved, symbolProfiles),
-    watchlistFilter: ['all', 'futures', 'spot', 'us'].includes(saved.watchlistFilter) ? saved.watchlistFilter : 'all',
+    watchlistFilter: ['all', 'futures', 'spot', 'us', 'push'].includes(saved.watchlistFilter) ? saved.watchlistFilter : 'all',
     watchlistSort: 'none', // 'none' | 'desc' | 'asc'
     watchlistUpdatedAt: Number(saved.watchlistUpdatedAt) || Number(symbolProfiles.__watchlist__?.updatedAt) || 0,
+    pushList: buildInitialPushList(saved, symbolProfiles),
+    pushListUpdatedAt: Number(saved.pushListUpdatedAt) || Number(symbolProfiles.__pushlist__?.updatedAt) || 0,
     usRemoteSearch: [],
     symbolModalAddMode: false,
     symbolModalWatchlistMode: false,
+    symbolModalPushMode: false,
     tickerMeta: null,
     tickSize: null,
 
@@ -567,6 +588,7 @@
       const curKey = getProfileKey();
       let curUpdated = false;
       let wlUpdated = false;
+      let plUpdated = false;
       Object.entries(remote).forEach(([k, v]) => {
         if (!v || typeof v !== 'object') return;
         const local = symbolProfiles[k];
@@ -579,15 +601,21 @@
             state.watchlistUpdatedAt = v.updatedAt || Date.now();
             wlUpdated = true;
           }
+          if (k === '__pushlist__' && Array.isArray(v.items) && (v.updatedAt || 0) > (state.pushListUpdatedAt || 0)) {
+            state.pushList = normalizeWatchlistItems(v.items);
+            state.pushListUpdatedAt = v.updatedAt || Date.now();
+            plUpdated = true;
+          }
         }
       });
       if (changed) {
         try {
           localStorage.setItem(PROFILES_KEY, JSON.stringify(symbolProfiles));
         } catch (_) {}
-        if (wlUpdated) {
+        if (wlUpdated || plUpdated) {
           persistPrefs(false);
           renderWatchlistPanel();
+          renderTgPushChips();
           if (state.panelState === 'expanded' && state.activeRailTab === 'watchlist') {
             syncWatchlistLiveStream();
           }
@@ -621,6 +649,8 @@
           watchlist: state.watchlist,
           watchlistFilter: state.watchlistFilter,
           watchlistUpdatedAt: state.watchlistUpdatedAt,
+          pushList: state.pushList,
+          pushListUpdatedAt: state.pushListUpdatedAt,
           ema21: state.showEma[21],
           ema55: state.showEma[55],
           ema200: state.showEma[200],
@@ -901,6 +931,7 @@
     wlFavCurrentBtn: document.getElementById('wlFavCurrentBtn'),
     wlAddBtn: document.getElementById('wlAddBtn'),
     wlFilterGroup: document.getElementById('wlFilterGroup'),
+    wlPushTabCnt: document.getElementById('wlPushTabCnt'),
     wlSortChgBtn: document.getElementById('wlSortChgBtn'),
     wlList: document.getElementById('wlList'),
     liveClock: document.getElementById('liveClock'),
@@ -931,15 +962,20 @@
     add2RAlertBtn: document.getElementById('add2RAlertBtn'),
     alertsListContainer: document.getElementById('alertsListContainer'),
     tgEnabledToggle: document.getElementById('tgEnabledToggle'),
+    tgModeBadge: document.getElementById('tgModeBadge'),
     tgTokenInput: document.getElementById('tgTokenInput'),
     tgChatIdInput: document.getElementById('tgChatIdInput'),
     tgDetectChatBtn: document.getElementById('tgDetectChatBtn'),
     tgPriceAlertsToggle: document.getElementById('tgPriceAlertsToggle'),
     tgEmaCrossToggle: document.getElementById('tgEmaCrossToggle'),
+    tgTf15m: document.getElementById('tgTf15m'),
     tgTf1h: document.getElementById('tgTf1h'),
     tgTf4h: document.getElementById('tgTf4h'),
     tgTf1d: document.getElementById('tgTf1d'),
     tgPreAlertToggle: document.getElementById('tgPreAlertToggle'),
+    tgPushCountLabel: document.getElementById('tgPushCountLabel'),
+    tgPushPreviewChips: document.getElementById('tgPushPreviewChips'),
+    tgManagePushListBtn: document.getElementById('tgManagePushListBtn'),
     tgSaveBtn: document.getElementById('tgSaveBtn'),
     tgTestBtn: document.getElementById('tgTestBtn'),
     tgStatusBar: document.getElementById('tgStatusBar'),
@@ -5237,6 +5273,68 @@
     return state.watchlist.some((x) => x.market === market && x.symbol === sym);
   }
 
+  function isInPushList(market, symbol) {
+    const sym = String(symbol || '').toUpperCase();
+    return state.pushList.some((x) => x.market === market && x.symbol === sym);
+  }
+
+  function savePushListAndSync() {
+    state.pushListUpdatedAt = Date.now();
+    symbolProfiles.__pushlist__ = {
+      items: state.pushList.slice(),
+      updatedAt: state.pushListUpdatedAt,
+    };
+    try {
+      localStorage.setItem(PROFILES_KEY, JSON.stringify(symbolProfiles));
+    } catch (_) {}
+    persistPrefs(false);
+    flushProfilesToVps('__pushlist__');
+  }
+
+  function addToPushList(market, symbol, silent = false) {
+    const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+    const sym = String(symbol || '').trim().toUpperCase();
+    if (!sym || isInPushList(mkt, sym)) return false;
+    state.pushList.push({ market: mkt, symbol: sym });
+    if (!isInWatchlist(mkt, sym)) {
+      state.watchlist.push({ market: mkt, symbol: sym });
+      saveWatchlistAndSync();
+    }
+    savePushListAndSync();
+    renderWatchlistPanel();
+    renderTgPushChips();
+    syncWatchlistLiveStream();
+    if (!silent) {
+      showToast(`🔔 已加入推送列表：${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`);
+    }
+    return true;
+  }
+
+  function removeFromPushList(market, symbol, silent = false) {
+    const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+    const sym = String(symbol || '').trim().toUpperCase();
+    const prevLen = state.pushList.length;
+    state.pushList = state.pushList.filter((x) => !(x.market === mkt && x.symbol === sym));
+    if (state.pushList.length === prevLen) return false;
+    savePushListAndSync();
+    renderWatchlistPanel();
+    renderTgPushChips();
+    syncWatchlistLiveStream();
+    if (!silent) {
+      showToast(`已移出推送列表：${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`);
+    }
+    return true;
+  }
+
+  function togglePushListItem(market, symbol) {
+    if (isInPushList(market, symbol)) {
+      removeFromPushList(market, symbol);
+      return false;
+    }
+    addToPushList(market, symbol);
+    return true;
+  }
+
   function saveWatchlistAndSync() {
     state.watchlistUpdatedAt = Date.now();
     symbolProfiles.__watchlist__ = {
@@ -5270,11 +5368,12 @@
       if (wlStreamSig) stopWatchlistLiveStream();
       return;
     }
-    const sig = `${state.usPrePost ? 1 : 0}|${state.watchlist.map((x) => `${x.market}:${x.symbol}`).join(',')}`;
+    const union = normalizeWatchlistItems([...state.watchlist, ...state.pushList]);
+    const sig = `${state.usPrePost ? 1 : 0}|${union.map((x) => `${x.market}:${x.symbol}`).join(',')}`;
     if (!forceRestart && sig === wlStreamSig) return;
     wlStreamSig = sig;
     feed.subscribeWatchlist(
-      state.watchlist,
+      union,
       state.usPrePost,
       (mkt, sym, tick) => {
         patchWatchlistRowQuote(mkt, sym, tick);
@@ -5487,15 +5586,22 @@
     const chgClass = hasPct ? (quote.priceChangePct >= 0 ? 'up' : 'down') : '';
     const chgStr = hasPct ? `${quote.priceChangePct >= 0 ? '+' : ''}${quote.priceChangePct.toFixed(2)}%` : '--';
 
+    const isPush = isInPushList(item.market, item.symbol);
+    const inPushView = state.watchlistFilter === 'push';
     row.innerHTML = `
       <div class="wl-row-left">
+        <button type="button" class="wl-push-btn ${isPush ? 'active' : ''}" data-wl-push="${key}" title="${isPush ? '已开启 TG 信号推送（点击取消）' : '加入 TG 信号推送列表'}">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="${isPush ? 'currentColor' : 'none'}">
+            <path d="M8 2.2a3.6 3.6 0 00-3.6 3.6v2.3L3.2 10.2h9.6l-1.2-2.1V5.8A3.6 3.6 0 008 2.2zM6.6 12.2a1.4 1.4 0 002.8 0" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
         <span class="wl-base">${baseText}</span>
         <span class="wl-mkt-tag ${item.market}">${getMarketDisplayLabel(item.market)}</span>
         <span class="wl-sig-slot"></span>
       </div>
       <span class="wl-price">${priceStr}</span>
       <span class="wl-chg-pill ${chgClass}">${chgStr}</span>
-      <button type="button" class="wl-del-btn" data-wl-del="${key}" title="从自选移除">×</button>
+      <button type="button" class="wl-del-btn" data-wl-del="${key}" title="${inPushView ? '移出推送列表' : '从自选移除'}">×</button>
     `;
 
     const priceEl = row.querySelector('.wl-price');
@@ -5505,10 +5611,20 @@
     wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, flashTimer: null });
 
     row.addEventListener('click', (e) => {
+      const pushBtn = e.target.closest('.wl-push-btn');
+      if (pushBtn) {
+        e.stopPropagation();
+        togglePushListItem(item.market, item.symbol);
+        return;
+      }
       const delBtn = e.target.closest('.wl-del-btn');
       if (delBtn) {
         e.stopPropagation();
-        removeFromWatchlist(item.market, item.symbol);
+        if (state.watchlistFilter === 'push') {
+          removeFromPushList(item.market, item.symbol);
+        } else {
+          removeFromWatchlist(item.market, item.symbol);
+        }
         return;
       }
       switchMarketAndSymbol(item.market, item.symbol, quote ? quote.tickSize : null);
@@ -5533,12 +5649,14 @@
         e.preventDefault();
         row.classList.remove('drag-over');
         if (!dragWlKey || dragWlKey === key) return;
-        const fromIdx = state.watchlist.findIndex((x) => `${x.market}:${x.symbol}` === dragWlKey);
-        const toIdx = state.watchlist.findIndex((x) => `${x.market}:${x.symbol}` === key);
+        const listArr = state.watchlistFilter === 'push' ? state.pushList : state.watchlist;
+        const fromIdx = listArr.findIndex((x) => `${x.market}:${x.symbol}` === dragWlKey);
+        const toIdx = listArr.findIndex((x) => `${x.market}:${x.symbol}` === key);
         if (fromIdx < 0 || toIdx < 0) return;
-        const [moved] = state.watchlist.splice(fromIdx, 1);
-        state.watchlist.splice(toIdx, 0, moved);
-        saveWatchlistAndSync();
+        const [moved] = listArr.splice(fromIdx, 1);
+        listArr.splice(toIdx, 0, moved);
+        if (state.watchlistFilter === 'push') savePushListAndSync();
+        else saveWatchlistAndSync();
         renderWatchlistPanel();
       });
       row.addEventListener('dragend', () => {
@@ -5565,6 +5683,7 @@
   function renderWatchlistPanel() {
     if (!el.wlList) return;
     if (el.wlCountBadge) el.wlCountBadge.textContent = String(state.watchlist.length);
+    if (el.wlPushTabCnt) el.wlPushTabCnt.textContent = state.pushList.length ? String(state.pushList.length) : '';
     syncWatchlistFavButton();
     if (el.wlFilterGroup) {
       el.wlFilterGroup.querySelectorAll('button').forEach((b) => {
@@ -5582,29 +5701,34 @@
     wlRowDomMap.clear();
 
     const filter = state.watchlistFilter;
-    const filtered = filter === 'all'
-      ? state.watchlist
-      : state.watchlist.filter((x) => x.market === filter);
+    const filtered = filter === 'push'
+      ? state.pushList
+      : filter === 'all'
+        ? state.watchlist
+        : state.watchlist.filter((x) => x.market === filter);
 
     el.wlList.innerHTML = '';
     if (!filtered.length) {
-      const mktLabel = filter === 'all' ? '交易对' : `${getMarketDisplayLabel(filter)}品种`;
+      const mktLabel = filter === 'push'
+        ? '推送品种'
+        : filter === 'all'
+          ? '交易对'
+          : `${getMarketDisplayLabel(filter)}品种`;
       const empty = document.createElement('div');
       empty.className = 'wl-empty';
-      empty.innerHTML = `
-        <span>暂无收藏的${mktLabel}</span>
-        <button type="button" class="wl-empty-btn">＋ 添加${mktLabel}</button>
-      `;
+      empty.innerHTML = filter === 'push'
+        ? `<span>推送列表为空（点自选行左侧 🔔 即可加入 TG 推送）</span><button type="button" class="wl-empty-btn">＋ 添加品种到推送列表</button>`
+        : `<span>暂无收藏的${mktLabel}</span><button type="button" class="wl-empty-btn">＋ 添加${mktLabel}</button>`;
       empty.querySelector('.wl-empty-btn').addEventListener('click', () => {
-        const preset = filter === 'all' ? state.market : filter;
-        openSymbolModal(false, true, preset);
+        const preset = (filter === 'all' || filter === 'push') ? state.market : filter;
+        openSymbolModal(false, true, preset, filter === 'push');
       });
       el.wlList.appendChild(empty);
       return;
     }
 
     const frag = document.createDocumentFragment();
-    if (filter === 'all') {
+    if (filter === 'all' || filter === 'push') {
       const groups = [
         { market: 'futures', title: '永续合约' },
         { market: 'spot', title: '币安现货' },
@@ -5916,7 +6040,9 @@
           renderSymbolList();
           return;
         }
-        if (state.symbolModalWatchlistMode) {
+        if (state.symbolModalPushMode) {
+          addToPushList(mkt, s.symbol);
+        } else if (state.symbolModalWatchlistMode) {
           addToWatchlist(mkt, s.symbol);
         }
         if (state.symbolModalAddMode) {
@@ -5944,7 +6070,11 @@
 
   function updateSymbolModalPlaceholder() {
     const mkt = state.modalMarket || state.market;
-    if (state.symbolModalWatchlistMode) {
+    if (state.symbolModalPushMode) {
+      el.symbolSearchInput.placeholder = mkt === 'us'
+        ? '搜索美股/ETF 加入 Telegram 推送列表...'
+        : `搜索币安${getMarketDisplayLabel(mkt)}交易对加入 Telegram 推送列表...`;
+    } else if (state.symbolModalWatchlistMode) {
       el.symbolSearchInput.placeholder = mkt === 'us'
         ? '搜索美股/ETF 加入自选（点 ★ 批量收藏，或点击直接切换）...'
         : `搜索币安${getMarketDisplayLabel(mkt)}交易对加入自选（点 ★ 批量收藏）...`;
@@ -5959,9 +6089,10 @@
     }
   }
 
-  function openSymbolModal(addToTab = false, forWatchlist = false, presetMarket = null) {
+  function openSymbolModal(addToTab = false, forWatchlist = false, presetMarket = null, forPush = false) {
     state.symbolModalAddMode = Boolean(addToTab);
     state.symbolModalWatchlistMode = Boolean(forWatchlist);
+    state.symbolModalPushMode = Boolean(forPush);
     state.modalMarket = presetMarket && ['futures', 'spot', 'us'].includes(presetMarket) ? presetMarket : state.market;
     state.usRemoteSearch = [];
     if (el.modalMarketGroup) {
@@ -5980,6 +6111,7 @@
   function closeSymbolModal() {
     state.symbolModalAddMode = false;
     state.symbolModalWatchlistMode = false;
+    state.symbolModalPushMode = false;
     el.symbolModalBackdrop.classList.add('hidden');
   }
 
@@ -6590,9 +6722,35 @@
     el.alertsListContainer.appendChild(frag);
   }
 
+  function renderTgPushChips() {
+    if (el.tgPushCountLabel) el.tgPushCountLabel.textContent = String(state.pushList.length);
+    if (!el.tgPushPreviewChips) return;
+    el.tgPushPreviewChips.innerHTML = '';
+    if (!state.pushList.length) {
+      el.tgPushPreviewChips.innerHTML = '<span class="tg-push-empty">暂无品种，请在右侧「自选」点击交易对前的 🔔 加入</span>';
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    state.pushList.forEach((item) => {
+      const chip = document.createElement('span');
+      chip.className = 'tg-push-chip';
+      chip.innerHTML = `${getTabDisplayLabel(item.symbol)} <em>${getMarketDisplayLabel(item.market)}</em><button type="button" title="移出推送列表">×</button>`;
+      chip.querySelector('button').addEventListener('click', () => {
+        removeFromPushList(item.market, item.symbol);
+      });
+      frag.appendChild(chip);
+    });
+    el.tgPushPreviewChips.appendChild(frag);
+  }
+
   function renderTgStatus(cfg, stats) {
+    const isRunning = Boolean(cfg && cfg.enabled && cfg.hasToken && cfg.chatId);
     if (el.tgTabDot) {
-      el.tgTabDot.classList.toggle('active', Boolean(cfg && cfg.enabled && cfg.hasToken && cfg.chatId));
+      el.tgTabDot.classList.toggle('active', isRunning);
+    }
+    if (el.tgModeBadge) {
+      el.tgModeBadge.classList.toggle('on', isRunning);
+      el.tgModeBadge.textContent = isRunning ? '运行中' : '已暂停';
     }
     if (!el.tgStatusBar) return;
     if (!cfg || !cfg.hasToken || !cfg.chatId) {
@@ -6602,7 +6760,7 @@
     }
     if (!cfg.enabled) {
       el.tgStatusBar.className = 'tg-status-bar';
-      el.tgStatusBar.textContent = `状态：已保存配置（已暂停）· 活跃预警 ${stats?.activeAlerts ?? 0} 条 · 自选 ${stats?.watchlistCount ?? 0} 品种`;
+      el.tgStatusBar.textContent = `状态：已保存配置（已暂停）· 活跃预警 ${stats?.activeAlerts ?? 0} 条 · 推送列表 ${state.pushList.length} 品种`;
       return;
     }
     if (stats?.lastError) {
@@ -6615,7 +6773,7 @@
       : '等待首轮巡检';
     const lastSig = stats?.lastSignalText ? ` · 最近推送：${stats.lastSignalText}` : '';
     el.tgStatusBar.className = 'tg-status-bar ok';
-    el.tgStatusBar.textContent = `状态：VPS 24h 运行中 · 活跃预警 ${stats?.activeAlerts ?? 0} 条 · 监控自选 ${stats?.watchlistCount ?? 0} 品种 · 上次巡检 ${lastCheckStr}${lastSig}`;
+    el.tgStatusBar.textContent = `状态：VPS 24h 运行中 · 活跃预警 ${stats?.activeAlerts ?? 0} 条 · 推送列表 ${state.pushList.length} 品种 · 上次巡检 ${lastCheckStr}${lastSig}`;
   }
 
   async function loadTelegramConfig(silent = false) {
@@ -6638,10 +6796,12 @@
       if (el.tgPriceAlertsToggle) el.tgPriceAlertsToggle.checked = Boolean(cfg.priceAlerts);
       if (el.tgEmaCrossToggle) el.tgEmaCrossToggle.checked = Boolean(cfg.emaCross);
       if (el.tgPreAlertToggle) el.tgPreAlertToggle.checked = Boolean(cfg.includePreAlert);
-      const tfs = Array.isArray(cfg.emaTimeframes) ? cfg.emaTimeframes : ['4h', '1d'];
+      const tfs = Array.isArray(cfg.emaTimeframes) ? cfg.emaTimeframes : ['15m', '1h', '4h', '1d'];
+      if (el.tgTf15m) el.tgTf15m.checked = tfs.includes('15m');
       if (el.tgTf1h) el.tgTf1h.checked = tfs.includes('1h');
       if (el.tgTf4h) el.tgTf4h.checked = tfs.includes('4h');
       if (el.tgTf1d) el.tgTf1d.checked = tfs.includes('1d');
+      renderTgPushChips();
       renderTgStatus(cfg, stats);
     } catch (err) {
       if (!silent) showToast(`读取 Telegram 配置失败: ${err.message}`, true);
@@ -6650,6 +6810,7 @@
 
   function collectTgFormPayload() {
     const tfs = [];
+    if (el.tgTf15m && el.tgTf15m.checked) tfs.push('15m');
     if (el.tgTf1h && el.tgTf1h.checked) tfs.push('1h');
     if (el.tgTf4h && el.tgTf4h.checked) tfs.push('4h');
     if (el.tgTf1d && el.tgTf1d.checked) tfs.push('1d');
@@ -6659,7 +6820,7 @@
       chatId: (el.tgChatIdInput?.value || '').trim(),
       priceAlerts: Boolean(el.tgPriceAlertsToggle && el.tgPriceAlertsToggle.checked),
       emaCross: Boolean(el.tgEmaCrossToggle && el.tgEmaCrossToggle.checked),
-      emaTimeframes: tfs.length ? tfs : ['4h', '1d'],
+      emaTimeframes: tfs,
       includePreAlert: Boolean(el.tgPreAlertToggle && el.tgPreAlertToggle.checked),
     };
   }
@@ -6668,6 +6829,14 @@
     const payload = collectTgFormPayload();
     if (el.tgSaveBtn) el.tgSaveBtn.disabled = true;
     try {
+      // Immediately persist latest Push List & Alerts to VPS before saving TG config
+      savePushListAndSync();
+      await fetch('/api/profiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profiles: { __pushlist__: symbolProfiles.__pushlist__ } }),
+      }).catch(() => {});
+      syncAlertsToVps();
       const res = await fetch('/api/telegram/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -6675,9 +6844,8 @@
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      syncAlertsToVps();
       await loadTelegramConfig(true);
-      showToast('✅ Telegram 24h 推送配置已保存到 VPS！');
+      showToast('✅ Telegram 24h 推送配置与推送列表已同步到 VPS！');
     } catch (err) {
       showToast(`保存失败：${err.message}`, true);
     } finally {
@@ -7180,7 +7348,11 @@
             state.watchlist = normalizeWatchlistItems(p.watchlist);
             state.watchlistUpdatedAt = Date.now();
           }
-          if (['all', 'futures', 'spot', 'us'].includes(p.watchlistFilter)) {
+          if (Array.isArray(p.pushList)) {
+            state.pushList = normalizeWatchlistItems(p.pushList);
+            state.pushListUpdatedAt = Date.now();
+          }
+          if (['all', 'futures', 'spot', 'us', 'push'].includes(p.watchlistFilter)) {
             state.watchlistFilter = p.watchlistFilter;
           }
           if (p.chartTheme === 'light' || p.chartTheme === 'dark') {
@@ -7634,8 +7806,9 @@
 
   if (el.wlAddBtn) {
     el.wlAddBtn.addEventListener('click', () => {
-      const preset = state.watchlistFilter === 'all' ? state.market : state.watchlistFilter;
-      openSymbolModal(false, true, preset);
+      const isPush = state.watchlistFilter === 'push';
+      const preset = (state.watchlistFilter === 'all' || isPush) ? state.market : state.watchlistFilter;
+      openSymbolModal(false, true, preset, isPush);
     });
   }
 
@@ -8152,6 +8325,17 @@
   if (el.tgDetectChatBtn) el.tgDetectChatBtn.addEventListener('click', detectTelegramChatId);
   if (el.tgSaveBtn) el.tgSaveBtn.addEventListener('click', saveTelegramConfig);
   if (el.tgTestBtn) el.tgTestBtn.addEventListener('click', sendTelegramTestMsg);
+  if (el.tgManagePushListBtn) {
+    el.tgManagePushListBtn.addEventListener('click', () => {
+      el.alertsModalBackdrop.classList.add('hidden');
+      state.activeRailTab = 'watchlist';
+      state.watchlistFilter = 'push';
+      persistPrefs(false);
+      applyPanelState('expanded', true);
+      renderWatchlistPanel();
+      syncWatchlistLiveStream();
+    });
+  }
   el.alertsModalClose.addEventListener('click', () => el.alertsModalBackdrop.classList.add('hidden'));
   el.alertsModalBackdrop.addEventListener('click', (e) => {
     if (e.target === el.alertsModalBackdrop) el.alertsModalBackdrop.classList.add('hidden');
