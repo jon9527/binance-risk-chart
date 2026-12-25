@@ -1233,68 +1233,32 @@ def _fetch_bars_for_ema(market, symbol, tf):
 
 
 def _format_ema_signal_message(mkt, sym, tf, sig_type, close_p, ema21_v, ema200_v, bar_close_ts):
-    """Per-timeframe distinct visual templates & colorblind-safe direction icons (🔵 ▲ 多 / 🟠 ▼ 空)."""
+    """Ultra-clean, airy 3-line Telegram templates differentiated by timeframe color & direction."""
     sym_e = html.escape(sym)
     mkt_s = _mkt_cn(mkt)
     c_str = _fmt_price_str(close_p)
-    e21_str = _fmt_price_str(ema21_v)
-    e200_str = _fmt_price_str(ema200_v)
-    diff_pct = ((close_p - ema200_v) / max(1e-9, ema200_v)) * 100.0
-    diff_str = f'{diff_pct:+.2f}%'
-    t_str = _fmt_bj_time(bar_close_ts)
+
+    tf_headers = {
+        '15m': '⚪️ <b>15M</b>',
+        '1h':  '🩵 <b>1H</b>',
+        '4h':  '🟣 <b>4H 波段</b>',
+        '1d':  '🟨 <b>1D 日线</b>',
+    }
+    tf_tag = tf_headers.get(tf, f'⚪️ <b>{html.escape(tf.upper())}</b>')
 
     if sig_type == 'golden':
-        dir_badge = '🔵 <b>▲ 多</b> · EMA21 金叉上穿 EMA200'
-        dir_short = '🔵 <b>▲ 多头金叉</b>（EMA21 上穿 EMA200）'
+        dir_line = '🔵 <b>做多 ▲</b>  ·  EMA金叉'
     elif sig_type == 'dead':
-        dir_badge = '🟠 <b>▼ 空</b> · EMA21 死叉下穿 EMA200'
-        dir_short = '🟠 <b>▼ 空头死叉</b>（EMA21 下穿 EMA200）'
+        dir_line = '🟠 <b>做空 ▼</b>  ·  EMA死叉'
     elif sig_type == 'dot_up':
-        dir_badge = '🔵 <b>● 多头先行</b> · 连续 3 根站稳 EMA200'
-        dir_short = '🔵 <b>● 多头先行预警</b>（站稳 EMA200）'
+        dir_line = '🔵 <b>多头预警 ●</b>  ·  站稳EMA200'
     else:
-        dir_badge = '🟠 <b>● 空头先行</b> · 连续 3 根跌破 EMA200'
-        dir_short = '🟠 <b>● 空头先行预警</b>（跌破 EMA200）'
+        dir_line = '🟠 <b>空头预警 ●</b>  ·  跌破EMA200'
 
-    if tf == '15m':
-        # ⚪️ Compact silver template for fast 15m intraday pings
-        return (
-            f'⚪️ <b>[15m 短线] {sym_e} · {mkt_s}</b>\n'
-            f'{dir_short}\n'
-            f'现价 <code>{c_str}</code>  |  EMA21 <code>{e21_str}</code>  |  EMA200 <code>{e200_str}</code>\n'
-            f'⏱ {t_str} (已收线)'
-        )
-
-    if tf == '1h':
-        # 🩵 Ice-Blue template for 1h intraday trend
-        return (
-            f'🩵 <b>【1H 日内】{sym_e} · {mkt_s}</b>\n'
-            f'────────────────\n'
-            f'信号：{dir_badge}\n'
-            f'收盘：<code>{c_str}</code>（距EMA200 {diff_str}）\n'
-            f'均线：EMA21 <code>{e21_str}</code> / EMA200 <code>{e200_str}</code>\n'
-            f'⏰ 收线：{t_str}'
-        )
-
-    if tf == '4h':
-        # 🟣 Bold Purple framed template for 4h core swing signals
-        return (
-            f'🟣 ══ <b>【4H 核心波段】{sym_e} · {mkt_s}</b> ══\n'
-            f'方向：{dir_badge}\n'
-            f'💰 收盘价：<code>{c_str}</code>（偏离EMA200 {diff_str}）\n'
-            f'📊 EMA21：<code>{e21_str}</code>  |  EMA200：<code>{e200_str}</code>\n'
-            f'⏰ 确认时间：{t_str}'
-        )
-
-    # 🟨 High-priority Gold boxed template for 1d macro trend reversals
     return (
-        f'🟨 ★★★ <b>【1D 日线大趋势】{sym_e} · {mkt_s}</b> ★★★\n'
-        f'┏━━━━━━━━━━━━━━━━━━\n'
-        f'┃ {dir_badge}\n'
-        f'┃ 💰 收盘价：<code>{c_str}</code>（偏离 {diff_str}）\n'
-        f'┃ 📊 EMA21：<code>{e21_str}</code> | EMA200：<code>{e200_str}</code>\n'
-        f'┃ ⏰ 日线收线：{t_str}\n'
-        f'┗━━━━━━━━━━━━━━━━━━'
+        f'{tf_tag}  ·  <b>{sym_e}</b> {mkt_s}\n\n'
+        f'{dir_line}\n'
+        f'现价  <code>{c_str}</code>'
     )
 
 
@@ -1356,13 +1320,12 @@ def _check_price_alerts_once(cfg):
         al['triggeredAt'] = now_ms
         changed = True
         arrow = '↗ 涨破' if al['dir'] == 'above' else '↘ 跌破'
-        note_line = f'\n📝 备注：{html.escape(al["note"])}' if al.get('note') else ''
+        note_line = f'\n备注  {html.escape(al["note"])}' if al.get('note') else ''
         msg = (
-            f'🔔 <b>到价预警触发 · {html.escape(al["symbol"])} ({_mkt_cn(al["market"])})</b>\n'
-            f'方向：{arrow} <code>{_fmt_price_str(target_p)}</code>\n'
-            f'现价：<code>{_fmt_price_str(cur_p)}</code>'
-            f'{note_line}\n'
-            f'时间：{_fmt_bj_time(now_ms)}'
+            f'🔔 <b>到价预警</b>  ·  <b>{html.escape(al["symbol"])}</b> {_mkt_cn(al["market"])}\n\n'
+            f'<b>{arrow}</b>  <code>{_fmt_price_str(target_p)}</code>\n'
+            f'现价  <code>{_fmt_price_str(cur_p)}</code>'
+            f'{note_line}'
         )
         try:
             send_telegram_text(cfg['botToken'], cfg['chatId'], msg)
