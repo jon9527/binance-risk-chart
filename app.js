@@ -4570,23 +4570,21 @@
 
     ctx.save();
     const startX = Math.max(0, Math.min(plotW, lastX));
-    // Subtle historical extension to the left of latest candle
+    ctx.strokeStyle = line;
+    ctx.lineWidth = 1.15;
+    ctx.setLineDash([4, 3]);
+
+    // Left of latest candle: identical width & dash, moderately softer opacity
     if (startX > 0) {
-      ctx.globalAlpha = 0.24;
-      ctx.strokeStyle = line;
-      ctx.lineWidth = 1;
-      ctx.setLineDash([3, 4]);
+      ctx.globalAlpha = 0.42;
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(startX, y);
       ctx.stroke();
     }
 
-    // Clean crisp K-line-colored live guide from latest candle to right price tag
+    // Right of latest candle: identical width & dash, brighter live guide to price tag
     ctx.globalAlpha = 0.85;
-    ctx.strokeStyle = line;
-    ctx.lineWidth = 1.3;
-    ctx.setLineDash([5, 3]);
     ctx.beginPath();
     ctx.moveTo(startX, y);
     ctx.lineTo(plotW, y);
