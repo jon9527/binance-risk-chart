@@ -4569,24 +4569,13 @@
     const { line } = getLiveCandleColors(isUp);
 
     ctx.save();
-    const startX = Math.max(0, Math.min(plotW, lastX));
+    // Single uniform dashed live-price line across the entire chart (TradingView / OpenMarket style)
     ctx.strokeStyle = line;
     ctx.lineWidth = 1.15;
+    ctx.globalAlpha = 0.72;
     ctx.setLineDash([4, 3]);
-
-    // Left of latest candle: identical width & dash, moderately softer opacity
-    if (startX > 0) {
-      ctx.globalAlpha = 0.42;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(startX, y);
-      ctx.stroke();
-    }
-
-    // Right of latest candle: identical width & dash, brighter live guide to price tag
-    ctx.globalAlpha = 0.85;
     ctx.beginPath();
-    ctx.moveTo(startX, y);
+    ctx.moveTo(0, y);
     ctx.lineTo(plotW, y);
     ctx.stroke();
     ctx.setLineDash([]);
