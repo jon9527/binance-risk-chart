@@ -8221,8 +8221,21 @@
     requestAnimationFrame(resizeCanvas);
   }
 
+  function syncSimRailVisibility() {
+    const supported = isSimSupportedInterval(state.interval);
+    if (el.rightToolRail) {
+      const simBtn = el.rightToolRail.querySelector('.right-rail-item[data-rail-tab="sim"]');
+      if (simBtn) simBtn.classList.toggle('hidden', !supported);
+    }
+    if (!supported && state.activeRailTab === 'sim') {
+      state.activeRailTab = 'main';
+      applyRailTabState(false);
+    }
+  }
+
   function applyRailTabState(save = true) {
-    if (!['main', 'tools', 'watchlist', 'sim'].includes(state.activeRailTab)) {
+    const simSupported = isSimSupportedInterval(state.interval);
+    if (!['main', 'tools', 'watchlist', 'sim'].includes(state.activeRailTab) || (!simSupported && state.activeRailTab === 'sim')) {
       state.activeRailTab = 'main';
     }
     const isExpanded = state.panelState === 'expanded';
@@ -8241,6 +8254,9 @@
     }
     if (el.rightToolRail) {
       el.rightToolRail.querySelectorAll('.right-rail-item').forEach((btn) => {
+        if (btn.dataset.railTab === 'sim') {
+          btn.classList.toggle('hidden', !simSupported);
+        }
         btn.classList.toggle('active', isExpanded && btn.dataset.railTab === state.activeRailTab);
       });
     }
@@ -9495,6 +9511,7 @@
 
   async function loadMarket() {
     closeCandleDetailCard();
+    syncSimRailVisibility();
     state.noMoreHistory = false;
     state.loadingOlder = false;
     state.tickerMeta = null;
@@ -9662,17 +9679,14 @@
   // - 1h  -> 今日 24 小时 (24 根 1h / 美股盘中 7 根)
   // - 4h  -> 本周 7 天 (42 根 4h / 美股 5 个交易日)
   // =========================================================================
-  const SIM_HORIZON_MAP = {
-    '1h': 'day',
-    '4h': 'week',
-  };
-
   function isSimSupportedInterval(interval) {
-    return Object.prototype.hasOwnProperty.call(SIM_HORIZON_MAP, interval || state.interval);
+    const iv = interval || state.interval;
+    return iv === '1h' || iv === '4h';
   }
 
   function getSimHorizonForInterval(interval) {
-    return SIM_HORIZON_MAP[interval || state.interval] || 'day';
+    const iv = interval || state.interval;
+    return iv === '4h' ? 'week' : 'day';
   }
 
   function simWeightedQuantile(items, q) {
@@ -10734,41 +10748,64 @@
       ctx.fillText(cap, capX + 4, barTop - 8);
     }
 
-    const drawSessionPill = (x, text, bg, fg) => {
-      if (x < 24 || x > plotW - 24) return;
+    const wdNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const slotTimeMs = (s) => (
+      r.useBarIndex
+        ? barIdxToAxisTimeMs(Math.round(indices[s]))
+        : (r.todayOpenTs + s * r.slotMs)
+    );
+    const fmtPillLabel = (ms, prefix) => {
+      if (!ms) return prefix || '';
+      const dt = new Date(ms);
+      const md = `${dt.getMonth() + 1}/${dt.getDate()}`;
+      const hm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      const wd = wdNames[dt.getDay()];
+      if (r.horizon === 'week') {
+        if (r.sessionType === 'us') {
+          return prefix ? `${prefix} ${wd} ${md}` : `${wd} ${md}`;
+        }
+        return prefix ? `${prefix} ${wd} ${md}` : `${wd} ${md} ${hm}`;
+      }
+      return prefix ? `${prefix} ${md} ${hm}` : `${md} ${hm}`;
+    };
+
+    const measurePill = (x, text) => {
       ctx.font = '700 10px -apple-system, BlinkMacSystemFont, "SF Mono", sans-serif';
-      const tw = ctx.measureText(text).width;
-      const pw = Math.ceil(tw + 10);
-      const ph = 18;
-      const px = Math.round(x - pw / 2);
-      const py = plotH - ph - 6;
+      const pw = Math.ceil(ctx.measureText(text).width + 12);
+      const px = Math.max(6, Math.min(plotW - pw - 6, Math.round(x - pw / 2)));
+      return { x, text, pw, ph: 18, px, right: px + pw };
+    };
+
+    const drawPillBox = (box, py, bg, fg) => {
+      if (!box || box.x < -30 || box.x > plotW + 30) return;
+      ctx.font = '700 10px -apple-system, BlinkMacSystemFont, "SF Mono", sans-serif';
       ctx.fillStyle = bg;
-      drawRoundRect(ctx, px, py, pw, ph, 5);
+      drawRoundRect(ctx, box.px, py, box.pw, box.ph, 5);
       ctx.fill();
       ctx.fillStyle = fg;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, px + pw / 2, py + ph / 2 + 0.5);
+      ctx.fillText(box.text, box.px + box.pw / 2, py + box.ph / 2 + 0.5);
     };
 
-    const fmtCloseTag = () => {
-      const endMs = r.useBarIndex
-        ? barIdxToAxisTimeMs(Math.round(indices[r.slotsPerDay]))
-        : (r.todayOpenTs + r.slotsPerDay * r.slotMs);
-      if (!endMs) return r.meta.closeTag;
-      const dt = new Date(endMs);
-      if (r.horizon === '4h' || r.horizon === 'day') {
-        return `${r.meta.closeTag} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-      }
-      return `${r.meta.closeTag} ${dt.getMonth() + 1}/${dt.getDate()}`;
-    };
+    const openText = fmtPillLabel(slotTimeMs(0), r.meta.openTag);
+    const cutText = fmtPillLabel(slotTimeMs(anchorS), '');
+    const closeText = fmtPillLabel(slotTimeMs(r.slotsPerDay), r.meta.closeTag);
 
-    drawSessionPill(xOpen, r.meta.openTag, isLight ? '#059669' : '#10b981', '#ffffff');
-    if (Math.abs(xCut - xOpen) > 36 && Math.abs(xClose - xCut) > 36) {
-      drawSessionPill(xCut, formatSimCutPill(r), isLight ? '#0284c7' : '#06b6d4', '#ffffff');
+    const openBox = xOpen >= -30 && xOpen <= plotW + 30 ? measurePill(xOpen, openText) : null;
+    const closeBox = xClose >= -30 && xClose <= plotW + 30 ? measurePill(xClose, closeText) : null;
+    const cutBox = xCut >= -30 && xCut <= plotW + 30 ? measurePill(xCut, cutText) : null;
+
+    const basePy = plotH - 24;
+    const overlaps = (a, b) => a && b && a.px < b.right + 5 && b.px < a.right + 5;
+
+    if (openBox) drawPillBox(openBox, basePy, isLight ? '#059669' : '#10b981', '#ffffff');
+    if (closeBox && !overlaps(openBox, closeBox)) {
+      drawPillBox(closeBox, basePy, isLight ? '#e11d48' : '#ea580c', '#ffffff');
     }
-    if (Math.abs(xClose - xOpen) > 48) {
-      drawSessionPill(xClose, fmtCloseTag(), isLight ? '#e11d48' : '#ea580c', '#ffffff');
+    if (cutBox) {
+      const cutPy = (overlaps(cutBox, openBox) || overlaps(cutBox, closeBox)) ? (basePy - 22) : basePy;
+      drawPillBox(cutBox, cutPy, isLight ? '#0284c7' : '#06b6d4', '#ffffff');
     }
 
     ctx.restore();
