@@ -2794,6 +2794,7 @@ body[data-theme="light"] .wl-push-btn.active {
   font-weight: 700;
   color: var(--text-primary);
   letter-spacing: -0.01em;
+  min-width: 44px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2802,6 +2803,8 @@ body[data-theme="light"] .wl-push-btn.active {
 .wl-mkt-tag {
   font-size: 9px;
   font-weight: 700;
+  min-width: 29px;
+  text-align: center;
   padding: 1px 4.5px;
   border-radius: 3.5px;
   line-height: 1.25;
