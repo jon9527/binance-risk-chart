@@ -15,6 +15,7 @@ import datetime
 import gzip
 import html
 import json
+import math
 import mimetypes
 import os
 import threading
@@ -2032,9 +2033,12 @@ DEFAULT_TG_CONFIG = {
     'emaCross': True,
     'emaTimeframes': ['15m', '1h', '4h', '1d'],
     'includePreAlert': False,
+    'simDigest': False,
+    'simDigestTimes': ['08:15', '20:15'],
 }
 
 VALID_EMA_TFS = ('15m', '1h', '4h', '1d')
+VALID_DIGEST_TIMES = ('08:15', '12:15', '20:15')
 
 
 def load_tg_config():
@@ -2050,6 +2054,8 @@ def load_tg_config():
             pass
         tfs = [tf for tf in (cfg.get('emaTimeframes') or []) if tf in VALID_EMA_TFS]
         cfg['emaTimeframes'] = tfs if tfs else list(VALID_EMA_TFS)
+        dtimes = [t for t in (cfg.get('simDigestTimes') or []) if t in VALID_DIGEST_TIMES]
+        cfg['simDigestTimes'] = dtimes if dtimes else ['08:15', '20:15']
         return cfg
 
 
@@ -2087,6 +2093,11 @@ def save_tg_config(incoming):
         if 'emaTimeframes' in incoming and isinstance(incoming['emaTimeframes'], list):
             tfs = [tf for tf in incoming['emaTimeframes'] if tf in VALID_EMA_TFS]
             cur['emaTimeframes'] = tfs
+        if 'simDigest' in incoming:
+            cur['simDigest'] = bool(incoming['simDigest'])
+        if 'simDigestTimes' in incoming and isinstance(incoming['simDigestTimes'], list):
+            dtimes = [t for t in incoming['simDigestTimes'] if t in VALID_DIGEST_TIMES]
+            cur['simDigestTimes'] = dtimes if dtimes else ['08:15', '20:15']
         tmp = TG_CONFIG_FILE + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(cur, f, ensure_ascii=False, separators=(',', ':'))
@@ -2628,9 +2639,222 @@ def _scan_ema_cross_once(cfg, target_tfs=None):
         save_tg_seen(seen)
 
 
+def _py_weighted_quantile(items, q):
+    n = len(items)
+    if n == 0:
+        return 0.0
+    if n == 1:
+        return items[0][0]
+    tw = sum(w for _, w in items)
+    if tw <= 0:
+        return items[int((n - 1) * q)][0]
+    target = q * tw
+    cum = 0.0
+    for i, (v, w) in enumerate(items):
+        nc = cum + w
+        if nc >= target:
+            if i == 0:
+                return v
+            frac = (target - cum) / max(1e-9, w)
+            pv = items[i - 1][0]
+            return pv + (v - pv) * max(0.0, min(1.0, frac))
+        cum = nc
+    return items[-1][0]
+
+
+def _compute_sim_summary_py(raw):
+    """Server-side mirror of app.js price-anchored simulator (with causal weekly trend matching)."""
+    if not raw or not raw.get('today') or not isinstance(raw.get('days'), list) or len(raw['days']) < 10:
+        return None
+    horizon = raw.get('horizon') or 'day'
+    slots = int(raw.get('slotsPerDay') or 24)
+    today_bars = raw['today'].get('bars') or []
+    t_open = float(raw['today'].get('o') or 0)
+    if not today_bars or t_open <= 0:
+        return None
+    cut_slot = max(1, min(slots - 1, len(today_bars)))
+    eff_len = min(cut_slot, len(today_bars))
+    t_high = max(b[0] for b in today_bars[:eff_len])
+    t_low = min(b[1] for b in today_bars[:eff_len])
+    t_hi_s = max(range(eff_len), key=lambda s: today_bars[s][0])
+    t_lo_s = min(range(eff_len), key=lambda s: today_bars[s][1])
+    t_ord = t_hi_s >= t_lo_s
+    t_close = today_bars[eff_len - 1][2]
+    today_atr = max(0.002, float(raw.get('todayAtrPct') or 0.025))
+    norm = max(0.003, today_atr)
+    cp_idx = [max(0, min(eff_len - 1, round((eff_len - 1) * f))) for f in (0.0, 0.25, 0.5, 0.75, 1.0)]
+
+    days = raw['days']
+    trend_feat = None
+    today_zf = 0.0
+    today_zs = 0.0
+    if horizon == 'week' and len(days) >= 25:
+        opens = [float(d.get('o') or 0) for d in days]
+        trend_feat = []
+        for i, d in enumerate(days):
+            oi = opens[i]
+            ai = max(0.002, float(d.get('a') or today_atr))
+            if i < 5 or oi <= 0:
+                trend_feat.append((0.0, 0.0))
+                continue
+            hf = [x for x in opens[max(0, i - 6):i] if x > 0]
+            hs = [x for x in opens[max(0, i - 20):i] if x > 0]
+            mf = sum(hf) / len(hf) if hf else oi
+            ms = sum(hs) / len(hs) if hs else oi
+            zf = max(-3.0, min(3.0, ((oi - mf) / mf) / (ai * 2.5)))
+            zs = max(-3.0, min(3.0, ((oi - ms) / ms) / (ai * 4.0)))
+            trend_feat.append((zf, zs))
+        hf = [x for x in opens[max(0, len(opens) - 6):] if x > 0]
+        hs = [x for x in opens[max(0, len(opens) - 20):] if x > 0]
+        mf = sum(hf) / len(hf) if hf else t_open
+        ms = sum(hs) / len(hs) if hs else t_open
+        today_zf = max(-3.0, min(3.0, ((t_open - mf) / mf) / (today_atr * 2.5)))
+        today_zs = max(-3.0, min(3.0, ((t_open - ms) / ms) / (today_atr * 4.0)))
+
+    scored = []
+    for i, day in enumerate(days):
+        h = day.get('h')
+        if not isinstance(h, list) or len(h) < slots:
+            continue
+        datr = max(0.0015, float(day.get('a') or today_atr))
+        sc = max(0.45, min(2.2, today_atr / datr))
+        dh = max(h[s][0] * sc for s in range(cut_slot))
+        dl = min(h[s][1] * sc for s in range(cut_slot))
+        dhi_s = max(range(cut_slot), key=lambda s: h[s][0])
+        dlo_s = min(range(cut_slot), key=lambda s: h[s][1])
+        dc = h[cut_slot - 1][2] * sc
+        shift = t_close - dc
+        post_h = max(h[s][0] * sc for s in range(cut_slot, slots))
+        post_l = min(h[s][1] * sc for s in range(cut_slot, slots))
+        anch_c = h[slots - 1][2] * sc + shift
+        anch_hi = max(t_close, post_h + shift)
+        anch_lo = min(t_close, post_l + shift)
+        perr = sum(abs(h[idx][2] * sc - today_bars[idx][2]) for idx in cp_idx) / len(cp_idx)
+        ord_p = 0.10 if (eff_len >= 2 and ((dhi_s >= dlo_s) != t_ord)) else 0.0
+        tr_p = (0.18 * (0.5 * abs(trend_feat[i][0] - today_zf) + 0.5 * abs(trend_feat[i][1] - today_zs))) if trend_feat else 0.0
+        dist = (
+            0.32 * abs(dc - t_close) / norm
+            + 0.23 * abs(dh - t_high) / norm
+            + 0.23 * abs(dl - t_low) / norm
+            + 0.22 * perr / norm
+            + ord_p
+            + tr_p
+        )
+        scored.append((dist, anch_c, anch_hi, anch_lo))
+
+    if len(scored) < 10:
+        return None
+    scored.sort(key=lambda x: x[0])
+    ratio = 0.22 if horizon == 'week' else 0.16
+    tk = min(len(scored), max(26, min(120, round(len(scored) * ratio))))
+    matched = scored[:tk]
+    md = max(0.14, matched[len(matched) // 2][0] or 0.25)
+    ws = [math.exp(-0.5 * (x[0] / md) ** 2) for x in matched]
+    tw = max(1e-9, sum(ws))
+    pct_up = int(round(sum(w for x, w in zip(matched, ws) if x[1] >= 0) / tw * 100))
+    pct_dn = 100 - pct_up
+    highs = sorted([(x[2], w) for x, w in zip(matched, ws)], key=lambda kv: kv[0])
+    lows = sorted([(x[3], w) for x, w in zip(matched, ws)], key=lambda kv: kv[0])
+    hi50 = _py_weighted_quantile(highs, 0.50)
+    lo50 = _py_weighted_quantile(lows, 0.50)
+    cur_price = t_open * (1.0 + t_close)
+    return {
+        'curPrice': cur_price,
+        'pctUp': pct_up,
+        'pctDn': pct_dn,
+        'hi50Price': t_open * (1.0 + hi50),
+        'lo50Price': t_open * (1.0 + lo50),
+        'matched': len(matched),
+    }
+
+
+def _build_sim_digest_message(push_items, slot_label=''):
+    items = (push_items or [])[:10]
+    if not items:
+        return None
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    now_dt = datetime.datetime.now(tz)
+    tag = slot_label or now_dt.strftime('%H:%M')
+    blocks = []
+    for mkt, sym in items:
+        try:
+            wk_raw = build_weekly_sim(mkt, sym)
+            dy_raw = build_daily_sim(mkt, sym)
+            wk = _compute_sim_summary_py(wk_raw)
+            dy = _compute_sim_summary_py(dy_raw)
+            if not wk and not dy:
+                continue
+            cur_p = (dy or wk)['curPrice']
+            primary = wk or dy
+            if primary['pctUp'] >= 56:
+                dot = '🔵'
+            elif primary['pctDn'] >= 56:
+                dot = '🟠'
+            else:
+                dot = '⚪️'
+            short_sym = sym[:-4] if sym.endswith('USDT') and len(sym) > 4 else sym
+            lines = [f'{dot} <b>{html.escape(short_sym)}</b> {_mkt_cn(mkt)}  <code>{_fmt_price_str(cur_p)}</code>']
+            if wk:
+                w_dir = f'涨 {wk["pctUp"]}%' if wk['pctUp'] >= wk['pctDn'] else f'跌 {wk["pctDn"]}%'
+                lines.append(f'   本周  <b>{w_dir}</b>  ·  中位 <code>{_fmt_price_str(wk["lo50Price"])}</code> ~ <code>{_fmt_price_str(wk["hi50Price"])}</code>')
+            if dy:
+                d_dir = f'涨 {dy["pctUp"]}%' if dy['pctUp'] >= dy['pctDn'] else f'跌 {dy["pctDn"]}%'
+                lines.append(f'   今日  <b>{d_dir}</b>  ·  中位 <code>{_fmt_price_str(dy["lo50Price"])}</code> ~ <code>{_fmt_price_str(dy["hi50Price"])}</code>')
+            blocks.append('\n'.join(lines))
+        except Exception:
+            continue
+    if not blocks:
+        return None
+    header = (
+        f'📊 <b>概率速报 · {html.escape(tag)}</b> (UTC+8)\n'
+        f'监控 {len(blocks)} 品种 · 4h 本周7天 / 1h 今日24h'
+    )
+    footer = f'🕒 {now_dt.strftime("%m-%d %H:%M")}  ·  🔵偏多  🟠偏空  ⚪️均衡'
+    return header + '\n\n' + '\n\n'.join(blocks) + '\n\n' + footer
+
+
+def _check_sim_digest_once(cfg):
+    if not cfg.get('simDigest'):
+        return
+    dtimes = [t for t in (cfg.get('simDigestTimes') or []) if t in VALID_DIGEST_TIMES]
+    if not dtimes:
+        return
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    now_dt = datetime.datetime.now(tz)
+    cur_min = now_dt.hour * 60 + now_dt.minute
+    date_str = now_dt.strftime('%Y-%m-%d')
+    seen = load_tg_seen()
+    for slot_str in dtimes:
+        try:
+            hh, mm = [int(x) for x in slot_str.split(':')]
+            target_min = hh * 60 + mm
+        except Exception:
+            continue
+        if not (target_min <= cur_min <= target_min + 25):
+            continue
+        sig_key = f'sim_digest:{date_str}:{slot_str}'
+        if sig_key in seen:
+            continue
+        push_items = _get_monitored_watchlist()
+        if not push_items:
+            continue
+        msg = _build_sim_digest_message(push_items, slot_str)
+        if not msg:
+            continue
+        try:
+            send_telegram_text(cfg['botToken'], cfg['chatId'], msg)
+            seen[sig_key] = int(time.time() * 1000)
+            save_tg_seen(seen)
+            _tg_runtime['lastSignalText'] = f'概率速报 {slot_str} ({len(push_items)}品种)'
+            _tg_runtime['lastError'] = ''
+        except Exception as e:
+            _tg_runtime['lastError'] = f'概率速报: {e}'
+
+
 def _telegram_monitor_loop():
     last_fast_ema = 0.0
     last_slow_ema = 0.0
+    last_digest_chk = 0.0
     while True:
         try:
             cfg = load_tg_config()
@@ -2660,6 +2884,9 @@ def _telegram_monitor_loop():
                         last_slow_ema = now
                         _tg_runtime['lastEmaScanTs'] = int(now * 1000)
                         _scan_ema_cross_once(cfg, target_tfs=('1h', '4h', '1d'))
+                if cfg.get('simDigest') and (now - last_digest_chk >= 45.0):
+                    last_digest_chk = now
+                    _check_sim_digest_once(cfg)
         except Exception as e:
             _tg_runtime['lastError'] = str(e)
         _tg_wakeup.wait(timeout=10.0)
@@ -2857,10 +3084,35 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                         'emaCross': cfg['emaCross'],
                         'emaTimeframes': cfg['emaTimeframes'],
                         'includePreAlert': cfg['includePreAlert'],
+                        'simDigest': cfg.get('simDigest', False),
+                        'simDigestTimes': cfg.get('simDigestTimes', ['08:15', '20:15']),
                     },
                 }, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
             except Exception as e:
                 self._send_bytes(400, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+        if parsed.path == '/api/telegram/sim-digest':
+            try:
+                body = self._read_json_body() or {}
+                cfg = load_tg_config()
+                tok = str(body.get('botToken') or '').strip() or cfg.get('botToken', '')
+                cid = str(body.get('chatId') or '').strip() or cfg.get('chatId', '')
+                dry_run = bool(body.get('dryRun'))
+                push_items = _get_monitored_watchlist()
+                if not push_items:
+                    raise RuntimeError('推送列表为空，请先在自选列表中勾选监控品种')
+                msg = _build_sim_digest_message(push_items, '手动试发')
+                if not msg:
+                    raise RuntimeError('暂无足够历史数据生成概率速报')
+                if not dry_run:
+                    if not tok or not cid:
+                        raise RuntimeError('请先填写 Bot Token 和 Chat ID')
+                    send_telegram_text(tok, cid, msg)
+                    _tg_runtime['lastSignalText'] = f'概率速报试发 ({len(push_items)}品种)'
+                    _tg_runtime['lastError'] = ''
+                self._send_bytes(200, json.dumps({'ok': True, 'count': len(push_items), 'preview': msg}, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(400, json.dumps({'error': str(e)}, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
             return
         if parsed.path == '/api/telegram/detect-chat':
             try:
@@ -3010,6 +3262,8 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                     'emaCross': cfg['emaCross'],
                     'emaTimeframes': cfg['emaTimeframes'],
                     'includePreAlert': cfg['includePreAlert'],
+                    'simDigest': cfg.get('simDigest', False),
+                    'simDigestTimes': cfg.get('simDigestTimes', ['08:15', '20:15']),
                 },
                 'stats': {
                     'activeAlerts': active_alerts,

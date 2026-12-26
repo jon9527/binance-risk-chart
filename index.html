@@ -1287,6 +1287,23 @@
                 <span class="ui-switch-track"></span>
               </label>
             </div>
+
+            <div class="tg-rule-item subtle">
+              <div class="tg-rule-copy">
+                <span>定时概率速报（1h 今日 / 4h 本周）</span>
+                <small>将监控品种涨跌概率与中位目标打包为 1 条极简消息</small>
+              </div>
+              <label class="ui-switch sm">
+                <input type="checkbox" id="tgSimDigestToggle" />
+                <span class="ui-switch-track"></span>
+              </label>
+            </div>
+            <div class="tg-digest-row" id="tgDigestTimesRow">
+              <label class="tg-digest-chip"><input type="checkbox" id="tgDigest0815" value="08:15" checked /><span>08:15 早报</span></label>
+              <label class="tg-digest-chip"><input type="checkbox" id="tgDigest1215" value="12:15" /><span>12:15 午报</span></label>
+              <label class="tg-digest-chip"><input type="checkbox" id="tgDigest2015" value="20:15" checked /><span>20:15 晚报</span></label>
+              <button type="button" class="tg-link-btn" id="tgDigestTestBtn" title="立即发送一条当前概率速报到 Telegram">立即试发 →</button>
+            </div>
           </div>
 
           <!-- Linked Push List Section -->

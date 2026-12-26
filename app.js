@@ -982,6 +982,7 @@
     autoScaleBtn: document.getElementById('autoScaleBtn'),
     logScaleBtn: document.getElementById('logScaleBtn'),
 
+    ohlcBar: document.getElementById('ohlcBar'),
     ohlcSymbol: document.getElementById('ohlcSymbol'),
     ohlcO: document.getElementById('ohlcO'),
     ohlcH: document.getElementById('ohlcH'),
@@ -1192,6 +1193,11 @@
     tgTf4h: document.getElementById('tgTf4h'),
     tgTf1d: document.getElementById('tgTf1d'),
     tgPreAlertToggle: document.getElementById('tgPreAlertToggle'),
+    tgSimDigestToggle: document.getElementById('tgSimDigestToggle'),
+    tgDigest0815: document.getElementById('tgDigest0815'),
+    tgDigest1215: document.getElementById('tgDigest1215'),
+    tgDigest2015: document.getElementById('tgDigest2015'),
+    tgDigestTestBtn: document.getElementById('tgDigestTestBtn'),
     tgPushCountLabel: document.getElementById('tgPushCountLabel'),
     tgPushPreviewChips: document.getElementById('tgPushPreviewChips'),
     tgManagePushListBtn: document.getElementById('tgManagePushListBtn'),
@@ -2838,7 +2844,10 @@
       drawDailySimOverlay(plotW, plotH, pal);
     }
     if (hasVisibleTool && state.toolLayer === 'behind') {
+      ctx.save();
+      if (state.sim.showOverlay && state.sim.result) ctx.globalAlpha = 0.46;
       drawPositionTool(plotW, plotH, metrics);
+      ctx.restore();
     }
     if (state.inspectedBarIdx >= 0 && state.inspectedBarIdx < state.candles.length) {
       const ix = idxToX(state.inspectedBarIdx, plotW);
@@ -2875,7 +2884,10 @@
     drawAlertLines(plotW, plotH);
 
     if (hasVisibleTool && state.toolLayer !== 'behind') {
+      ctx.save();
+      if (state.sim.showOverlay && state.sim.result) ctx.globalAlpha = 0.46;
       drawPositionTool(plotW, plotH, metrics);
+      ctx.restore();
     }
 
     // Draw live price line ABOVE position box so current market price is never obscured
@@ -7396,6 +7408,11 @@
       if (el.tgPriceAlertsToggle) el.tgPriceAlertsToggle.checked = Boolean(cfg.priceAlerts);
       if (el.tgEmaCrossToggle) el.tgEmaCrossToggle.checked = Boolean(cfg.emaCross);
       if (el.tgPreAlertToggle) el.tgPreAlertToggle.checked = Boolean(cfg.includePreAlert);
+      if (el.tgSimDigestToggle) el.tgSimDigestToggle.checked = Boolean(cfg.simDigest);
+      const dtimes = Array.isArray(cfg.simDigestTimes) ? cfg.simDigestTimes : ['08:15', '20:15'];
+      if (el.tgDigest0815) el.tgDigest0815.checked = dtimes.includes('08:15');
+      if (el.tgDigest1215) el.tgDigest1215.checked = dtimes.includes('12:15');
+      if (el.tgDigest2015) el.tgDigest2015.checked = dtimes.includes('20:15');
       const tfs = Array.isArray(cfg.emaTimeframes) ? cfg.emaTimeframes : ['15m', '1h', '4h', '1d'];
       if (el.tgTf15m) el.tgTf15m.checked = tfs.includes('15m');
       if (el.tgTf1h) el.tgTf1h.checked = tfs.includes('1h');
@@ -7414,6 +7431,10 @@
     if (el.tgTf1h && el.tgTf1h.checked) tfs.push('1h');
     if (el.tgTf4h && el.tgTf4h.checked) tfs.push('4h');
     if (el.tgTf1d && el.tgTf1d.checked) tfs.push('1d');
+    const dtimes = [];
+    if (el.tgDigest0815 && el.tgDigest0815.checked) dtimes.push('08:15');
+    if (el.tgDigest1215 && el.tgDigest1215.checked) dtimes.push('12:15');
+    if (el.tgDigest2015 && el.tgDigest2015.checked) dtimes.push('20:15');
     return {
       enabled: Boolean(el.tgEnabledToggle && el.tgEnabledToggle.checked),
       botToken: (el.tgTokenInput?.value || '').trim(),
@@ -7423,6 +7444,8 @@
       emaCross: Boolean(el.tgEmaCrossToggle && el.tgEmaCrossToggle.checked),
       emaTimeframes: tfs,
       includePreAlert: Boolean(el.tgPreAlertToggle && el.tgPreAlertToggle.checked),
+      simDigest: Boolean(el.tgSimDigestToggle && el.tgSimDigestToggle.checked),
+      simDigestTimes: dtimes.length ? dtimes : ['08:15', '20:15'],
     };
   }
 
@@ -7533,6 +7556,39 @@
       showToast(`测试发送失败：${err.message}`, true);
     } finally {
       if (el.tgTestBtn) el.tgTestBtn.disabled = false;
+    }
+  }
+
+  async function sendTelegramSimDigestNow() {
+    const payload = collectTgFormPayload();
+    if (el.tgDigestTestBtn) {
+      el.tgDigestTestBtn.disabled = true;
+      el.tgDigestTestBtn.textContent = '生成中...';
+    }
+    try {
+      savePushListAndSync();
+      await fetch('/api/profiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profiles: { __pushlist__: symbolProfiles.__pushlist__ } }),
+      }).catch(() => {});
+      const res = await fetch('/api/telegram/sim-digest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ botToken: payload.botToken, chatId: payload.chatId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      renderTgStatus(null, null, `✓ 已发送概率速报（${data.count} 品种），请查看 Telegram`, 'ok');
+      showToast(`📊 概率速报已发送（${data.count} 品种）`);
+    } catch (err) {
+      renderTgStatus(null, null, `速报失败：${err.message}`, 'err');
+      showToast(`速报失败：${err.message}`, true);
+    } finally {
+      if (el.tgDigestTestBtn) {
+        el.tgDigestTestBtn.disabled = false;
+        el.tgDigestTestBtn.textContent = '立即试发 →';
+      }
     }
   }
 
@@ -9095,6 +9151,7 @@
   if (el.tgDetectChatBtn) el.tgDetectChatBtn.addEventListener('click', detectTelegramChatId);
   if (el.tgSaveBtn) el.tgSaveBtn.addEventListener('click', saveTelegramConfig);
   if (el.tgTestBtn) el.tgTestBtn.addEventListener('click', sendTelegramTestMsg);
+  if (el.tgDigestTestBtn) el.tgDigestTestBtn.addEventListener('click', sendTelegramSimDigestNow);
   if (el.tgManagePushListBtn) {
     el.tgManagePushListBtn.addEventListener('click', () => {
       el.alertsModalBackdrop.classList.add('hidden');
@@ -9925,6 +9982,44 @@
     // 5-point trajectory checkpoints for sharper path-shape matching
     const cpIdx = [0, 0.25, 0.5, 0.75, 1.0].map((f) => Math.max(0, Math.min(effectiveTodayLen - 1, Math.round((effectiveTodayLen - 1) * f))));
 
+    // Backtest-proven causal weekly macro trend-regime matching (horizon === 'week' only):
+    // strictly uses prior weeks' opening prices so bull/bear weeks align accurately without lookahead
+    let trendFeat = null;
+    let todayZf = 0;
+    let todayZs = 0;
+    if (horizon === 'week' && raw.days.length >= 25) {
+      const opens = raw.days.map((d) => Number(d.o) || 0);
+      trendFeat = new Array(raw.days.length);
+      for (let i = 0; i < raw.days.length; i++) {
+        const oi = opens[i];
+        const ai = Math.max(0.002, Number(raw.days[i].a) || todayAtr);
+        if (i < 5 || oi <= 0) {
+          trendFeat[i] = [0, 0];
+          continue;
+        }
+        let sf = 0, cf = 0;
+        for (let k = Math.max(0, i - 6); k < i; k++) { if (opens[k] > 0) { sf += opens[k]; cf++; } }
+        let ss = 0, cs = 0;
+        for (let k = Math.max(0, i - 20); k < i; k++) { if (opens[k] > 0) { ss += opens[k]; cs++; } }
+        const maF = cf ? (sf / cf) : oi;
+        const maS = cs ? (ss / cs) : oi;
+        const zf = Math.max(-3, Math.min(3, ((oi - maF) / maF) / (ai * 2.5)));
+        const zs = Math.max(-3, Math.min(3, ((oi - maS) / maS) / (ai * 4.0)));
+        trendFeat[i] = [zf, zs];
+      }
+      if (tOpen > 0) {
+        const nD = opens.length;
+        let sf = 0, cf = 0;
+        for (let k = Math.max(0, nD - 6); k < nD; k++) { if (opens[k] > 0) { sf += opens[k]; cf++; } }
+        let ss = 0, cs = 0;
+        for (let k = Math.max(0, nD - 20); k < nD; k++) { if (opens[k] > 0) { ss += opens[k]; cs++; } }
+        const maF = cf ? (sf / cf) : tOpen;
+        const maS = cs ? (ss / cs) : tOpen;
+        todayZf = Math.max(-3, Math.min(3, ((tOpen - maF) / maF) / (todayAtr * 2.5)));
+        todayZs = Math.max(-3, Math.min(3, ((tOpen - maS) / maS) / (todayAtr * 4.0)));
+      }
+    }
+
     const scored = [];
     for (let i = 0; i < raw.days.length; i++) {
       const day = raw.days[i];
@@ -9976,13 +10071,17 @@
       }
       const pathErr = shapeSum / cpIdx.length;
       const orderPen = effectiveTodayLen >= 2 && ((dHighSlot >= dLowSlot) !== tOrderUp) ? 0.10 : 0.0;
+      const trendPen = trendFeat && trendFeat[i]
+        ? 0.18 * (0.5 * Math.abs(trendFeat[i][0] - todayZf) + 0.5 * Math.abs(trendFeat[i][1] - todayZs))
+        : 0.0;
 
       const dist =
         0.32 * (Math.abs(dClose - tClose) / norm) +
         0.23 * (Math.abs(dHigh - tHigh) / norm) +
         0.23 * (Math.abs(dLow - tLow) / norm) +
         0.22 * (pathErr / norm) +
-        orderPen;
+        orderPen +
+        trendPen;
 
       scored.push({
         day,
@@ -10275,7 +10374,17 @@
   function measureSimHeaderClearance() {
     const ohlcBottom = el.ohlcBar ? (el.ohlcBar.offsetTop + el.ohlcBar.offsetHeight) : 46;
     const mtfBottom = el.mtfStrip ? (el.mtfStrip.offsetTop + el.mtfStrip.offsetHeight) : 34;
-    state.sim.headerClearance = Math.max(54, Math.max(ohlcBottom, mtfBottom) + 18);
+    const nextVal = Math.max(58, Math.max(ohlcBottom, mtfBottom) + 24);
+    if (Math.abs((state.sim.headerClearance || 0) - nextVal) >= 2) {
+      state.sim.headerClearance = nextVal;
+      if (state.sim.showOverlay && state.sim.result) scheduleRender();
+    }
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const simHdrObserver = new ResizeObserver(() => measureSimHeaderClearance());
+    if (el.ohlcBar) simHdrObserver.observe(el.ohlcBar);
+    if (el.mtfStrip) simHdrObserver.observe(el.mtfStrip);
   }
 
   function fetchDailySimShared(market, symbol, horizon) {
@@ -10721,7 +10830,7 @@
     });
 
     const barW = xClose - xOpen;
-    const barTop = Math.min(state.sim.headerClearance || 64, Math.max(54, plotH * 0.28));
+    const barTop = Math.min(state.sim.headerClearance || 68, Math.max(72, plotH * 0.34));
     if (barW >= 60) {
       const barH = 11;
       const hist = focusDown ? r.loTimeHist : r.hiTimeHist;

@@ -3982,6 +3982,50 @@ body[data-theme="light"] .roll-badge.locked {
   gap: 10px;
 }
 
+.tg-digest-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.tg-digest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.14s ease;
+}
+
+.tg-digest-chip input {
+  display: none;
+}
+
+.tg-digest-chip:has(input:checked) {
+  border-color: rgba(34, 211, 238, 0.52);
+  background: rgba(34, 211, 238, 0.13);
+  color: #67e8f9;
+}
+
+body[data-theme="light"] .tg-digest-chip:has(input:checked) {
+  border-color: rgba(2, 132, 199, 0.45);
+  background: rgba(2, 132, 199, 0.12);
+  color: #0369a1;
+}
+
+.tg-digest-row .tg-link-btn {
+  margin-left: auto;
+}
+
 .tg-section-last {
   border-bottom: none;
 }
