@@ -8214,12 +8214,15 @@
       if (el.panelRestoreFab) el.panelRestoreFab.classList.add('hidden');
       if (el.panelToggleBtn) el.panelToggleBtn.classList.add('collapsed');
     }
-    if (nextState === 'expanded' && state.activeRailTab === 'sim') {
+    const resizedSync = nextState === 'expanded' && state.activeRailTab === 'sim';
+    if (resizedSync) {
       resizeCanvas();
     }
     applyRailTabState(false);
     if (save) persistPrefs(false);
-    requestAnimationFrame(resizeCanvas);
+    if (!resizedSync) {
+      requestAnimationFrame(resizeCanvas);
+    }
   }
 
   function syncSimRailVisibility() {
@@ -9694,12 +9697,22 @@
     // Quietly pre-warm sibling timeframes & pinned tabs in background
     scheduleSmartPrefetch();
 
-    // Refresh MTF Recursive Probability Simulator:
-    // 15m -> 当前4h | 1h -> 今日24h | 4h -> 本周7天 | 1d -> 本月1M
+    // Refresh MTF Recursive Probability Simulator (1h -> 今日24h | 4h -> 本周7天)
     if (state.sim.showOverlay || (state.panelState === 'expanded' && state.activeRailTab === 'sim')) {
       ensureDailySimLoaded(false);
     } else {
       state.sim.result = null;
+      // Quietly pre-warm current 1h/4h sim in background so clicking 模拟 renders in 1 instant frame (0 jitter)
+      if (isSimSupportedInterval(state.interval)) {
+        const preMkt = state.market;
+        const preSym = state.symbol;
+        const preH = getSimHorizonForInterval(state.interval);
+        setTimeout(() => {
+          if (state.market === preMkt && state.symbol === preSym && getSimHorizonForInterval(state.interval) === preH) {
+            prefetchDailySim(preMkt, preSym, preH);
+          }
+        }, 450);
+      }
     }
   }
 
@@ -10146,11 +10159,7 @@
     const meta = getHorizonMeta(horizon, state.market === 'us');
 
     if (el.simStatusBanner) {
-      if (state.sim.loading) {
-        const loadHint = horizon === 'week' ? '近 5 年周度历史' : '近 2 年 24h 日内历史';
-        el.simStatusBanner.textContent = `正在加载 ${formatDisplaySymbol(state.symbol)} ${loadHint}...`;
-        el.simStatusBanner.classList.remove('hidden');
-      } else if (state.sim.error) {
+      if (state.sim.error) {
         el.simStatusBanner.textContent = `加载失败：${state.sim.error}`;
         el.simStatusBanner.classList.remove('hidden');
       } else {
@@ -10160,7 +10169,7 @@
 
     const r = state.sim.result;
     if (!r) {
-      if (el.simTotalDaysBadge) el.simTotalDaysBadge.textContent = state.sim.loading ? '加载中' : meta.badgeTitle;
+      if (el.simTotalDaysBadge) el.simTotalDaysBadge.textContent = state.sim.loading ? `${meta.badgeTitle} · 加载中` : meta.badgeTitle;
       if (el.simVerdictBox && !state.sim.loading) {
         el.simVerdictBox.className = 'sim-verdict neutral';
         if (el.simVerdictMain) el.simVerdictMain.textContent = '历史样本不足，暂无法统计';
@@ -10172,7 +10181,9 @@
     const m = r.meta;
     const unitNoun = m.unit;
     if (el.simTotalDaysBadge) {
-      el.simTotalDaysBadge.textContent = `${m.badgeTitle} · 近${r.poolCount}${unitNoun}`;
+      el.simTotalDaysBadge.textContent = state.sim.loading
+        ? `${m.badgeTitle} · 更新中`
+        : `${m.badgeTitle} · 近${r.poolCount}${unitNoun}`;
     }
     if (el.simOutcomeHead) el.simOutcomeHead.textContent = m.outcomeHead;
     if (el.simTargetsTitle) el.simTargetsTitle.textContent = m.targetsTitle;
@@ -10783,13 +10794,10 @@
         : (r.todayOpenTs + s * r.slotMs)
     );
     const fmtCutLabel = (ms) => {
-      if (!ms) return '当前';
-      const dt = new Date(ms);
-      if (r.horizon === 'week') {
-        return wdNames[dt.getDay()];
+      if (r.horizon === 'week' && ms) {
+        return wdNames[new Date(ms).getDay()];
       }
-      const hm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-      return `当前 ${hm}`;
+      return '当前';
     };
 
     const measurePill = (x, text) => {
