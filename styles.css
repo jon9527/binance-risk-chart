@@ -2018,17 +2018,6 @@ body[data-theme="light"] .sim-chart-switch:has(input:checked) .sim-sw-dot {
   box-shadow: 0 0 5px rgba(2, 132, 199, 0.5);
 }
 
-.sim-chart-switch.bottom-sim-switch {
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 6px;
-  font-size: 11.5px;
-}
-
-.sim-chart-switch.hidden {
-  display: none;
-}
-
 .rail-candle-btn[data-style="hollow"] .cs-up-wick,
 .rail-candle-btn[data-style="hollow"] .cs-up-body {
   stroke: var(--green);

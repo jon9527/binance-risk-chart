@@ -113,7 +113,7 @@
     showGrid: saved.showGrid !== undefined ? Boolean(saved.showGrid) : true,
     panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // simple 2-state: 'expanded' | 'hidden'
     panelWidth: saved.panelWidth || 312,
-    activeRailTab: ['main', 'tools', 'watchlist', 'sim'].includes(saved.activeRailTab) ? saved.activeRailTab : 'main', // 'main' | 'tools' | 'watchlist' | 'sim'
+    activeRailTab: ['main', 'tools', 'watchlist'].includes(saved.activeRailTab) ? saved.activeRailTab : 'main', // 'main' | 'tools' | 'watchlist' | 'sim' (never auto-open sim on refresh)
     sim: {
       showOverlay: false,
       outcomeFilter: 'all', // 'all' | 'a' | 'b'
@@ -799,7 +799,7 @@
           showGrid: state.showGrid,
           panelState: state.panelState,
           panelWidth: state.panelWidth,
-          activeRailTab: state.activeRailTab,
+          activeRailTab: state.activeRailTab === 'sim' ? 'main' : state.activeRailTab,
           pinnedTabs: state.pinnedTabs,
           usPinnedTabs: state.usPinnedTabs,
           watchlist: state.watchlist,
@@ -1114,8 +1114,6 @@
     railSimDot: document.getElementById('railSimDot'),
     simPanel: document.getElementById('simPanel'),
     simTotalDaysBadge: document.getElementById('simTotalDaysBadge'),
-    simOverlayWrap: document.getElementById('simOverlayWrap'),
-    simOverlayToggle: document.getElementById('simOverlayToggle'),
     simEmptyState: document.getElementById('simEmptyState'),
     simQuickTfs: document.getElementById('simQuickTfs'),
     simContent: document.getElementById('simContent'),
@@ -8216,6 +8214,9 @@
       if (el.panelRestoreFab) el.panelRestoreFab.classList.add('hidden');
       if (el.panelToggleBtn) el.panelToggleBtn.classList.add('collapsed');
     }
+    if (nextState === 'expanded' && state.activeRailTab === 'sim') {
+      resizeCanvas();
+    }
     applyRailTabState(false);
     if (save) persistPrefs(false);
     requestAnimationFrame(resizeCanvas);
@@ -8223,20 +8224,23 @@
 
   function syncSimRailVisibility() {
     const supported = isSimSupportedInterval(state.interval);
-    if (el.simOverlayWrap) el.simOverlayWrap.classList.toggle('hidden', !supported);
     if (el.rightToolRail) {
       const simBtn = el.rightToolRail.querySelector('.right-rail-item[data-rail-tab="sim"]');
       if (simBtn) simBtn.classList.toggle('hidden', !supported);
     }
-    if (!supported && state.activeRailTab === 'sim') {
-      state.activeRailTab = 'main';
-      applyRailTabState(false);
+    if (!supported && (state.activeRailTab === 'sim' || state.sim.showOverlay)) {
+      state.sim.showOverlay = false;
+      state.sim.pendingFocus = false;
+      if (el.railSimDot) el.railSimDot.classList.add('hidden');
+      if (state.activeRailTab === 'sim') {
+        state.activeRailTab = 'main';
+        applyRailTabState(false);
+      }
     }
   }
 
   function applyRailTabState(save = true) {
     const simSupported = isSimSupportedInterval(state.interval);
-    if (el.simOverlayWrap) el.simOverlayWrap.classList.toggle('hidden', !simSupported);
     if (!['main', 'tools', 'watchlist', 'sim'].includes(state.activeRailTab) || (!simSupported && state.activeRailTab === 'sim')) {
       state.activeRailTab = 'main';
     }
@@ -8268,9 +8272,21 @@
     } else {
       syncWatchlistLiveStream();
     }
-    if (isExpanded && state.activeRailTab === 'sim') {
+
+    // Unified 1-click Simulator: active 模拟 tab === chart cloud ON; clicking again or switching away === cloud OFF
+    const wantSim = isExpanded && state.activeRailTab === 'sim' && simSupported;
+    const prevShowOverlay = state.sim.showOverlay;
+    state.sim.showOverlay = wantSim;
+    if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !wantSim);
+    if (wantSim) {
+      if (!prevShowOverlay) state.sim.pendingFocus = true;
       ensureDailySimLoaded(false);
+    } else if (prevShowOverlay) {
+      state.sim.pendingFocus = false;
+      if (state.autoScaleY) computeAutoScaleY(false);
+      render();
     }
+
     if (save) persistPrefs(false);
   }
 
@@ -10117,7 +10133,6 @@
     if (!el.simPanel) return;
     const supported = isSimSupportedInterval(state.interval);
     if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !(state.sim.showOverlay && supported));
-    if (el.simOverlayToggle) el.simOverlayToggle.checked = Boolean(state.sim.showOverlay);
 
     if (el.simEmptyState) el.simEmptyState.classList.toggle('hidden', supported);
     if (el.simContent) el.simContent.classList.toggle('hidden', !supported);
@@ -10820,32 +10835,6 @@
   }
 
   // Wire Minimal Simulator Controls
-  if (el.simOverlayToggle) {
-    el.simOverlayToggle.addEventListener('change', () => {
-      const wantOn = Boolean(el.simOverlayToggle.checked);
-      if (wantOn && !isSimSupportedInterval(state.interval)) {
-        el.simOverlayToggle.checked = false;
-        state.sim.showOverlay = false;
-        showToast('请先切换到 1h 或 4h 周期查看模拟云图');
-        return;
-      }
-      state.sim.showOverlay = wantOn;
-      if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !state.sim.showOverlay);
-      if (state.sim.showOverlay) {
-        const expectedKey = `${getSimHorizonForInterval(state.interval)}:${state.market}:${state.symbol}`;
-        if (!state.sim.result || state.sim.rawKey !== expectedKey) {
-          state.sim.pendingFocus = true;
-          ensureDailySimLoaded(false);
-        } else {
-          focusSimView();
-        }
-      } else {
-        if (state.autoScaleY) computeAutoScaleY(false);
-        render();
-      }
-    });
-  }
-
   if (el.simQuickTfs) {
     el.simQuickTfs.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-tf]');
