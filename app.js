@@ -1114,6 +1114,7 @@
     railSimDot: document.getElementById('railSimDot'),
     simPanel: document.getElementById('simPanel'),
     simTotalDaysBadge: document.getElementById('simTotalDaysBadge'),
+    simOverlayWrap: document.getElementById('simOverlayWrap'),
     simOverlayToggle: document.getElementById('simOverlayToggle'),
     simEmptyState: document.getElementById('simEmptyState'),
     simQuickTfs: document.getElementById('simQuickTfs'),
@@ -6765,8 +6766,7 @@
     el.autoScaleBtn.classList.toggle('active', state.autoScaleY);
     if (el.magnetBtn) el.magnetBtn.classList.toggle('active', state.magnet);
     el.railMagnetBtn.classList.toggle('active', state.magnet);
-    const styleLabels = { hollow: '空心K', classic: '红绿K', mono: '黑白K' };
-    el.candleStyleBtn.textContent = styleLabels[state.candleStyle] || '空心K';
+    updateCandleStyleBtnUI();
     document.body.dataset.theme = state.chartTheme;
     el.themeToggleBtn.textContent = state.chartTheme === 'light' ? '☀️' : '🌙';
     if (el.gridToggleBtn) {
@@ -8223,6 +8223,7 @@
 
   function syncSimRailVisibility() {
     const supported = isSimSupportedInterval(state.interval);
+    if (el.simOverlayWrap) el.simOverlayWrap.classList.toggle('hidden', !supported);
     if (el.rightToolRail) {
       const simBtn = el.rightToolRail.querySelector('.right-rail-item[data-rail-tab="sim"]');
       if (simBtn) simBtn.classList.toggle('hidden', !supported);
@@ -8235,6 +8236,7 @@
 
   function applyRailTabState(save = true) {
     const simSupported = isSimSupportedInterval(state.interval);
+    if (el.simOverlayWrap) el.simOverlayWrap.classList.toggle('hidden', !simSupported);
     if (!['main', 'tools', 'watchlist', 'sim'].includes(state.activeRailTab) || (!simSupported && state.activeRailTab === 'sim')) {
       state.activeRailTab = 'main';
     }
@@ -9187,12 +9189,23 @@
     render();
   });
 
+  function updateCandleStyleBtnUI() {
+    if (!el.candleStyleBtn) return;
+    const style = state.candleStyle || 'hollow';
+    const labels = {
+      hollow: '当前：空心K（绿空心涨 / 红实心跌）· 点击切换',
+      classic: '当前：红绿K（红绿实心）· 点击切换',
+      mono: '当前：黑白K（橙空心涨 / 灰实心跌）· 点击切换',
+    };
+    el.candleStyleBtn.dataset.style = style;
+    el.candleStyleBtn.title = labels[style] || labels.hollow;
+  }
+
   el.candleStyleBtn.addEventListener('click', () => {
     const order = ['hollow', 'classic', 'mono'];
     const next = order[(order.indexOf(state.candleStyle) + 1) % order.length];
     state.candleStyle = next;
-    const styleLabels = { hollow: '空心K', classic: '红绿K', mono: '黑白K' };
-    el.candleStyleBtn.textContent = styleLabels[next];
+    updateCandleStyleBtnUI();
     persistPrefs();
     showToast(
       next === 'hollow'
@@ -10754,19 +10767,14 @@
         ? barIdxToAxisTimeMs(Math.round(indices[s]))
         : (r.todayOpenTs + s * r.slotMs)
     );
-    const fmtPillLabel = (ms, prefix) => {
-      if (!ms) return prefix || '';
+    const fmtCutLabel = (ms) => {
+      if (!ms) return '当前';
       const dt = new Date(ms);
-      const md = `${dt.getMonth() + 1}/${dt.getDate()}`;
-      const hm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-      const wd = wdNames[dt.getDay()];
       if (r.horizon === 'week') {
-        if (r.sessionType === 'us') {
-          return prefix ? `${prefix} ${wd} ${md}` : `${wd} ${md}`;
-        }
-        return prefix ? `${prefix} ${wd} ${md}` : `${wd} ${md} ${hm}`;
+        return wdNames[dt.getDay()];
       }
-      return prefix ? `${prefix} ${md} ${hm}` : `${md} ${hm}`;
+      const hm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      return `当前 ${hm}`;
     };
 
     const measurePill = (x, text) => {
@@ -10788,9 +10796,9 @@
       ctx.fillText(box.text, box.px + box.pw / 2, py + box.ph / 2 + 0.5);
     };
 
-    const openText = fmtPillLabel(slotTimeMs(0), r.meta.openTag);
-    const cutText = fmtPillLabel(slotTimeMs(anchorS), '');
-    const closeText = fmtPillLabel(slotTimeMs(r.slotsPerDay), r.meta.closeTag);
+    const openText = r.meta.openTag;
+    const cutText = fmtCutLabel(slotTimeMs(anchorS));
+    const closeText = r.meta.closeTag;
 
     const openBox = xOpen >= -30 && xOpen <= plotW + 30 ? measurePill(xOpen, openText) : null;
     const closeBox = xClose >= -30 && xClose <= plotW + 30 ? measurePill(xClose, closeText) : null;

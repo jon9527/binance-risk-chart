@@ -282,9 +282,6 @@
               </label>
             </div>
           </div>
-
-          <div class="divider"></div>
-          <button class="ghost-btn compact-bar-btn topbar-candle-btn" id="candleStyleBtn" title="切换 K 线样式（空心绿涨红跌 / 实心红绿 / 极简黑白）">空心K</button>
         </div>
       </div>
 
@@ -391,6 +388,14 @@
         </button>
         <button class="rail-btn" id="railFitBtn" title="自动居中适配视角">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+        <button class="rail-btn rail-candle-btn" id="candleStyleBtn" data-style="hollow" title="切换 K 线样式：空心K / 红绿K / 黑白K" aria-label="切换 K 线样式">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+            <path class="cs-up-wick" d="M6.5 3.5v2.2M6.5 13.3v2.7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+            <rect class="cs-up-body" x="4.5" y="5.7" width="4" height="7.6" rx="0.8" stroke="currentColor" stroke-width="1.35"/>
+            <path class="cs-dn-wick" d="M13.5 4.2v2.3M13.5 14.2v2.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+            <rect class="cs-dn-body" x="11.5" y="6.5" width="4" height="7.7" rx="0.8" fill="currentColor" stroke="currentColor" stroke-width="1.2"/>
+          </svg>
         </button>
         <button class="rail-btn" id="railUndoBtn" title="撤销上一笔画线 (Ctrl+Z / Cmd+Z)">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none">
@@ -529,6 +534,11 @@
               <input type="checkbox" id="usPrePostToggle" />
               <span class="ind-dot"></span>
               <span>盘前盘后</span>
+            </label>
+            <label class="sim-chart-switch bottom-sim-switch hidden" id="simOverlayWrap" title="在 1h / 4h 图上显示或隐藏历史相似路径模拟云图（刷新默认关闭）">
+              <input type="checkbox" id="simOverlayToggle" />
+              <span class="sim-sw-dot"></span>
+              <span>模拟</span>
             </label>
             <button class="ghost-btn bar-icon-btn tool-lock-btn hidden" id="toolLockBtn" title="锁定 / 解锁风控框位置，防误触拖动 (快捷键 L)" aria-label="锁定风控框">
               <svg class="lock-open-svg" viewBox="0 0 20 20" width="14" height="14" fill="none">
@@ -918,13 +928,6 @@
                 <div class="sim-title-wrap">
                   <span class="sim-title">概率模拟</span>
                   <span class="sim-days-pill" id="simTotalDaysBadge">--</span>
-                </div>
-                <div class="sim-head-actions">
-                  <label class="sim-chart-switch" title="点击在 K 线图上自动居中叠加未来走势云图（刷新默认关闭）">
-                    <input type="checkbox" id="simOverlayToggle" />
-                    <span class="sim-sw-dot"></span>
-                    <span>图上显示</span>
-                  </label>
                 </div>
               </div>
 

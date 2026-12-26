@@ -2018,6 +2018,55 @@ body[data-theme="light"] .sim-chart-switch:has(input:checked) .sim-sw-dot {
   box-shadow: 0 0 5px rgba(2, 132, 199, 0.5);
 }
 
+.sim-chart-switch.bottom-sim-switch {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+
+.sim-chart-switch.hidden {
+  display: none;
+}
+
+.rail-candle-btn[data-style="hollow"] .cs-up-wick,
+.rail-candle-btn[data-style="hollow"] .cs-up-body {
+  stroke: var(--green);
+  fill: none;
+}
+.rail-candle-btn[data-style="hollow"] .cs-dn-wick,
+.rail-candle-btn[data-style="hollow"] .cs-dn-body {
+  stroke: var(--red);
+  fill: var(--red);
+}
+
+.rail-candle-btn[data-style="classic"] .cs-up-wick,
+.rail-candle-btn[data-style="classic"] .cs-up-body {
+  stroke: var(--green);
+  fill: var(--green);
+}
+.rail-candle-btn[data-style="classic"] .cs-dn-wick,
+.rail-candle-btn[data-style="classic"] .cs-dn-body {
+  stroke: var(--red);
+  fill: var(--red);
+}
+
+.rail-candle-btn[data-style="mono"] .cs-up-wick,
+.rail-candle-btn[data-style="mono"] .cs-up-body {
+  stroke: #e0714f;
+  fill: none;
+}
+.rail-candle-btn[data-style="mono"] .cs-dn-wick,
+.rail-candle-btn[data-style="mono"] .cs-dn-body {
+  stroke: #d4dce8;
+  fill: #d4dce8;
+}
+body[data-theme="light"] .rail-candle-btn[data-style="mono"] .cs-dn-wick,
+body[data-theme="light"] .rail-candle-btn[data-style="mono"] .cs-dn-body {
+  stroke: #334155;
+  fill: #334155;
+}
+
 .sim-body {
   flex: 1;
   min-height: 0;
