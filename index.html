@@ -912,7 +912,7 @@
               <div class="wl-list" id="wlList"></div>
             </div>
 
-            <!-- GROUP 4: 极简概率模拟 (自动跟随 15m / 1h / 4h / 1d) -->
+            <!-- GROUP 4: 极简概率模拟 (仅支持 1h → 今日24h / 4h → 本周7天) -->
             <div class="rail-group rail-group-sim hidden" data-rail-group="sim" id="simPanel">
               <div class="sim-header">
                 <div class="sim-title-wrap">
@@ -931,13 +931,11 @@
               <div class="sim-body" id="simBody">
                 <!-- Unsupported Timeframe Notice -->
                 <div class="sim-empty-state hidden" id="simEmptyState">
-                  <div class="sim-empty-title">仅支持 15m / 1h / 4h / 1d</div>
-                  <div class="sim-empty-sub">点击顶部周期后将自动按相似图形计算未来概率</div>
+                  <div class="sim-empty-title">仅支持 1h / 4h 周期</div>
+                  <div class="sim-empty-sub">1h 推演今日 24h · 4h 推演本周 7天，切换后自动计算</div>
                   <div class="sim-quick-tfs" id="simQuickTfs">
-                    <button type="button" data-tf="15m">15m</button>
-                    <button type="button" data-tf="1h">1h</button>
-                    <button type="button" data-tf="4h">4h</button>
-                    <button type="button" data-tf="1d">1d</button>
+                    <button type="button" data-tf="1h">1h · 今日24h</button>
+                    <button type="button" data-tf="4h">4h · 本周7天</button>
                   </div>
                 </div>
 
@@ -1060,7 +1058,7 @@
           </svg>
           <span>自选</span>
         </button>
-        <button type="button" class="right-rail-item" data-rail-tab="sim" title="日内历史相似路径模拟（再点隐藏面板）">
+        <button type="button" class="right-rail-item" data-rail-tab="sim" title="1h / 4h 历史相似路径模拟（再点隐藏面板）">
           <span class="rail-sim-dot hidden" id="railSimDot"></span>
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none">
             <path d="M3 14.5L7.5 11l3 1.8 6.5-7.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
