@@ -10597,10 +10597,11 @@
     const openIdx = indices[0];
     const closeIdx = indices[r.slotsPerDay];
     const spanBars = Math.max(8, closeIdx - openIdx);
-    const leftPad = Math.max(4, spanBars * 0.25);
-    const rightPad = Math.max(4, spanBars * 0.22);
-    const totalBars = spanBars + leftPad + rightPad;
-    state.barSpacing = Math.max(2.6, Math.min(28, plotW / totalBars));
+    const leftPad = Math.max(4, spanBars * 0.22);
+    const labelReservePx = Math.min(152, Math.max(132, plotW * 0.22));
+    const availW = Math.max(180, plotW - labelReservePx);
+    state.barSpacing = Math.max(2.6, Math.min(28, availW / (spanBars + leftPad)));
+    const rightPad = Math.max(4, labelReservePx / state.barSpacing);
     state.scrollRightIdx = closeIdx + rightPad;
     state.autoScaleY = true;
     if (el.autoScaleBtn) el.autoScaleBtn.classList.add('active');
@@ -10788,6 +10789,9 @@
     if (xClose < -20 || xOpen > plotW + 20) return;
 
     ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, plotW, plotH);
+    ctx.clip();
 
     const focusDown = r.activeFilter === 'b' || (r.activeFilter === 'all' && r.pctB >= 56);
     const lineList = focusDown
@@ -10806,28 +10810,29 @@
       else lineList.push({ ret: r.targets.lo50, label: '50% 中位低', strong: false });
     }
 
-    ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "SF Mono", sans-serif';
-    ctx.textBaseline = 'middle';
-    const labelAnchorX = Math.min(plotW - 8, xClose + 6);
-    const alignRight = labelAnchorX > plotW - 125;
-    ctx.textAlign = alignRight ? 'right' : 'left';
-    const tx = alignRight ? Math.min(plotW - 8, xClose - 6) : labelAnchorX;
+    // Always place target labels cleanly to the RIGHT of the close dashed line (never flip left onto the cloud)
+    if (xClose + 6 < plotW - 4) {
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "SF Mono", sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      const tx = xClose + 6;
 
-    lineList.forEach((item) => {
-      const y = yAtRet(item.ret);
-      if (y < 68 || y > plotH - 28) return;
-      const pVal = Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + item.ret));
-      const txt = `${item.label} ${fmtPrice(pVal)}`;
-      const tw = ctx.measureText(txt).width;
-      const bx = alignRight ? tx - tw - 6 : tx - 3;
-      ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.84)' : 'rgba(15, 23, 36, 0.78)';
-      drawRoundRect(ctx, bx, y - 8, tw + 9, 16, 4);
-      ctx.fill();
-      ctx.fillStyle = item.strong
-        ? (isLight ? '#0f172a' : '#f1f5f9')
-        : (isLight ? '#475569' : '#cbd5e1');
-      ctx.fillText(txt, tx + (alignRight ? -2 : 2), y + 0.5);
-    });
+      lineList.forEach((item) => {
+        const y = yAtRet(item.ret);
+        if (y < 68 || y > plotH - 28) return;
+        const pVal = Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + item.ret));
+        const txt = `${item.label} ${fmtPrice(pVal)}`;
+        const tw = ctx.measureText(txt).width;
+        const bx = tx - 3;
+        ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.84)' : 'rgba(15, 23, 36, 0.78)';
+        drawRoundRect(ctx, bx, y - 8, tw + 9, 16, 4);
+        ctx.fill();
+        ctx.fillStyle = item.strong
+          ? (isLight ? '#0f172a' : '#f1f5f9')
+          : (isLight ? '#475569' : '#cbd5e1');
+        ctx.fillText(txt, tx + 2, y + 0.5);
+      });
+    }
 
     const barW = xClose - xOpen;
     const barTop = Math.min(state.sim.headerClearance || 68, Math.max(72, plotH * 0.34));
