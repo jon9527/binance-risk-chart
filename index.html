@@ -5,6 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RiskChart Pro · 币安全量看盘与可变亏损风控终端</title>
   <link rel="stylesheet" href="./styles.css" />
+  <script>
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('riskchart_pro_prefs_v2') || '{}');
+        var pw = Number(s.panelWidth);
+        if (pw >= 272 && pw <= 440) document.documentElement.style.setProperty('--init-wl-width', pw + 'px');
+        var dw = Number(s.drawerWidth);
+        if (dw >= 276 && dw <= 420) document.documentElement.style.setProperty('--init-drawer-width', dw + 'px');
+      } catch (_) {}
+    })();
+  </script>
 </head>
 <body data-theme="dark">
   <div class="app-shell">

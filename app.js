@@ -112,7 +112,7 @@
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
     showGrid: saved.showGrid !== undefined ? Boolean(saved.showGrid) : true,
     panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // derived aggregate state
-    panelWidth: saved.panelWidth || 304,
+    panelWidth: saved.panelWidth || 312,
     drawerWidth: saved.drawerWidth || 306,
     wlDockOpen: saved.wlDockOpen !== undefined ? Boolean(saved.wlDockOpen) : (saved.panelState !== 'hidden'),
     drawerTab: ['main', 'tools'].includes(saved.drawerTab) ? saved.drawerTab : null, // left slide-out drawer: null | 'main' | 'tools'
@@ -8403,7 +8403,7 @@
       const dockH = el.wlSimDock.clientHeight || 760;
       el.wlSimDock.style.setProperty('--sim-sheet-pad', `${Math.round((dockH * sheetPct) / 100 + 16)}px`);
       if (isWlOpen && !isFs) {
-        const w = Math.max(272, Math.min(440, state.panelWidth || 304));
+        const w = Math.max(272, Math.min(440, state.panelWidth || 312));
         el.wlSimDock.style.width = `${w}px`;
       } else if (isFs) {
         el.wlSimDock.style.width = '';
@@ -11382,6 +11382,7 @@
   resizeCanvas();
   applySymbolProfileSettings(state.market, state.symbol);
   syncInputsFromState();
+  requestAnimationFrame(() => document.body.classList.add('app-ready'));
   loadMarket();
   pullProfilesFromVps();
   pullAlertsFromVps();

@@ -1484,7 +1484,7 @@ body[data-theme="light"] .cdc-val.down {
 }
 
 .risk-dock {
-  width: 306px;
+  width: var(--init-drawer-width, 306px);
   min-width: 276px;
   max-width: 420px;
   background: var(--bg-surface);
@@ -1494,8 +1494,10 @@ body[data-theme="light"] .cdc-val.down {
   flex-direction: column;
   overflow: hidden;
   flex-shrink: 0;
+}
+
+body.app-ready .risk-dock[data-state="expanded"] {
   animation: riskDrawerSlideIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-  transition: width 0.16s ease, min-width 0.16s ease, opacity 0.15s ease;
 }
 
 @keyframes riskDrawerSlideIn {
@@ -5242,7 +5244,7 @@ body[data-theme="light"] .chart-drawer-toggle {
 /* Persistent Primary Right Dock: Watchlist (Full Height, Zero Reflow) + GPU Pull-Up Simulator Sheet */
 .wl-sim-dock {
   position: relative;
-  width: 304px;
+  width: var(--init-wl-width, 312px);
   min-width: 272px;
   max-width: 440px;
   background: var(--bg-surface);
@@ -5252,7 +5254,6 @@ body[data-theme="light"] .chart-drawer-toggle {
   flex-direction: column;
   overflow: hidden;
   flex-shrink: 0;
-  transition: width 0.16s ease, min-width 0.16s ease;
 }
 
 .wl-sim-dock.resizing {
