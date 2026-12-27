@@ -7893,13 +7893,18 @@
       el.mtfStrip.innerHTML = '';
       return;
     }
+    const MTF_ICONS = {
+      up: '<svg class="mtf-ico" viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true"><path d="M6 10V2.2M2.7 5.5L6 2.2l3.3 3.3" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      down: '<svg class="mtf-ico" viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true"><path d="M6 2v7.8M2.7 6.5L6 9.8l3.3-3.3" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      neutral: '<svg class="mtf-ico" viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true"><path d="M1.8 6h8.4M4.1 3.7L1.8 6l2.3 2.3M7.9 3.7L10.2 6L7.9 8.3" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    };
     const frag = document.createDocumentFragment();
     state.mtfList.forEach((item) => {
       const btn = document.createElement('button');
-      const arrow = item.trend === 'up' ? '↑' : item.trend === 'down' ? '↓' : '↔';
-      const label = item.trend === 'up' ? '多头' : item.trend === 'down' ? '空头' : '震荡';
+      const iconSvg = MTF_ICONS[item.trend] || MTF_ICONS.neutral;
+      const label = item.trend === 'up' ? '多头' : item.trend === 'down' ? '空头' : '震荡过渡（价格与EMA21分居EMA200两侧）';
       btn.className = `mtf-chip ${item.trend} ${item.tf === state.interval ? 'current' : ''}`;
-      btn.textContent = `${item.tf} ${arrow}`;
+      btn.innerHTML = `<span class="mtf-tf">${item.tf}</span>${iconSvg}`;
       btn.title = `${item.tf} 宏观状态：${label} (收盘 ${fmtPrice(item.close)}${item.ema200 ? ` / EMA200 ${fmtPrice(item.ema200)}` : ''}) · 点击切周期`;
       btn.addEventListener('click', () => {
         state.interval = item.tf;

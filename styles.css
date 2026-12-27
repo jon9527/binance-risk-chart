@@ -905,7 +905,7 @@ body[data-theme="light"] .rsi-chip:has(input:checked) {
   font-family: var(--font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  max-width: calc(100% - 310px);
+  max-width: calc(100% - 352px);
 }
 
 .ohlc-row,
@@ -985,11 +985,11 @@ body[data-theme="light"] .vwap-text { color: #db2777; }
 /* Top-Right MTF Trend Strip (Never Collides with OHLC) */
 .mtf-strip {
   position: absolute;
-  top: 8px;
+  top: 6px;
   right: 100px;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   z-index: 6;
 }
 
@@ -1000,17 +1000,28 @@ body[data-theme="light"] .vwap-text { color: #db2777; }
 .mtf-chip {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px 6.5px;
-  border-radius: 5px;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
-  border: 1px solid var(--border);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
+  line-height: 1;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(15, 21, 32, 0.88);
+  color: #cbd5e1;
   cursor: pointer;
-  transition: transform 0.1s, border-color 0.14s;
+  backdrop-filter: blur(4px);
+  transition: transform 0.1s, border-color 0.14s, background 0.14s;
+}
+
+.mtf-chip .mtf-ico {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  display: block;
 }
 
 .mtf-chip:hover {
@@ -1018,30 +1029,44 @@ body[data-theme="light"] .vwap-text { color: #db2777; }
   border-color: var(--border-light);
 }
 
+.mtf-chip.neutral {
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.36);
+  background: rgba(148, 163, 184, 0.12);
+}
+
+body[data-theme="light"] .mtf-chip.neutral {
+  color: #475569;
+  border-color: rgba(100, 116, 139, 0.35);
+  background: rgba(100, 116, 139, 0.10);
+}
+
 .mtf-chip.up {
   color: #38bdf8;
-  border-color: rgba(0, 114, 178, 0.45);
-  background: rgba(0, 114, 178, 0.12);
+  border-color: rgba(56, 189, 248, 0.48);
+  background: rgba(14, 165, 233, 0.16);
 }
 
 body[data-theme="light"] .mtf-chip.up {
   color: #0369a1;
-  background: rgba(14, 165, 233, 0.12);
+  border-color: rgba(3, 105, 161, 0.4);
+  background: rgba(14, 165, 233, 0.14);
 }
 
 .mtf-chip.down {
   color: #fb923c;
-  border-color: rgba(213, 94, 0, 0.45);
-  background: rgba(213, 94, 0, 0.12);
+  border-color: rgba(251, 146, 60, 0.48);
+  background: rgba(234, 88, 12, 0.16);
 }
 
 body[data-theme="light"] .mtf-chip.down {
   color: #c2410c;
-  background: rgba(249, 115, 22, 0.12);
+  border-color: rgba(194, 65, 12, 0.4);
+  background: rgba(249, 115, 22, 0.14);
 }
 
 .mtf-chip.current {
-  box-shadow: 0 0 0 1px var(--accent);
+  box-shadow: 0 0 0 1.5px var(--accent);
 }
 
 /* Floating Right-Edge Restore Pill (Visible only when Right Panel is Hidden) */
