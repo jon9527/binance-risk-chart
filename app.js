@@ -10203,6 +10203,7 @@
     const t0 = performance.now();
     try {
       const res = await fetch('/api/health', { cache: 'no-store' });
+      await res.text();
       const ms = Math.max(1, Math.round(performance.now() - t0));
       netLatencySamples.push({ ms, ok: res.ok });
     } catch (_) {
@@ -11784,7 +11785,7 @@
   applySymbolProfileSettings(state.market, state.symbol);
   syncInputsFromState();
   loadMarket();
-  probeNetworkLatency();
+  setTimeout(probeNetworkLatency, 650);
   setInterval(probeNetworkLatency, 8000);
   document.body.classList.remove('app-booting');
   requestAnimationFrame(() => document.body.classList.add('app-ready'));

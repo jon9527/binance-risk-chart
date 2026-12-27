@@ -3208,6 +3208,8 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         if use_gzip:
             self.send_header('Content-Encoding', 'gzip')
         self.send_header('Cache-Control', cache_control)
+        self.send_header('Connection', 'keep-alive')
+        self.send_header('Keep-Alive', 'timeout=60, max=1000')
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
@@ -3264,6 +3266,8 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         if use_gzip:
             self.send_header('Content-Encoding', 'gzip')
         self.send_header('Cache-Control', cache_control)
+        self.send_header('Connection', 'keep-alive')
+        self.send_header('Keep-Alive', 'timeout=60, max=1000')
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
