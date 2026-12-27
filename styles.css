@@ -810,11 +810,19 @@ body[data-theme="light"] .rsi-chip:has(input:checked) {
    2. Main Workspace (Floating Cards)
    ========================================================================== */
 .workspace {
+  position: relative;
   flex: 1;
   display: flex;
   min-height: 0;
   gap: 6px;
   overflow: hidden;
+}
+
+.workspace.wl-fullscreen-active .draw-rail,
+.workspace.wl-fullscreen-active .chart-card,
+.workspace.wl-fullscreen-active .risk-dock,
+.workspace.wl-fullscreen-active .panel-resizer {
+  display: none !important;
 }
 
 /* Left Vertical Drawing Rail */
@@ -1476,16 +1484,42 @@ body[data-theme="light"] .cdc-val.down {
 }
 
 .risk-dock {
-  width: 312px;
+  width: 306px;
   min-width: 276px;
-  max-width: 440px;
+  max-width: 420px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  flex-shrink: 0;
+  animation: riskDrawerSlideIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   transition: width 0.16s ease, min-width 0.16s ease, opacity 0.15s ease;
+}
+
+@keyframes riskDrawerSlideIn {
+  from {
+    opacity: 0.35;
+    transform: translateX(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.risk-dock.is-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 54px;
+  z-index: 28;
+  box-shadow: -14px 0 32px rgba(0, 0, 0, 0.45);
+}
+
+body[data-theme="light"] .risk-dock.is-overlay {
+  box-shadow: -12px 0 28px rgba(15, 23, 42, 0.18);
 }
 
 .risk-dock.resizing {
@@ -1494,6 +1528,34 @@ body[data-theme="light"] .cdc-val.down {
 
 .risk-dock[data-state="hidden"] {
   display: none !important;
+}
+
+.panel-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.drawer-close-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.13s ease, color 0.13s ease, border-color 0.13s ease;
+}
+
+.drawer-close-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text-primary);
 }
 
 /* Expanded Right Panel */
@@ -5132,4 +5194,480 @@ body[data-theme="light"] .tool-ctx-item.danger {
   color: var(--text-primary);
   border-color: var(--border-light);
   background: var(--bg-hover);
+}
+
+/* ==========================================================================
+   FastBull-Style Chart Drawer Toggle, Persistent Watchlist + Pull-Up Sim Dock,
+   and Fullscreen Watchlist Overview Scanner
+   ========================================================================== */
+.chart-drawer-toggle {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(15, 21, 32, 0.86);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 8;
+  backdrop-filter: blur(4px);
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+body[data-theme="light"] .chart-drawer-toggle {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.chart-drawer-toggle:hover {
+  color: var(--text-primary);
+  border-color: var(--border-light);
+  background: var(--bg-hover);
+}
+
+.chart-drawer-toggle.is-open {
+  color: var(--accent);
+  border-color: rgba(16, 185, 129, 0.42);
+  background: var(--accent-soft);
+}
+
+.chart-drawer-toggle .drawer-ico-close {
+  display: none;
+}
+
+.chart-drawer-toggle.is-open .drawer-ico-open {
+  display: none;
+}
+
+.chart-drawer-toggle.is-open .drawer-ico-close {
+  display: block;
+}
+
+/* Persistent Primary Right Dock: Watchlist (Top) + Pull-Up Simulator (Bottom) */
+.wl-sim-dock {
+  width: 304px;
+  min-width: 272px;
+  max-width: 440px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  flex-shrink: 0;
+  transition: width 0.16s ease, min-width 0.16s ease;
+}
+
+.wl-sim-dock.resizing {
+  transition: none;
+}
+
+.wl-sim-dock[data-state="hidden"] {
+  display: none !important;
+}
+
+.wl-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: flex-basis 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wl-sim-dock.sim-split-open .wl-pane {
+  flex: 0 0 var(--wl-split-pct, 37%);
+  min-height: 120px;
+}
+
+.wl-sim-dock.split-dragging .wl-pane {
+  transition: none;
+}
+
+/* OpenMarket-Style Collapsed 1-Line Simulator Peek Bar */
+.sim-peek-bar {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 11px;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.sim-peek-bar:hover {
+  background: var(--bg-hover);
+  border-top-color: var(--border-light);
+}
+
+.sim-peek-bar.hidden {
+  display: none !important;
+}
+
+.sim-peek-left,
+.sim-peek-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sim-peek-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22d3ee;
+  flex-shrink: 0;
+}
+
+.sim-peek-dot.bull {
+  background: var(--green);
+}
+
+.sim-peek-dot.bear {
+  background: var(--red);
+}
+
+.sim-peek-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.sim-peek-horizon {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5.5px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.sim-peek-summary {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.sim-peek-summary.bull {
+  color: var(--green);
+}
+
+.sim-peek-summary.bear {
+  color: var(--red);
+}
+
+.sim-peek-chevron {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.sim-peek-bar:hover .sim-peek-chevron {
+  color: var(--text-primary);
+  transform: translateY(-1px);
+}
+
+/* OpenMarket-Style Horizontal Split Handle Between Watchlist & Pull-Up Simulator */
+.wl-sim-split-handle {
+  height: 10px;
+  min-height: 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: row-resize;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.wl-sim-split-handle.hidden {
+  display: none !important;
+}
+
+.wl-sim-split-handle .split-pill {
+  width: 34px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border-light);
+  transition: background 0.14s ease, width 0.14s ease;
+}
+
+.wl-sim-split-handle:hover .split-pill,
+.wl-sim-split-handle.dragging .split-pill {
+  width: 46px;
+  background: var(--accent);
+}
+
+/* Pull-Up Simulator Bottom Pane */
+.sim-pane {
+  flex: 1 1 0%;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-surface);
+  animation: simDrawerPullUp 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes simDrawerPullUp {
+  from {
+    opacity: 0.4;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sim-pane.hidden {
+  display: none !important;
+}
+
+.sim-collapse-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.13s ease, color 0.13s ease, border-color 0.13s ease;
+}
+
+.sim-collapse-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+/* Compact Split Spacing Inside Pull-Up Simulator So Key Metrics Fit Cleanly */
+.wl-sim-dock.sim-split-open .sim-header {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+}
+
+.wl-sim-dock.sim-split-open .sim-body {
+  padding: 8px 9px 10px;
+  gap: 8px;
+}
+
+.wl-sim-dock.sim-split-open .sim-content {
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.wl-sim-dock.sim-split-open .sim-verdict {
+  padding: 8px 10px;
+  min-height: 60px;
+}
+
+.wl-sim-dock.sim-split-open .sim-block {
+  padding: 8px 9px;
+}
+
+.wl-sim-dock.sim-split-open .sim-outcome-card {
+  padding: 7px 8px;
+}
+
+.wl-sim-dock.sim-split-open .sim-oc-pct {
+  font-size: 19px;
+}
+
+.wl-sim-dock.sim-split-open .sim-timing-block {
+  min-height: 76px;
+}
+
+/* Watchlist Header Fullscreen Maximize/Restore Button (FastBull Style) */
+.wl-fs-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.wl-fs-btn:hover {
+  border-color: var(--border-light);
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.wl-fs-btn.active {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.wl-fs-btn .fs-ico-restore {
+  display: none;
+}
+
+.wl-fs-btn.active .fs-ico-expand {
+  display: none;
+}
+
+.wl-fs-btn.active .fs-ico-restore {
+  display: block;
+}
+
+/* Extra Watchlist Columns Hidden in Narrow Column, Revealed in Fullscreen Overview */
+.wl-fs-col {
+  display: none;
+}
+
+.wl-sim-dock.is-fullscreen {
+  flex: 1 1 auto;
+  width: auto !important;
+  min-width: 0;
+  max-width: none;
+}
+
+.wl-sim-dock.is-fullscreen .wl-pane {
+  flex: 1 1 auto !important;
+  min-height: 0;
+}
+
+.wl-sim-dock.is-fullscreen .sim-peek-bar,
+.wl-sim-dock.is-fullscreen .wl-sim-split-handle,
+.wl-sim-dock.is-fullscreen .sim-pane {
+  display: none !important;
+}
+
+.wl-sim-dock.is-fullscreen .wl-filter-bar {
+  display: flex;
+  align-items: center;
+  padding: 8px 16px;
+}
+
+.wl-sim-dock.is-fullscreen .wl-filter-seg {
+  max-width: 360px;
+}
+
+.wl-sim-dock.is-fullscreen .wl-header {
+  padding: 0 16px;
+}
+
+.wl-sim-dock.is-fullscreen .wl-col-head,
+.wl-sim-dock.is-fullscreen .wl-row {
+  grid-template-columns: minmax(180px, 1.5fr) minmax(92px, 0.9fr) minmax(84px, 0.75fr) minmax(88px, 0.85fr) minmax(88px, 0.85fr) minmax(88px, 0.85fr) minmax(96px, 0.85fr) 32px;
+  gap: 10px;
+  padding: 0 16px;
+}
+
+.wl-sim-dock.is-fullscreen .wl-row {
+  height: 38px;
+  min-height: 38px;
+}
+
+.wl-sim-dock.is-fullscreen .wl-group-hdr {
+  padding: 0 16px;
+  height: 28px;
+  min-height: 28px;
+}
+
+.wl-sim-dock.is-fullscreen .wl-fs-col {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.wl-sim-dock.is-fullscreen .wl-col-head .wl-fs-col {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.wl-fs-cn {
+  display: none;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-left: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wl-sim-dock.is-fullscreen .wl-fs-cn {
+  display: inline;
+}
+
+.wl-sim-dock.is-fullscreen .wl-del-btn {
+  position: static;
+  opacity: 0.45;
+  margin-left: auto;
+}
+
+.wl-sim-dock.is-fullscreen .wl-row:hover .wl-del-btn {
+  opacity: 1;
+}
+
+.wl-fs-risk-badge {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.wl-fs-risk-badge.is-push {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.34);
+}
+
+.wl-fs-risk-badge.is-sim {
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+
+.wl-fs-risk-badge.is-none {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+body[data-theme="light"] .wl-fs-risk-badge.is-push {
+  background: rgba(217, 119, 6, 0.1);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.3);
 }

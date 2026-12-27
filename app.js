@@ -111,9 +111,16 @@
     candleStyle: saved.candleStyleV3 || 'hollow', // 'hollow' (绿空心涨/红实心跌) | 'classic' | 'mono'
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
     showGrid: saved.showGrid !== undefined ? Boolean(saved.showGrid) : true,
-    panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // simple 2-state: 'expanded' | 'hidden'
-    panelWidth: saved.panelWidth || 312,
-    activeRailTab: ['main', 'tools', 'watchlist'].includes(saved.activeRailTab) ? saved.activeRailTab : 'main', // 'main' | 'tools' | 'watchlist' | 'sim' (never auto-open sim on refresh)
+    panelState: saved.panelState === 'hidden' ? 'hidden' : 'expanded', // derived aggregate state
+    panelWidth: saved.panelWidth || 304,
+    drawerWidth: saved.drawerWidth || 306,
+    wlDockOpen: saved.wlDockOpen !== undefined ? Boolean(saved.wlDockOpen) : (saved.panelState !== 'hidden'),
+    drawerTab: ['main', 'tools'].includes(saved.drawerTab) ? saved.drawerTab : null, // left slide-out drawer: null | 'main' | 'tools'
+    lastDrawerTab: ['main', 'tools'].includes(saved.drawerTab) ? saved.drawerTab : 'main',
+    simDrawerOpen: false, // pull-up bottom simulator drawer (never auto-open on page refresh)
+    wlSplitPct: Number.isFinite(Number(saved.wlSplitPct)) ? Math.max(22, Math.min(68, Number(saved.wlSplitPct))) : 37,
+    wlFullscreen: false, // FastBull-style fullscreen watchlist overview (never persisted)
+    activeRailTab: 'watchlist', // legacy alias kept synced with layout state
     sim: {
       showOverlay: false,
       outcomeFilter: 'all', // 'all' | 'a' | 'b'
@@ -767,7 +774,7 @@
           persistPrefs(false, false);
           renderWatchlistPanel();
           renderTgPushChips();
-          if (state.panelState === 'expanded' && state.activeRailTab === 'watchlist') {
+          if (state.wlDockOpen) {
             syncWatchlistLiveStream();
           }
         }
@@ -797,9 +804,13 @@
           candleStyleV3: state.candleStyle,
           chartTheme: state.chartTheme,
           showGrid: state.showGrid,
-          panelState: state.panelState,
+          panelState: (state.wlDockOpen || state.drawerTab) ? 'expanded' : 'hidden',
           panelWidth: state.panelWidth,
-          activeRailTab: state.activeRailTab === 'sim' ? 'main' : state.activeRailTab,
+          drawerWidth: state.drawerWidth,
+          wlDockOpen: state.wlDockOpen,
+          drawerTab: state.drawerTab,
+          wlSplitPct: state.wlSplitPct,
+          activeRailTab: state.drawerTab || 'watchlist',
           pinnedTabs: state.pinnedTabs,
           usPinnedTabs: state.usPinnedTabs,
           watchlist: state.watchlist,
@@ -1084,7 +1095,20 @@
     indicatorCountBadge: document.getElementById('indicatorCountBadge'),
     panelToggleBtn: document.getElementById('panelToggleBtn'),
     panelResizer: document.getElementById('panelResizer'),
+    workspace: document.querySelector('.workspace'),
+    chartDrawerToggleBtn: document.getElementById('chartDrawerToggleBtn'),
     riskDock: document.getElementById('riskDock'),
+    riskDrawerTitle: document.getElementById('riskDrawerTitle'),
+    riskDrawerCloseBtn: document.getElementById('riskDrawerCloseBtn'),
+    wlSimDock: document.getElementById('wlSimDock'),
+    wlFullscreenBtn: document.getElementById('wlFullscreenBtn'),
+    simDockPeekBar: document.getElementById('simDockPeekBar'),
+    simPeekDot: document.getElementById('simPeekDot'),
+    simPeekTitle: document.getElementById('simPeekTitle'),
+    simPeekHorizon: document.getElementById('simPeekHorizon'),
+    simPeekSummary: document.getElementById('simPeekSummary'),
+    wlSimSplitHandle: document.getElementById('wlSimSplitHandle'),
+    simDrawerCloseBtn: document.getElementById('simDrawerCloseBtn'),
     riskMiniBar: document.getElementById('riskMiniBar'),
     riskPanel: document.getElementById('riskPanel'),
     panelMinBtn: document.getElementById('panelMinBtn'),
@@ -5925,7 +5949,7 @@
   }
 
   function syncWatchlistLiveStream(forceRestart = false) {
-    const shouldRun = state.panelState === 'expanded' && state.activeRailTab === 'watchlist' && !document.hidden;
+    const shouldRun = (state.wlDockOpen || state.wlFullscreen) && !document.hidden;
     if (!shouldRun) {
       if (wlStreamSig) stopWatchlistLiveStream();
       return;
@@ -6057,6 +6081,14 @@
     }
   }
 
+  function formatWlRiskFsHtml(sig) {
+    if (!sig) return '<span class="wl-fs-risk-badge is-none">--</span>';
+    if (sig.kind === 'push') {
+      return `<span class="wl-fs-risk-badge is-push" title="${sig.title}">⚡ 实盘监控</span>`;
+    }
+    return `<span class="wl-fs-risk-badge is-sim" title="${sig.title}">○ 模拟风控</span>`;
+  }
+
   function patchWatchlistRowQuote(market, symbol, tick) {
     const key = `${market}:${symbol}`;
     const prev = wlQuoteMap.get(key) || {};
@@ -6065,6 +6097,8 @@
     const nextPct = tick.priceChangePct !== null && tick.priceChangePct !== undefined && Number.isFinite(tick.priceChangePct)
       ? tick.priceChangePct
       : prev.priceChangePct;
+    const nextHigh = Number.isFinite(tick.highPrice) && tick.highPrice > 0 ? tick.highPrice : prev.highPrice;
+    const nextLow = Number.isFinite(tick.lowPrice) && tick.lowPrice > 0 ? tick.lowPrice : prev.lowPrice;
     const nextVol = Number.isFinite(tick.quoteVolume) && tick.quoteVolume > 0 ? tick.quoteVolume : prev.quoteVolume;
     const nextCn = tick.cnName || prev.cnName || '';
 
@@ -6072,6 +6106,8 @@
       ...prev,
       lastPrice: nextPrice,
       priceChangePct: nextPct,
+      highPrice: nextHigh,
+      lowPrice: nextLow,
       quoteVolume: nextVol,
       cnName: nextCn,
     });
@@ -6097,7 +6133,14 @@
       domRef.chgEl.className = `wl-chg-pill ${nextPct >= 0 ? 'up' : 'down'}`;
     }
 
-    applyWatchlistSignalDom(domRef.sigEl, computeWatchlistSignal(market, symbol));
+    if (domRef.hiEl && nextHigh > 0) domRef.hiEl.textContent = formatWlPrice(nextHigh);
+    if (domRef.loEl && nextLow > 0) domRef.loEl.textContent = formatWlPrice(nextLow);
+    if (domRef.volEl && nextVol > 0) domRef.volEl.textContent = `$${fmtCompact(nextVol)}`;
+    if (domRef.cnEl && nextCn) domRef.cnEl.textContent = nextCn;
+
+    const sig = computeWatchlistSignal(market, symbol);
+    applyWatchlistSignalDom(domRef.sigEl, sig);
+    if (domRef.riskFsEl) domRef.riskFsEl.innerHTML = formatWlRiskFsHtml(sig);
 
     if (nextVol || nextCn) {
       const volTip = nextVol ? ` · 24h额 $${fmtCompact(nextVol)}` : '';
@@ -6141,6 +6184,11 @@
 
     const isPush = isInPushList(item.market, item.symbol);
     const inPushView = state.watchlistFilter === 'push';
+    const hiStr = quote && quote.highPrice > 0 ? formatWlPrice(quote.highPrice) : '--';
+    const loStr = quote && quote.lowPrice > 0 ? formatWlPrice(quote.lowPrice) : '--';
+    const volStr = quote && quote.quoteVolume > 0 ? `$${fmtCompact(quote.quoteVolume)}` : '--';
+    const cnText = quote?.cnName || '';
+    const sig = computeWatchlistSignal(item.market, item.symbol);
     row.innerHTML = `
       <div class="wl-row-left">
         <button type="button" class="wl-push-btn ${isPush ? 'active' : ''}" data-wl-push="${key}" title="${isPush ? '已开启 TG 信号推送（点击取消）' : '加入 TG 信号推送列表'}">
@@ -6151,17 +6199,27 @@
         <span class="wl-base">${baseText}</span>
         <span class="wl-mkt-tag ${item.market}">${getMarketDisplayLabel(item.market)}</span>
         <span class="wl-sig-slot"></span>
+        <span class="wl-fs-cn">${cnText}</span>
       </div>
       <span class="wl-price">${priceStr}</span>
       <span class="wl-chg-pill ${chgClass}">${chgStr}</span>
+      <span class="wl-fs-col wl-hi">${hiStr}</span>
+      <span class="wl-fs-col wl-lo">${loStr}</span>
+      <span class="wl-fs-col wl-vol">${volStr}</span>
+      <span class="wl-fs-col wl-risk-col">${formatWlRiskFsHtml(sig)}</span>
       <button type="button" class="wl-del-btn" data-wl-del="${key}" title="${inPushView ? '移出推送列表' : '从自选移除'}">×</button>
     `;
 
     const priceEl = row.querySelector('.wl-price');
     const chgEl = row.querySelector('.wl-chg-pill');
     const sigEl = row.querySelector('.wl-sig-slot');
-    applyWatchlistSignalDom(sigEl, computeWatchlistSignal(item.market, item.symbol));
-    wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, flashTimer: null });
+    const hiEl = row.querySelector('.wl-hi');
+    const loEl = row.querySelector('.wl-lo');
+    const volEl = row.querySelector('.wl-vol');
+    const riskFsEl = row.querySelector('.wl-risk-col');
+    const cnEl = row.querySelector('.wl-fs-cn');
+    applyWatchlistSignalDom(sigEl, sig);
+    wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, hiEl, loEl, volEl, riskFsEl, cnEl, flashTimer: null });
 
     row.addEventListener('pointerenter', () => {
       feed.prefetchChart(item.market, item.symbol, state.interval, state.usPrePost);
@@ -6182,6 +6240,10 @@
           removeFromWatchlist(item.market, item.symbol);
         }
         return;
+      }
+      if (state.wlFullscreen) {
+        state.wlFullscreen = false;
+        syncRightLayout(false);
       }
       switchMarketAndSymbol(item.market, item.symbol, quote ? quote.tickSize : null);
     });
@@ -6771,8 +6833,7 @@
       el.gridToggleBtn.title = state.showGrid ? '隐藏 K 线背景网格线' : '显示 K 线背景网格线';
     }
     updateIndicatorCountBadge();
-    applyPanelState(state.panelState, false);
-    applyRailTabState(false);
+    syncRightLayout(false);
     el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
     updateToolControlStates();
 
@@ -8240,87 +8301,158 @@
     el.indicatorCountBadge.textContent = String(count);
   }
 
-  function applyPanelState(nextState, save = true) {
-    const normalized = nextState === 'hidden' ? 'hidden' : 'expanded';
-    state.panelState = normalized;
-    if (!el.riskDock) return;
-    el.riskDock.dataset.state = normalized;
-    if (normalized === 'expanded') {
-      el.riskDock.style.width = `${Math.max(276, Math.min(440, state.panelWidth || 312))}px`;
-      el.riskPanel.classList.remove('hidden');
-      el.panelResizer.classList.remove('hidden');
-      if (el.panelRestoreFab) el.panelRestoreFab.classList.add('hidden');
-      if (el.panelToggleBtn) el.panelToggleBtn.classList.remove('collapsed');
-    } else {
-      el.riskPanel.classList.add('hidden');
-      el.panelResizer.classList.add('hidden');
-      if (el.panelRestoreFab) el.panelRestoreFab.classList.add('hidden');
-      if (el.panelToggleBtn) el.panelToggleBtn.classList.add('collapsed');
-    }
-    const resizedSync = nextState === 'expanded' && state.activeRailTab === 'sim';
-    if (resizedSync) {
-      resizeCanvas();
-    }
-    applyRailTabState(false);
-    if (save) persistPrefs(false);
-    if (!resizedSync) {
-      requestAnimationFrame(resizeCanvas);
-    }
+  const WIDE_DUAL_MIN_W = 1450;
+  let lastWideDualMode = window.innerWidth >= WIDE_DUAL_MIN_W;
+  let savedDockBeforeHideAll = { wlDockOpen: true, drawerTab: null };
+
+  function isWideDualViewport() {
+    return window.innerWidth >= WIDE_DUAL_MIN_W;
   }
 
-  function syncSimRailVisibility() {
+  function updateSimPeekBar() {
+    if (!el.simDockPeekBar) return;
     const supported = isSimSupportedInterval(state.interval);
-    if (el.rightToolRail) {
-      const simBtn = el.rightToolRail.querySelector('.right-rail-item[data-rail-tab="sim"]');
-      if (simBtn) simBtn.classList.toggle('hidden', !supported);
+    if (!supported) return;
+    const horizon = getSimHorizonForInterval(state.interval);
+    if (el.simPeekHorizon) {
+      el.simPeekHorizon.textContent = horizon === 'week' ? '本周 7天' : '今日 24h';
     }
-    if (!supported && (state.activeRailTab === 'sim' || state.sim.showOverlay)) {
-      state.sim.showOverlay = false;
-      state.sim.pendingFocus = false;
-      if (el.railSimDot) el.railSimDot.classList.add('hidden');
-      if (state.activeRailTab === 'sim') {
-        state.activeRailTab = 'main';
-        applyRailTabState(false);
+    const r = state.sim.result;
+    const matchesCur = r && r.horizon === horizon && state.sim.rawKey === `${horizon}:${state.market}:${state.symbol}`;
+    if (el.simPeekSummary && el.simPeekDot) {
+      el.simPeekSummary.classList.remove('bull', 'bear');
+      el.simPeekDot.classList.remove('bull', 'bear');
+      if (matchesCur) {
+        if (r.pctA >= 56) {
+          el.simPeekSummary.textContent = `偏多 ${r.pctA}%`;
+          el.simPeekSummary.classList.add('bull');
+          el.simPeekDot.classList.add('bull');
+        } else if (r.pctB >= 56) {
+          el.simPeekSummary.textContent = `偏空 ${r.pctB}%`;
+          el.simPeekSummary.classList.add('bear');
+          el.simPeekDot.classList.add('bear');
+        } else {
+          el.simPeekSummary.textContent = `均衡 ${r.pctA}/${r.pctB}`;
+        }
+      } else {
+        el.simPeekSummary.textContent = '';
       }
     }
   }
 
-  function applyRailTabState(save = true) {
+  function syncRightLayout(save = true) {
     const simSupported = isSimSupportedInterval(state.interval);
-    if (!['main', 'tools', 'watchlist', 'sim'].includes(state.activeRailTab) || (!simSupported && state.activeRailTab === 'sim')) {
-      state.activeRailTab = 'main';
+    if (!simSupported && (state.simDrawerOpen || state.sim.showOverlay)) {
+      state.simDrawerOpen = false;
+      state.sim.showOverlay = false;
+      state.sim.pendingFocus = false;
     }
-    const isExpanded = state.panelState === 'expanded';
+
+    const isFs = Boolean(state.wlFullscreen);
+    if (isFs) {
+      state.wlDockOpen = true;
+    }
+
+    const isWide = isWideDualViewport();
+    lastWideDualMode = isWide;
+
+    const hasDrawer = Boolean(state.drawerTab) && !isFs;
+    const isWlOpen = Boolean(state.wlDockOpen);
+    const isOverlay = hasDrawer && isWlOpen && !isWide;
+    const wantSim = Boolean(state.simDrawerOpen && isWlOpen && simSupported && !isFs);
+
+    // Derived legacy aliases
+    state.panelState = (isWlOpen || hasDrawer) ? 'expanded' : 'hidden';
+    state.activeRailTab = hasDrawer ? state.drawerTab : (wantSim ? 'sim' : 'watchlist');
+
+    if (el.workspace) {
+      el.workspace.classList.toggle('wl-fullscreen-active', isFs);
+    }
+
+    // 1. Left Slide-Out Secondary Column (#riskDock: 风控 / 滚仓)
+    if (el.riskDock) {
+      el.riskDock.dataset.state = hasDrawer ? 'expanded' : 'hidden';
+      el.riskDock.classList.toggle('is-overlay', isOverlay);
+      if (hasDrawer) {
+        const w = Math.max(276, Math.min(420, state.drawerWidth || 306));
+        el.riskDock.style.width = `${w}px`;
+      }
+    }
+    if (el.riskDrawerTitle) {
+      el.riskDrawerTitle.textContent = state.drawerTab === 'tools' ? '金字塔滚仓' : '风控终端';
+    }
     if (el.riskPanel) {
-      el.riskPanel.dataset.railMode =
-        state.activeRailTab === 'watchlist'
-          ? 'watchlist'
-          : state.activeRailTab === 'sim'
-            ? 'sim'
-            : 'risk';
+      el.riskPanel.dataset.railMode = 'risk';
     }
-    if (el.panelBody) {
+    if (el.panelBody && hasDrawer) {
       el.panelBody.querySelectorAll('.rail-group').forEach((grp) => {
-        grp.classList.toggle('hidden', grp.dataset.railGroup !== state.activeRailTab);
+        grp.classList.toggle('hidden', grp.dataset.railGroup !== state.drawerTab);
       });
     }
+
+    // 2. Primary Persistent Right Column (#wlSimDock: 自选 + 底部上拉模拟)
+    if (el.wlSimDock) {
+      el.wlSimDock.dataset.state = isWlOpen ? 'expanded' : 'hidden';
+      el.wlSimDock.classList.toggle('is-fullscreen', isFs);
+      el.wlSimDock.classList.toggle('sim-split-open', wantSim);
+      el.wlSimDock.style.setProperty('--wl-split-pct', `${Math.max(22, Math.min(68, state.wlSplitPct || 37))}%`);
+      if (isWlOpen && !isFs) {
+        const w = Math.max(272, Math.min(440, state.panelWidth || 304));
+        el.wlSimDock.style.width = `${w}px`;
+      } else if (isFs) {
+        el.wlSimDock.style.width = '';
+      }
+    }
+
+    // 3. Collapsed Peek Bar, Split Handle, Pull-Up Sim Pane
+    const showPeek = isWlOpen && simSupported && !state.simDrawerOpen && !isFs;
+    if (el.simDockPeekBar) el.simDockPeekBar.classList.toggle('hidden', !showPeek);
+    if (el.wlSimSplitHandle) el.wlSimSplitHandle.classList.toggle('hidden', !wantSim);
+    if (el.simPanel) el.simPanel.classList.toggle('hidden', !wantSim);
+    updateSimPeekBar();
+
+    // 4. Splitter & Chart Edge Toggle & Top Bar Collapse Toggle
+    if (el.panelResizer) {
+      el.panelResizer.classList.toggle('hidden', isFs || (!isWlOpen && !hasDrawer));
+    }
+    if (el.chartDrawerToggleBtn) {
+      el.chartDrawerToggleBtn.classList.toggle('hidden', isFs);
+      el.chartDrawerToggleBtn.classList.toggle('is-open', hasDrawer);
+      el.chartDrawerToggleBtn.title = hasDrawer ? '向右收起风控 / 滚仓面板' : '向左侧滑出风控 / 滚仓面板';
+    }
+    if (el.wlFullscreenBtn) {
+      el.wlFullscreenBtn.classList.toggle('active', isFs);
+      el.wlFullscreenBtn.title = isFs ? '还原侧栏自选（Esc）' : '全屏展开自选总览扫描表';
+    }
+    if (el.panelToggleBtn) {
+      el.panelToggleBtn.classList.toggle('collapsed', !isWlOpen && !hasDrawer);
+    }
+    if (el.panelRestoreFab) el.panelRestoreFab.classList.add('hidden');
+
+    // 5. Far-Right 4-Icon Activity Rail Active States
     if (el.rightToolRail) {
       el.rightToolRail.querySelectorAll('.right-rail-item').forEach((btn) => {
-        if (btn.dataset.railTab === 'sim') {
+        const tab = btn.dataset.railTab;
+        if (tab === 'sim') {
           btn.classList.toggle('hidden', !simSupported);
+          btn.classList.toggle('active', wantSim);
+        } else if (tab === 'watchlist') {
+          btn.classList.toggle('active', isWlOpen && (!isOverlay || isFs));
+        } else if (tab === 'main' || tab === 'tools') {
+          btn.classList.toggle('active', !isFs && state.drawerTab === tab);
         }
-        btn.classList.toggle('active', isExpanded && btn.dataset.railTab === state.activeRailTab);
       });
     }
-    if (isExpanded && state.activeRailTab === 'watchlist') {
+
+    // 6. Keep Watchlist Rendered & Live Whenever Open
+    if (isWlOpen) {
       renderWatchlistPanel();
       syncWatchlistLiveStream();
     } else {
       syncWatchlistLiveStream();
     }
 
-    // Unified 1-click Simulator: active 模拟 tab === chart cloud ON; clicking again or switching away === cloud OFF
-    const wantSim = isExpanded && state.activeRailTab === 'sim' && simSupported;
+    // 7. Sync Chart Simulation Cloud With Pull-Up Sim Drawer
     const prevShowOverlay = state.sim.showOverlay;
     state.sim.showOverlay = wantSim;
     if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !wantSim);
@@ -8334,6 +8466,35 @@
     }
 
     if (save) persistPrefs(false);
+    if (!isFs) {
+      requestAnimationFrame(resizeCanvas);
+    }
+  }
+
+  function applyPanelState(nextState, save = true) {
+    if (nextState === 'hidden') {
+      savedDockBeforeHideAll = {
+        wlDockOpen: Boolean(state.wlDockOpen),
+        drawerTab: state.drawerTab,
+      };
+      state.wlFullscreen = false;
+      state.wlDockOpen = false;
+      state.drawerTab = null;
+      state.simDrawerOpen = false;
+    } else {
+      state.wlDockOpen = Boolean(savedDockBeforeHideAll.wlDockOpen);
+      state.drawerTab = savedDockBeforeHideAll.drawerTab || null;
+      if (!state.wlDockOpen && !state.drawerTab) state.wlDockOpen = true;
+    }
+    syncRightLayout(save);
+  }
+
+  function syncSimRailVisibility() {
+    syncRightLayout(false);
+  }
+
+  function applyRailTabState(save = true) {
+    syncRightLayout(save);
   }
 
   function updateLiveClock() {
@@ -8399,7 +8560,7 @@
     const btn = e.target.closest('button[data-interval]');
     if (!btn || btn.dataset.interval === state.interval) return;
     feed.prefetchChart(state.market, state.symbol, btn.dataset.interval, state.usPrePost);
-    if (isSimSupportedInterval(btn.dataset.interval) && (state.sim.showOverlay || state.activeRailTab === 'sim')) {
+    if (isSimSupportedInterval(btn.dataset.interval) && (state.sim.showOverlay || state.simDrawerOpen)) {
       prefetchDailySim(state.market, state.symbol, getSimHorizonForInterval(btn.dataset.interval));
     }
   });
@@ -8570,18 +8731,93 @@
     }
   });
 
-  // Right Panel Simple Collapse/Expand Toggle
+  // Right Panel Simple Collapse/Expand Toggle (Collapse All / Restore)
   if (el.panelToggleBtn) {
     el.panelToggleBtn.addEventListener('click', () => {
-      applyPanelState(state.panelState === 'expanded' ? 'hidden' : 'expanded');
+      applyPanelState((state.wlDockOpen || state.drawerTab) ? 'hidden' : 'expanded');
     });
   }
   if (el.panelRestoreFab) el.panelRestoreFab.addEventListener('click', () => applyPanelState('expanded'));
 
   if (el.heroRollBadge) {
     el.heroRollBadge.addEventListener('click', () => {
-      state.activeRailTab = 'tools';
-      applyPanelState('expanded', true);
+      state.wlFullscreen = false;
+      state.drawerTab = 'tools';
+      state.lastDrawerTab = 'tools';
+      syncRightLayout(true);
+    });
+  }
+
+  // FastBull-style Chart Top-Right Drawer Toggle & Drawer Header Close
+  if (el.chartDrawerToggleBtn) {
+    el.chartDrawerToggleBtn.addEventListener('click', () => {
+      if (state.drawerTab) {
+        state.drawerTab = null;
+      } else {
+        state.drawerTab = state.lastDrawerTab || 'main';
+      }
+      syncRightLayout(true);
+    });
+  }
+  if (el.riskDrawerCloseBtn) {
+    el.riskDrawerCloseBtn.addEventListener('click', () => {
+      state.drawerTab = null;
+      syncRightLayout(true);
+    });
+  }
+
+  // OpenMarket-style Collapsed Sim Peek Bar & Sim Drawer Collapse Chevron
+  if (el.simDockPeekBar) {
+    el.simDockPeekBar.addEventListener('click', () => {
+      if (!isSimSupportedInterval(state.interval)) return;
+      state.wlFullscreen = false;
+      state.wlDockOpen = true;
+      state.simDrawerOpen = true;
+      if (!isWideDualViewport()) state.drawerTab = null;
+      syncRightLayout(true);
+    });
+  }
+  if (el.simDrawerCloseBtn) {
+    el.simDrawerCloseBtn.addEventListener('click', () => {
+      state.simDrawerOpen = false;
+      syncRightLayout(true);
+    });
+  }
+
+  // FastBull-style Fullscreen Watchlist Scanner Toggle
+  if (el.wlFullscreenBtn) {
+    el.wlFullscreenBtn.addEventListener('click', () => {
+      state.wlFullscreen = !state.wlFullscreen;
+      syncRightLayout(false);
+    });
+  }
+
+  // OpenMarket-style Vertical Split Drag Handle Between Top Watchlist & Bottom Simulator
+  if (el.wlSimSplitHandle && el.wlSimDock) {
+    let draggingSplit = false;
+    el.wlSimSplitHandle.addEventListener('mousedown', (e) => {
+      if (!state.simDrawerOpen || state.wlFullscreen) return;
+      draggingSplit = true;
+      el.wlSimSplitHandle.classList.add('dragging');
+      el.wlSimDock.classList.add('split-dragging');
+      document.body.style.cursor = 'row-resize';
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!draggingSplit) return;
+      const rect = el.wlSimDock.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const rawPct = ((e.clientY - rect.top) / rect.height) * 100;
+      state.wlSplitPct = Math.round(Math.max(22, Math.min(68, rawPct)) * 10) / 10;
+      el.wlSimDock.style.setProperty('--wl-split-pct', `${state.wlSplitPct}%`);
+    });
+    window.addEventListener('mouseup', () => {
+      if (!draggingSplit) return;
+      draggingSplit = false;
+      el.wlSimSplitHandle.classList.remove('dragging');
+      el.wlSimDock.classList.remove('split-dragging');
+      document.body.style.cursor = '';
+      persistPrefs(false);
     });
   }
 
@@ -8642,16 +8878,45 @@
       const btn = e.target.closest('.right-rail-item');
       if (!btn || !btn.dataset.railTab) return;
       const targetTab = btn.dataset.railTab;
-      if (state.panelState === 'expanded' && state.activeRailTab === targetTab) {
-        // Click active icon again -> hide panel cleanly!
-        applyPanelState('hidden', true);
-      } else {
-        state.activeRailTab = targetTab;
-        if (state.panelState !== 'expanded') {
-          applyPanelState('expanded', true);
+      if (targetTab === 'main' || targetTab === 'tools') {
+        state.wlFullscreen = false;
+        if (state.drawerTab === targetTab) {
+          state.drawerTab = null;
         } else {
-          applyRailTabState(true);
+          state.drawerTab = targetTab;
+          state.lastDrawerTab = targetTab;
         }
+        syncRightLayout(true);
+      } else if (targetTab === 'watchlist') {
+        if (state.wlFullscreen) {
+          state.wlFullscreen = false;
+          syncRightLayout(false);
+          return;
+        }
+        if (!isWideDualViewport() && state.drawerTab && state.wlDockOpen) {
+          // Narrow screen: drawer is overlaying watchlist -> dismiss drawer to reveal watchlist
+          state.drawerTab = null;
+          syncRightLayout(true);
+          return;
+        }
+        state.wlDockOpen = !state.wlDockOpen;
+        if (!state.wlDockOpen) state.simDrawerOpen = false;
+        syncRightLayout(true);
+      } else if (targetTab === 'sim') {
+        if (!isSimSupportedInterval(state.interval)) return;
+        state.wlFullscreen = false;
+        if (state.simDrawerOpen && state.wlDockOpen) {
+          if (!isWideDualViewport() && state.drawerTab) {
+            state.drawerTab = null;
+          } else {
+            state.simDrawerOpen = false;
+          }
+        } else {
+          state.wlDockOpen = true;
+          state.simDrawerOpen = true;
+          if (!isWideDualViewport()) state.drawerTab = null;
+        }
+        syncRightLayout(true);
       }
     });
   }
@@ -8663,30 +8928,39 @@
     });
   });
 
-  // Left-Edge Drag Resizer for Right Panel (FastBull .drag-line style)
-  if (el.panelResizer && el.riskDock) {
+  // Left-Edge Drag Resizer for Primary Right Column (or Risk Drawer when Watchlist is Closed)
+  if (el.panelResizer && (el.wlSimDock || el.riskDock)) {
     let resizingPanel = false;
+    let resizeTarget = null;
     el.panelResizer.addEventListener('mousedown', (e) => {
-      if (state.panelState !== 'expanded') return;
+      if (state.wlFullscreen || (!state.wlDockOpen && !state.drawerTab)) return;
       resizingPanel = true;
+      resizeTarget = state.wlDockOpen ? 'wl' : 'drawer';
       el.panelResizer.classList.add('dragging');
-      el.riskDock.classList.add('resizing');
+      if (resizeTarget === 'wl' && el.wlSimDock) el.wlSimDock.classList.add('resizing');
+      if (resizeTarget === 'drawer' && el.riskDock) el.riskDock.classList.add('resizing');
       document.body.style.cursor = 'col-resize';
       e.preventDefault();
     });
     window.addEventListener('mousemove', (e) => {
       if (!resizingPanel) return;
-      const newW = Math.max(276, Math.min(440, window.innerWidth - e.clientX - 58));
-      state.panelWidth = Math.round(newW);
-      el.riskDock.style.width = `${state.panelWidth}px`;
+      const newW = Math.max(272, Math.min(440, window.innerWidth - e.clientX - 58));
+      if (resizeTarget === 'wl') {
+        state.panelWidth = Math.round(newW);
+        if (el.wlSimDock) el.wlSimDock.style.width = `${state.panelWidth}px`;
+      } else {
+        state.drawerWidth = Math.round(Math.min(420, Math.max(276, newW)));
+        if (el.riskDock) el.riskDock.style.width = `${state.drawerWidth}px`;
+      }
     });
     window.addEventListener('mouseup', () => {
       if (!resizingPanel) return;
       resizingPanel = false;
       el.panelResizer.classList.remove('dragging');
-      el.riskDock.classList.remove('resizing');
+      if (el.wlSimDock) el.wlSimDock.classList.remove('resizing');
+      if (el.riskDock) el.riskDock.classList.remove('resizing');
       document.body.style.cursor = '';
-      persistPrefs();
+      persistPrefs(false);
       resizeCanvas();
     });
   }
@@ -8732,6 +9006,11 @@
       if (el.journalModalBackdrop) el.journalModalBackdrop.classList.add('hidden');
       el.alertsModalBackdrop.classList.add('hidden');
       closeParamPopovers();
+      if (state.wlFullscreen) {
+        state.wlFullscreen = false;
+        syncRightLayout(false);
+        return;
+      }
       closeToolCtxMenu();
       closeCandleDetailCard();
       state.pendingDraw = null;
@@ -8756,7 +9035,7 @@
       openSymbolModal(false);
     } else if (e.key === ']' && !isTyping) {
       e.preventDefault();
-      applyPanelState(state.panelState === 'expanded' ? 'hidden' : 'expanded');
+      applyPanelState((state.wlDockOpen || state.drawerTab) ? 'hidden' : 'expanded');
     } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'l' && !isTyping) {
       e.preventDefault();
       toggleToolLock();
@@ -9142,10 +9421,12 @@
   if (el.tgManagePushListBtn) {
     el.tgManagePushListBtn.addEventListener('click', () => {
       el.alertsModalBackdrop.classList.add('hidden');
-      state.activeRailTab = 'watchlist';
+      state.wlFullscreen = false;
+      state.wlDockOpen = true;
+      if (!isWideDualViewport()) state.drawerTab = null;
       state.watchlistFilter = 'push';
       persistPrefs(false);
-      applyPanelState('expanded', true);
+      syncRightLayout(true);
       renderWatchlistPanel();
       syncWatchlistLiveStream();
     });
@@ -9189,12 +9470,22 @@
   if (el.toolCtxMenu) el.toolCtxMenu.addEventListener('click', (e) => e.stopPropagation());
   if (el.ctxSnapEntryBtn) {
     el.ctxSnapEntryBtn.addEventListener('click', () => {
+      if (state.wlFullscreen) {
+        state.wlFullscreen = false;
+        syncRightLayout(false);
+        return;
+      }
       closeToolCtxMenu();
       snapEntryToLivePrice();
     });
   }
   if (el.ctxFlipBtn) {
     el.ctxFlipBtn.addEventListener('click', () => {
+      if (state.wlFullscreen) {
+        state.wlFullscreen = false;
+        syncRightLayout(false);
+        return;
+      }
       closeToolCtxMenu();
       flipPositionToolSide();
     });
@@ -9202,37 +9493,67 @@
   if (el.toolCtxMenu) {
     el.toolCtxMenu.querySelectorAll('.ctx-vis-item').forEach((btn) => {
       btn.addEventListener('click', () => {
-        closeToolCtxMenu();
+        if (state.wlFullscreen) {
+        state.wlFullscreen = false;
+        syncRightLayout(false);
+        return;
+      }
+      closeToolCtxMenu();
         setToolVisibilityMode(btn.dataset.vis || 'all');
       });
     });
   }
   if (el.ctxOpenPosBtn) {
     el.ctxOpenPosBtn.addEventListener('click', () => {
+      if (state.wlFullscreen) {
+        state.wlFullscreen = false;
+        syncRightLayout(false);
+        return;
+      }
       closeToolCtxMenu();
       toggleToolOpenPos();
     });
   }
   if (el.ctxLockBtn) {
     el.ctxLockBtn.addEventListener('click', () => {
+      if (state.wlFullscreen) {
+        state.wlFullscreen = false;
+        syncRightLayout(false);
+        return;
+      }
       closeToolCtxMenu();
       toggleToolLock();
     });
   }
   if (el.ctxLayerBtn) {
     el.ctxLayerBtn.addEventListener('click', () => {
+      if (state.wlFullscreen) {
+        state.wlFullscreen = false;
+        syncRightLayout(false);
+        return;
+      }
       closeToolCtxMenu();
       toggleToolLayer();
     });
   }
   if (el.ctxHideBtn) {
     el.ctxHideBtn.addEventListener('click', () => {
+      if (state.wlFullscreen) {
+        state.wlFullscreen = false;
+        syncRightLayout(false);
+        return;
+      }
       closeToolCtxMenu();
       toggleToolHidden();
     });
   }
   if (el.ctxDeleteBtn) {
     el.ctxDeleteBtn.addEventListener('click', () => {
+      if (state.wlFullscreen) {
+        state.wlFullscreen = false;
+        syncRightLayout(false);
+        return;
+      }
       closeToolCtxMenu();
       state.tool = null;
       state.toolHidden = false;
@@ -9742,19 +10063,30 @@
     scheduleSmartPrefetch();
 
     // Refresh MTF Recursive Probability Simulator (1h -> 今日24h | 4h -> 本周7天)
-    if (state.sim.showOverlay || (state.panelState === 'expanded' && state.activeRailTab === 'sim')) {
+    if (state.sim.showOverlay || state.simDrawerOpen) {
       ensureDailySimLoaded(false);
     } else {
       state.sim.result = null;
-      // Quietly pre-warm current 1h/4h sim in background so clicking 模拟 renders in 1 instant frame (0 jitter)
+      updateSimPeekBar();
+      // Quietly pre-warm current 1h/4h sim in background so peek bar updates & clicking 模拟 renders in 1 instant frame
       if (isSimSupportedInterval(state.interval)) {
         const preMkt = state.market;
         const preSym = state.symbol;
         const preH = getSimHorizonForInterval(state.interval);
         setTimeout(() => {
-          if (state.market === preMkt && state.symbol === preSym && getSimHorizonForInterval(state.interval) === preH) {
-            prefetchDailySim(preMkt, preSym, preH);
-          }
+          if (state.market !== preMkt || state.symbol !== preSym || getSimHorizonForInterval(state.interval) !== preH) return;
+          fetchDailySimShared(preMkt, preSym, preH)
+            .then((data) => {
+              if (!data || state.market !== preMkt || state.symbol !== preSym || getSimHorizonForInterval(state.interval) !== preH) return;
+              if (!state.sim.showOverlay && !state.simDrawerOpen) {
+                state.sim.raw = data;
+                state.sim.rawKey = `${preH}:${preMkt}:${preSym}`;
+                syncSimTodayWithLiveCandles();
+                computeDailySim();
+                updateSimPeekBar();
+              }
+            })
+            .catch(() => {});
         }, 450);
       }
     }
@@ -10225,6 +10557,7 @@
 
     state.sim.result = result;
     renderSimPanel();
+    updateSimPeekBar();
     return result;
   }
 
@@ -10406,7 +10739,7 @@
   }
 
   function scheduleSimSiblingPrefetch() {
-    if (!state.sim.showOverlay && !(state.panelState === 'expanded' && state.activeRailTab === 'sim')) return;
+    if (!state.sim.showOverlay && !state.simDrawerOpen) return;
     state.sim.prefetchTimers.forEach((id) => clearTimeout(id));
     state.sim.prefetchTimers = [];
     const curH = getSimHorizonForInterval(state.interval);
@@ -10425,10 +10758,11 @@
   function tryHydrateSimFromCacheSync() {
     if (!isSimSupportedInterval(state.interval)) {
       state.sim.result = null;
-      if (state.panelState === 'expanded' && state.activeRailTab === 'sim') renderSimPanel();
+      if (state.simDrawerOpen) renderSimPanel();
+      updateSimPeekBar();
       return false;
     }
-    if (!state.sim.showOverlay && !(state.panelState === 'expanded' && state.activeRailTab === 'sim')) {
+    if (!state.sim.showOverlay && !state.simDrawerOpen) {
       return false;
     }
     const horizon = getSimHorizonForInterval(state.interval);
@@ -10553,7 +10887,7 @@
     if (ret < lastSlot[1]) { lastSlot[1] = ret; changed = true; }
     if (Math.abs(ret - lastSlot[2]) > 0.0002) { lastSlot[2] = ret; changed = true; }
     const now = Date.now();
-    if (changed && (now - state.sim.lastLiveSyncTs) > 2500 && (state.sim.showOverlay || state.activeRailTab === 'sim')) {
+    if (changed && (now - state.sim.lastLiveSyncTs) > 2500 && (state.sim.showOverlay || state.simDrawerOpen)) {
       state.sim.lastLiveSyncTs = now;
       computeDailySim();
     }
@@ -11001,7 +11335,7 @@
     }
   }, 25_000);
   setInterval(() => {
-    if (!document.hidden && isSimSupportedInterval(state.interval) && (state.sim.showOverlay || (state.panelState === 'expanded' && state.activeRailTab === 'sim'))) {
+    if (!document.hidden && isSimSupportedInterval(state.interval) && (state.sim.showOverlay || state.simDrawerOpen)) {
       ensureDailySimLoaded(true, true);
     }
   }, 180_000);
@@ -11016,7 +11350,14 @@
     render();
   }
 
-  window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('resize', () => {
+    const nowWide = isWideDualViewport();
+    if (nowWide !== lastWideDualMode) {
+      syncRightLayout(false);
+    } else {
+      resizeCanvas();
+    }
+  });
   new ResizeObserver(resizeCanvas).observe(chartStage);
 
   // ---------------- Init ----------------

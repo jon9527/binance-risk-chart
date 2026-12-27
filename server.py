@@ -3477,6 +3477,8 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                             'symbol': sym,
                             'lastPrice': m.get('lastPrice', 0),
                             'priceChangePct': m.get('priceChangePct', 0),
+                            'highPrice': m.get('highPrice', 0),
+                            'lowPrice': m.get('lowPrice', 0),
                             'quoteVolume': m.get('quoteVolume', 0),
                             'cnName': cn_lookup.get(sym) or m.get('shortName') or '',
                             'marketState': m.get('marketState') or '',

@@ -434,6 +434,18 @@
           <!-- Multi-Timeframe EMA Trend Status Strip (Top-Right, Cleanly Anchored) -->
           <div class="mtf-strip" id="mtfStrip" title="多周期 EMA200 趋势状态（点击直接切换周期）"></div>
 
+          <!-- FastBull-Style Quick Slide-Out Drawer Toggle (Top-Right Edge of Chart) -->
+          <button type="button" class="chart-drawer-toggle" id="chartDrawerToggleBtn" title="展开 / 收起左侧滑出风控面板">
+            <svg class="drawer-ico-open" viewBox="0 0 18 18" width="14" height="14" fill="none">
+              <rect x="2.2" y="2.6" width="13.6" height="12.8" rx="2" stroke="currentColor" stroke-width="1.35"/>
+              <path d="M11.6 2.8v12.4M8.8 9H5.2m0 0l2-2m-2 2l2 2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <svg class="drawer-ico-close" viewBox="0 0 18 18" width="14" height="14" fill="none">
+              <rect x="2.2" y="2.6" width="13.6" height="12.8" rx="2" stroke="currentColor" stroke-width="1.35"/>
+              <path d="M11.6 2.8v12.4M5.4 9h3.6m0 0l-2-2m2 2l-2 2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+
           <canvas id="chartCanvas"></canvas>
 
           <!-- Floating Restore Pill when Right Panel is Completely Hidden -->
@@ -566,19 +578,23 @@
         </div>
       </section>
 
-      <!-- Draggable Resize Splitter (FastBull .drag-line style) -->
-      <div class="panel-resizer" id="panelResizer" title="左右拖动调整风控面板宽度"></div>
-
-      <!-- Right Risk & Position Dock (Simple Expand / Collapse) -->
-      <aside class="risk-dock" id="riskDock" data-state="expanded">
+      <!-- Left Slide-Out Secondary Column: 风控 / 滚仓 (FastBull-Style Dual Column on Wide Screens, Slide-Over on Narrow) -->
+      <aside class="risk-dock" id="riskDock" data-state="hidden">
         <div class="risk-panel" id="riskPanel">
           <!-- Clean Panel Header with Per-Symbol Independent Config Indicator -->
           <div class="panel-header">
             <div class="panel-title-wrap">
-              <span class="panel-title">风控终端</span>
+              <span class="panel-title" id="riskDrawerTitle">风控终端</span>
               <span class="sym-profile-pill" id="activeProfileBadge" title="当前品种仓位、杠杆、风控框与画线均已独立自动保存">BTC 独立配置</span>
             </div>
-            <span class="mode-badge" id="modeBadge">仓位锁定 · 亏损可变</span>
+            <div class="panel-header-right">
+              <span class="mode-badge" id="modeBadge">仓位锁定 · 亏损可变</span>
+              <button type="button" class="drawer-close-btn" id="riskDrawerCloseBtn" title="向右收起面板" aria-label="收起面板">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none">
+                  <path d="M4.5 3.5L9 8l-4.5 4.5M11.5 3.5v9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            </div>
           </div>
 
           <!-- Always-Visible Risk Hero Summary (FastBull Stock-Info Style) -->
@@ -881,151 +897,197 @@
                 </div>
               </section>
             </div>
-            <!-- GROUP 3: 自选交易对 (永续 / 现货 / 美股，隐藏顶部风控终端) -->
-            <div class="rail-group rail-group-watchlist hidden" data-rail-group="watchlist" id="watchlistPanel">
-              <div class="wl-header">
-                <div class="wl-title-wrap">
-                  <span class="wl-title">自选列表</span>
-                  <span class="wl-count-badge" id="wlCountBadge">0</span>
-                  <span class="wl-live-pill" id="wlLiveBadge" title="所有币安永续/现货均通过 WebSocket 实时推送，美股每4秒批量刷新">
-                    <span class="wl-live-dot"></span>
-                    <span class="wl-live-txt">实时</span>
-                  </span>
-                </div>
-                <div class="wl-head-actions">
-                  <button type="button" class="wl-fav-btn" id="wlFavCurrentBtn" title="收藏 / 取消收藏当前品种">☆ 收藏当前</button>
-                  <button type="button" class="wl-add-btn" id="wlAddBtn" title="搜索并添加交易对到自选">＋</button>
-                </div>
-              </div>
+          </div>
+        </div>
+      </aside>
 
-              <div class="wl-filter-bar">
-                <div class="seg-group full-width wl-filter-seg" id="wlFilterGroup">
-                  <button type="button" class="seg-btn active" data-wl-filter="all">全部</button>
-                  <button type="button" class="seg-btn" data-wl-filter="futures">永续</button>
-                  <button type="button" class="seg-btn" data-wl-filter="spot">现货</button>
-                  <button type="button" class="seg-btn" data-wl-filter="us">美股</button>
-                  <button type="button" class="seg-btn wl-push-tab" data-wl-filter="push" title="Telegram 24h 推送监控列表">推送<em id="wlPushTabCnt"></em></button>
-                </div>
-              </div>
+      <!-- Draggable Resize Splitter for Primary Right Watchlist + Sim Column -->
+      <div class="panel-resizer" id="panelResizer" title="左右拖动调整右侧面板宽度"></div>
 
-              <div class="wl-col-head">
-                <span>交易对</span>
-                <span class="right">最新价</span>
-                <button type="button" class="wl-sort-btn right" id="wlSortChgBtn" title="点击切换 24h 涨跌幅排序">24h涨跌 ⇅</button>
-              </div>
+      <!-- Primary Persistent Right Column: 自选列表 (Top) + OpenMarket-Style Pull-Up 概率模拟 Drawer (Bottom) -->
+      <aside class="wl-sim-dock" id="wlSimDock" data-state="expanded">
+        <!-- Top Pane: 自选交易对 (永续 / 现货 / 美股) -->
+        <div class="wl-pane" id="watchlistPanel">
+          <div class="wl-header">
+            <div class="wl-title-wrap">
+              <span class="wl-title">自选列表</span>
+              <span class="wl-count-badge" id="wlCountBadge">0</span>
+              <span class="wl-live-pill" id="wlLiveBadge" title="所有币安永续/现货均通过 WebSocket 实时推送，美股每4秒批量刷新">
+                <span class="wl-live-dot"></span>
+                <span class="wl-live-txt">实时</span>
+              </span>
+            </div>
+            <div class="wl-head-actions">
+              <button type="button" class="wl-fav-btn" id="wlFavCurrentBtn" title="收藏 / 取消收藏当前品种">☆ 收藏当前</button>
+              <button type="button" class="wl-add-btn" id="wlAddBtn" title="搜索并添加交易对到自选">＋</button>
+              <button type="button" class="wl-fs-btn" id="wlFullscreenBtn" title="全屏展开 / 还原自选总览扫描表" aria-label="全屏自选">
+                <svg class="fs-ico-expand" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                  <rect x="2.2" y="3" width="11.6" height="10" rx="1.6" stroke="currentColor" stroke-width="1.35"/>
+                </svg>
+                <svg class="fs-ico-restore" viewBox="0 0 16 16" width="13" height="13" fill="none">
+                  <rect x="2.2" y="3" width="11.6" height="10" rx="1.6" stroke="currentColor" stroke-width="1.35"/>
+                  <path d="M9.6 3.2v9.6" stroke="currentColor" stroke-width="1.3"/>
+                </svg>
+              </button>
+            </div>
+          </div>
 
-              <div class="wl-list" id="wlList"></div>
+          <div class="wl-filter-bar">
+            <div class="seg-group full-width wl-filter-seg" id="wlFilterGroup">
+              <button type="button" class="seg-btn active" data-wl-filter="all">全部</button>
+              <button type="button" class="seg-btn" data-wl-filter="futures">永续</button>
+              <button type="button" class="seg-btn" data-wl-filter="spot">现货</button>
+              <button type="button" class="seg-btn" data-wl-filter="us">美股</button>
+              <button type="button" class="seg-btn wl-push-tab" data-wl-filter="push" title="Telegram 24h 推送监控列表">推送<em id="wlPushTabCnt"></em></button>
+            </div>
+          </div>
+
+          <div class="wl-col-head">
+            <span>交易对</span>
+            <span class="right">最新价</span>
+            <button type="button" class="wl-sort-btn right" id="wlSortChgBtn" title="点击切换 24h 涨跌幅排序">24h涨跌 ⇅</button>
+            <span class="wl-fs-col right">24h最高</span>
+            <span class="wl-fs-col right">24h最低</span>
+            <span class="wl-fs-col right">24h成交额</span>
+            <span class="wl-fs-col right">风控状态</span>
+            <span class="wl-fs-col right"></span>
+          </div>
+
+          <div class="wl-list" id="wlList"></div>
+        </div>
+
+        <!-- Collapsed 1-Line OpenMarket-Style Simulator Peek Bar (Visible ONLY on 1h/4h when Sim Drawer is Closed) -->
+        <button type="button" class="sim-peek-bar hidden" id="simDockPeekBar" title="向上展开 1h / 4h 概率模拟与图上云图">
+          <span class="sim-peek-left">
+            <span class="sim-peek-dot" id="simPeekDot"></span>
+            <span class="sim-peek-title" id="simPeekTitle">概率模拟</span>
+            <span class="sim-peek-horizon" id="simPeekHorizon">今日 24h</span>
+          </span>
+          <span class="sim-peek-right">
+            <span class="sim-peek-summary" id="simPeekSummary"></span>
+            <svg class="sim-peek-chevron" viewBox="0 0 14 14" width="12" height="12" fill="none">
+              <path d="M3.5 8.8L7 5.3l3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+        </button>
+
+        <!-- Horizontal Drag Handle Between Watchlist (Top) & Simulator (Bottom) -->
+        <div class="wl-sim-split-handle hidden" id="wlSimSplitHandle" title="上下拖动调整自选与模拟高度比例">
+          <span class="split-pill"></span>
+        </div>
+
+        <!-- Bottom Pull-Up Pane: 极简概率模拟 (仅支持 1h → 今日24h / 4h → 本周7天) -->
+        <div class="sim-pane hidden" id="simPanel">
+          <div class="sim-header">
+            <div class="sim-title-wrap">
+              <span class="sim-title">概率模拟</span>
+              <span class="sim-days-pill" id="simTotalDaysBadge">--</span>
+            </div>
+            <button type="button" class="sim-collapse-btn" id="simDrawerCloseBtn" title="收起模拟并关闭云图" aria-label="收起模拟">
+              <svg viewBox="0 0 14 14" width="12" height="12" fill="none">
+                <path d="M3.5 5.3L7 8.8l3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="sim-body" id="simBody">
+            <!-- Unsupported Timeframe Notice -->
+            <div class="sim-empty-state hidden" id="simEmptyState">
+              <div class="sim-empty-title">仅支持 1h / 4h 周期</div>
+              <div class="sim-empty-sub">1h 推演今日 24h · 4h 推演本周 7天，切换后自动计算</div>
+              <div class="sim-quick-tfs" id="simQuickTfs">
+                <button type="button" data-tf="1h">1h · 今日24h</button>
+                <button type="button" data-tf="4h">4h · 本周7天</button>
+              </div>
             </div>
 
-            <!-- GROUP 4: 极简概率模拟 (仅支持 1h → 今日24h / 4h → 本周7天) -->
-            <div class="rail-group rail-group-sim hidden" data-rail-group="sim" id="simPanel">
-              <div class="sim-header">
-                <div class="sim-title-wrap">
-                  <span class="sim-title">概率模拟</span>
-                  <span class="sim-days-pill" id="simTotalDaysBadge">--</span>
+            <div class="sim-content" id="simContent">
+              <div class="sim-status-banner hidden" id="simStatusBanner">正在加载历史轨迹...</div>
+
+              <!-- 1. One-Sentence Probability Conclusion -->
+              <div class="sim-verdict neutral" id="simVerdictBox">
+                <div class="sim-verdict-main" id="simVerdictMain">正在计算今日 24h 历史相似概率...</div>
+                <div class="sim-verdict-sub" id="simVerdictSub">从开盘到收盘完整比对历史相似走势</div>
+              </div>
+
+              <!-- 2. Up vs Down Probability Cards (Click to Filter Branch) -->
+              <div class="sim-block sim-outcome-block">
+                <div class="sim-block-head">
+                  <span id="simOutcomeHead">收盘方向概率</span>
+                  <button type="button" class="sim-reset-link hidden" id="simOutcomeResetBtn">看全部</button>
+                </div>
+                <div class="sim-outcome-grid">
+                  <button type="button" class="sim-outcome-card side-a" id="simOutcomeBtnA" data-outcome="a">
+                    <span class="sim-oc-label"><i class="sim-oc-dot"></i><em id="simOutcomeLabelA">当日收涨</em></span>
+                    <strong class="sim-oc-pct" id="simOutcomePctA">--%</strong>
+                    <small class="sim-oc-days" id="simOutcomeDaysA">-- 天</small>
+                  </button>
+                  <button type="button" class="sim-outcome-card side-b" id="simOutcomeBtnB" data-outcome="b">
+                    <span class="sim-oc-label"><i class="sim-oc-dot"></i><em id="simOutcomeLabelB">当日收跌</em></span>
+                    <strong class="sim-oc-pct" id="simOutcomePctB">--%</strong>
+                    <small class="sim-oc-days" id="simOutcomeDaysB">-- 天</small>
+                  </button>
+                </div>
+                <div class="sim-prob-bar">
+                  <div class="sim-prob-a" id="simProbBarA" style="width:50%"></div>
+                  <div class="sim-prob-b" id="simProbBarB" style="width:50%"></div>
+                </div>
+                <div class="sim-outcome-hint" id="simOutcomeHint">点上方卡片可单独查看涨/跌分支，再点恢复全部</div>
+              </div>
+
+              <!-- 3. Full-Day / Full-Week High & Low Target Reference -->
+              <div class="sim-block sim-targets-block">
+                <div class="sim-block-head">
+                  <span id="simTargetsTitle">今日 24h 目标参考</span>
+                  <span class="sim-open-ref" id="simOpenRef">今开 --</span>
+                </div>
+                <div class="sim-target-section">
+                  <div class="sim-target-subhead up">▲ 上方高点目标</div>
+                  <div class="sim-target-row">
+                    <span class="sim-t-prob">80% 保守</span>
+                    <strong class="sim-t-price" id="simHi80Price">--</strong>
+                    <span class="sim-t-pct up" id="simHi80Pct">--</span>
+                  </div>
+                  <div class="sim-target-row highlight">
+                    <span class="sim-t-prob">50% 中位</span>
+                    <strong class="sim-t-price" id="simHi50Price">--</strong>
+                    <span class="sim-t-pct up" id="simHi50Pct">--</span>
+                  </div>
+                  <div class="sim-target-row">
+                    <span class="sim-t-prob">20% 乐观</span>
+                    <strong class="sim-t-price" id="simHi20Price">--</strong>
+                    <span class="sim-t-pct up" id="simHi20Pct">--</span>
+                  </div>
+                </div>
+                <div class="sim-target-section">
+                  <div class="sim-target-subhead down">▼ 下方低点目标</div>
+                  <div class="sim-target-row">
+                    <span class="sim-t-prob">80% 浅踩</span>
+                    <strong class="sim-t-price" id="simLo80Price">--</strong>
+                    <span class="sim-t-pct down" id="simLo80Pct">--</span>
+                  </div>
+                  <div class="sim-target-row highlight">
+                    <span class="sim-t-prob">50% 中位</span>
+                    <strong class="sim-t-price" id="simLo50Price">--</strong>
+                    <span class="sim-t-pct down" id="simLo50Pct">--</span>
+                  </div>
+                  <div class="sim-target-row">
+                    <span class="sim-t-prob">20% 极端</span>
+                    <strong class="sim-t-price" id="simLo20Price">--</strong>
+                    <span class="sim-t-pct down" id="simLo20Pct">--</span>
+                  </div>
                 </div>
               </div>
 
-              <div class="sim-body" id="simBody">
-                <!-- Unsupported Timeframe Notice -->
-                <div class="sim-empty-state hidden" id="simEmptyState">
-                  <div class="sim-empty-title">仅支持 1h / 4h 周期</div>
-                  <div class="sim-empty-sub">1h 推演今日 24h · 4h 推演本周 7天，切换后自动计算</div>
-                  <div class="sim-quick-tfs" id="simQuickTfs">
-                    <button type="button" data-tf="1h">1h · 今日24h</button>
-                    <button type="button" data-tf="4h">4h · 本周7天</button>
-                  </div>
+              <!-- 4. High / Low Timing Rhythm -->
+              <div class="sim-block sim-timing-block">
+                <div class="sim-timing-row">
+                  <span class="sim-tm-tag up" id="simHiTimingTag">▲ 高点节奏</span>
+                  <span class="sim-tm-text" id="simHiTimingText">--</span>
                 </div>
-
-                <div class="sim-content" id="simContent">
-                  <div class="sim-status-banner hidden" id="simStatusBanner">正在加载历史轨迹...</div>
-
-                  <!-- 1. One-Sentence Probability Conclusion -->
-                  <div class="sim-verdict neutral" id="simVerdictBox">
-                    <div class="sim-verdict-main" id="simVerdictMain">正在计算今日 24h 历史相似概率...</div>
-                    <div class="sim-verdict-sub" id="simVerdictSub">从开盘到收盘完整比对历史相似走势</div>
-                  </div>
-
-                  <!-- 2. Up vs Down Probability Cards (Click to Filter Branch) -->
-                  <div class="sim-block sim-outcome-block">
-                    <div class="sim-block-head">
-                      <span id="simOutcomeHead">收盘方向概率</span>
-                      <button type="button" class="sim-reset-link hidden" id="simOutcomeResetBtn">看全部</button>
-                    </div>
-                    <div class="sim-outcome-grid">
-                      <button type="button" class="sim-outcome-card side-a" id="simOutcomeBtnA" data-outcome="a">
-                        <span class="sim-oc-label"><i class="sim-oc-dot"></i><em id="simOutcomeLabelA">当日收涨</em></span>
-                        <strong class="sim-oc-pct" id="simOutcomePctA">--%</strong>
-                        <small class="sim-oc-days" id="simOutcomeDaysA">-- 天</small>
-                      </button>
-                      <button type="button" class="sim-outcome-card side-b" id="simOutcomeBtnB" data-outcome="b">
-                        <span class="sim-oc-label"><i class="sim-oc-dot"></i><em id="simOutcomeLabelB">当日收跌</em></span>
-                        <strong class="sim-oc-pct" id="simOutcomePctB">--%</strong>
-                        <small class="sim-oc-days" id="simOutcomeDaysB">-- 天</small>
-                      </button>
-                    </div>
-                    <div class="sim-prob-bar">
-                      <div class="sim-prob-a" id="simProbBarA" style="width:50%"></div>
-                      <div class="sim-prob-b" id="simProbBarB" style="width:50%"></div>
-                    </div>
-                    <div class="sim-outcome-hint" id="simOutcomeHint">点上方卡片可单独查看涨/跌分支，再点恢复全部</div>
-                  </div>
-
-                  <!-- 3. Full-Day / Full-Week High & Low Target Reference -->
-                  <div class="sim-block sim-targets-block">
-                    <div class="sim-block-head">
-                      <span id="simTargetsTitle">今日 24h 目标参考</span>
-                      <span class="sim-open-ref" id="simOpenRef">今开 --</span>
-                    </div>
-                    <div class="sim-target-section">
-                      <div class="sim-target-subhead up">▲ 上方高点目标</div>
-                      <div class="sim-target-row">
-                        <span class="sim-t-prob">80% 保守</span>
-                        <strong class="sim-t-price" id="simHi80Price">--</strong>
-                        <span class="sim-t-pct up" id="simHi80Pct">--</span>
-                      </div>
-                      <div class="sim-target-row highlight">
-                        <span class="sim-t-prob">50% 中位</span>
-                        <strong class="sim-t-price" id="simHi50Price">--</strong>
-                        <span class="sim-t-pct up" id="simHi50Pct">--</span>
-                      </div>
-                      <div class="sim-target-row">
-                        <span class="sim-t-prob">20% 乐观</span>
-                        <strong class="sim-t-price" id="simHi20Price">--</strong>
-                        <span class="sim-t-pct up" id="simHi20Pct">--</span>
-                      </div>
-                    </div>
-                    <div class="sim-target-section">
-                      <div class="sim-target-subhead down">▼ 下方低点目标</div>
-                      <div class="sim-target-row">
-                        <span class="sim-t-prob">80% 浅踩</span>
-                        <strong class="sim-t-price" id="simLo80Price">--</strong>
-                        <span class="sim-t-pct down" id="simLo80Pct">--</span>
-                      </div>
-                      <div class="sim-target-row highlight">
-                        <span class="sim-t-prob">50% 中位</span>
-                        <strong class="sim-t-price" id="simLo50Price">--</strong>
-                        <span class="sim-t-pct down" id="simLo50Pct">--</span>
-                      </div>
-                      <div class="sim-target-row">
-                        <span class="sim-t-prob">20% 极端</span>
-                        <strong class="sim-t-price" id="simLo20Price">--</strong>
-                        <span class="sim-t-pct down" id="simLo20Pct">--</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- 4. High / Low Timing Rhythm -->
-                  <div class="sim-block sim-timing-block">
-                    <div class="sim-timing-row">
-                      <span class="sim-tm-tag up" id="simHiTimingTag">▲ 高点节奏</span>
-                      <span class="sim-tm-text" id="simHiTimingText">--</span>
-                    </div>
-                    <div class="sim-timing-row">
-                      <span class="sim-tm-tag down" id="simLoTimingTag">▼ 低点节奏</span>
-                      <span class="sim-tm-text" id="simLoTimingText">--</span>
-                    </div>
-                  </div>
+                <div class="sim-timing-row">
+                  <span class="sim-tm-tag down" id="simLoTimingTag">▼ 低点节奏</span>
+                  <span class="sim-tm-text" id="simLoTimingText">--</span>
                 </div>
               </div>
             </div>
@@ -1033,16 +1095,16 @@
         </div>
       </aside>
 
-      <!-- Far-Right 4-Button Vertical Activity Rail (Click to Show/Switch, Click Active Again to Hide) -->
+      <!-- Far-Right 4-Button Vertical Activity Rail -->
       <nav class="right-tool-rail" id="rightToolRail" aria-label="右侧功能切换栏">
-        <button type="button" class="right-rail-item active" data-rail-tab="main" title="风控概览 + 本金仓位（再点隐藏面板）">
+        <button type="button" class="right-rail-item" data-rail-tab="main" title="向左侧滑出风控终端（再点收起）">
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none">
             <path d="M10 2.5L4 5v4.6c0 3.7 2.5 6.8 6 7.9 3.5-1.1 6-4.2 6-7.9V5l-6-2.5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
             <path d="M7.4 10.2l1.8 1.8 3.6-3.8" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <span>风控</span>
         </button>
-        <button type="button" class="right-rail-item" data-rail-tab="tools" title="金字塔滚仓 + 模式设置（再点隐藏面板）">
+        <button type="button" class="right-rail-item" data-rail-tab="tools" title="向左侧滑出金字塔滚仓与设置（再点收起）">
           <span class="rail-badge hidden" id="railRollBadge"></span>
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none">
             <path d="M10 3.5L3.5 16h13L10 3.5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
@@ -1050,13 +1112,13 @@
           </svg>
           <span>滚仓</span>
         </button>
-        <button type="button" class="right-rail-item" data-rail-tab="watchlist" title="自选交易对（永续 / 现货 / 美股，再点隐藏面板）">
+        <button type="button" class="right-rail-item active" data-rail-tab="watchlist" title="常驻自选交易对（再点收起右侧列）">
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none">
             <path d="M10 3.1l2.12 4.3 4.74.69-3.43 3.34.81 4.72L10 13.92l-4.24 2.23.81-4.72L3.14 8.09l4.74-.69L10 3.1z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
           </svg>
           <span>自选</span>
         </button>
-        <button type="button" class="right-rail-item" data-rail-tab="sim" title="一键开关 1h / 4h 历史相似路径模拟（展开即显示云图，再点或切走自动关闭）">
+        <button type="button" class="right-rail-item" data-rail-tab="sim" title="上拉展开 1h / 4h 概率模拟与云图（不离开自选，再点收起）">
           <span class="rail-sim-dot hidden" id="railSimDot"></span>
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none">
             <path d="M3 14.5L7.5 11l3 1.8 6.5-7.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>

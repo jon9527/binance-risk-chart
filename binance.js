@@ -212,6 +212,8 @@
                 onTick(market, t.symbol, {
                   lastPrice,
                   priceChangePct: Number(t.priceChangePercent) || 0,
+                  highPrice: Number(t.highPrice) || 0,
+                  lowPrice: Number(t.lowPrice) || 0,
                   quoteVolume: Number(t.quoteVolume) || 0,
                 });
               }
@@ -288,6 +290,8 @@
                 onTick(market, String(msg.s).toUpperCase(), {
                   lastPrice,
                   priceChangePct: Number(msg.P) || 0,
+                  highPrice: Number(msg.h) || 0,
+                  lowPrice: Number(msg.l) || 0,
                   quoteVolume: Number(msg.q) || 0,
                 });
               }
@@ -335,6 +339,8 @@
                 onTick(market, t.symbol, {
                   lastPrice,
                   priceChangePct: Number(t.priceChangePercent) || 0,
+                  highPrice: Number(t.highPrice) || 0,
+                  lowPrice: Number(t.lowPrice) || 0,
                   quoteVolume: Number(t.quoteVolume) || 0,
                   isSnapshot: true,
                 });
@@ -363,6 +369,8 @@
                 onTick('us', String(item.symbol).toUpperCase(), {
                   lastPrice,
                   priceChangePct: Number(item.priceChangePct) || 0,
+                  highPrice: Number(item.highPrice) || 0,
+                  lowPrice: Number(item.lowPrice) || 0,
                   quoteVolume: Number(item.quoteVolume) || 0,
                   cnName: item.cnName || '',
                   isSnapshot: isInitial,
