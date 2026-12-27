@@ -144,6 +144,7 @@
     // All Binance symbols catalog & dynamic bottom watchlist tabs
     symbolCatalog: [],
     catalogLoadedMarket: null,
+    catalogLoadingMarket: null,
     modalMarket: saved.market || 'futures',
     symbolFilter: 'all',
     pinnedTabs: Array.isArray(saved.pinnedTabs) && saved.pinnedTabs.length
@@ -6679,34 +6680,55 @@
     loadMarket();
   }
 
+  function applyCatalogToState(mkt, list) {
+    state.symbolCatalog = list;
+    state.catalogLoadedMarket = mkt;
+    state.catalogLoadingMarket = null;
+    if (mkt === state.market) {
+      el.symbolCountBadge.textContent = mkt === 'us' ? '全美股' : `${list.length} 对`;
+      const cur = list.find((s) => s.symbol === state.symbol);
+      if (cur && cur.tickSize) state.tickSize = cur.tickSize;
+    }
+    for (const s of list) {
+      wlQuoteMap.set(`${mkt}:${s.symbol}`, {
+        lastPrice: s.lastPrice,
+        priceChangePct: s.priceChangePct,
+        cnName: s.cnName || '',
+        tickSize: s.tickSize || null,
+      });
+    }
+  }
+
   async function ensureSymbolCatalog(forceRefresh = false, targetMarket = state.modalMarket || state.market) {
     const mkt = targetMarket === 'spot' || targetMarket === 'us' ? targetMarket : 'futures';
-    if (!forceRefresh && state.catalogLoadedMarket === mkt && state.symbolCatalog.length > 0) {
+    const snap = !forceRefresh && typeof feed.getCachedCatalog === 'function' ? feed.getCachedCatalog(mkt) : null;
+    const hasInstantSnap = Boolean(snap && snap.list && snap.list.length > 0);
+
+    if (hasInstantSnap) {
+      applyCatalogToState(mkt, snap.list);
+      renderSymbolList();
+      if (snap.fresh) return;
+      // Stale-while-revalidate: quietly refresh live prices without flashing empty/loading state
+    } else if (!forceRefresh && state.catalogLoadedMarket === mkt && state.symbolCatalog.length > 0) {
+      renderSymbolList();
       return;
+    } else {
+      state.symbolCatalog = [];
+      state.catalogLoadedMarket = null;
+      state.catalogLoadingMarket = mkt;
+      renderSymbolList();
     }
-    el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${mkt === 'us' ? '正在拉取热门美股 / ETF 实时行情...' : '正在拉取币安全量交易对...'}</div>`;
+
     try {
       const list = await feed.fetchAllSymbols(mkt, forceRefresh);
       if ((state.modalMarket || state.market) !== mkt) return;
-      state.symbolCatalog = list;
-      state.catalogLoadedMarket = mkt;
-      if (mkt === state.market) {
-        el.symbolCountBadge.textContent = mkt === 'us' ? '全美股' : `${list.length} 对`;
-        const cur = list.find((s) => s.symbol === state.symbol);
-        if (cur && cur.tickSize) state.tickSize = cur.tickSize;
-      }
-      for (const s of list) {
-        wlQuoteMap.set(`${mkt}:${s.symbol}`, {
-          lastPrice: s.lastPrice,
-          priceChangePct: s.priceChangePct,
-          cnName: s.cnName || '',
-          tickSize: s.tickSize || null,
-        });
-      }
-
+      applyCatalogToState(mkt, list);
       renderSymbolList();
     } catch (err) {
-      el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">拉取失败 (${err.message})，请检查网络或重试</div>`;
+      if (state.catalogLoadingMarket === mkt) state.catalogLoadingMarket = null;
+      if (!hasInstantSnap) {
+        el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">拉取失败 (${err.message})，请检查网络或重试</div>`;
+      }
     }
   }
 
@@ -6813,6 +6835,10 @@
   function renderSymbolList() {
     const query = el.symbolSearchInput.value.trim().toUpperCase();
     const mkt = state.modalMarket || state.market;
+    if (state.catalogLoadingMarket === mkt && !state.symbolCatalog.length) {
+      el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${mkt === 'us' ? '正在加载热门美股 / ETF 行情...' : '正在加载币安全量交易对...'}</div>`;
+      return;
+    }
     let items = state.symbolCatalog.slice();
 
     if (mkt === 'us' && query && state.usRemoteSearch.length) {
@@ -6985,7 +7011,6 @@
     el.symbolSearchInput.value = '';
     el.symbolSearchInput.focus();
     ensureSymbolCatalog(false, state.modalMarket);
-    renderSymbolList();
   }
 
   function closeSymbolModal() {
@@ -8899,7 +8924,6 @@
       el.modalMarketGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.modalMarket === nextMkt));
       updateSymbolModalPlaceholder();
       ensureSymbolCatalog(false, nextMkt);
-      renderSymbolList();
     });
   }
 
@@ -11560,4 +11584,21 @@
   pullProfilesFromVps();
   pullAlertsFromVps();
   loadTelegramConfig(true);
+  // Idle background warmup for symbol search catalogs so clicking '+' opens in 0ms
+  setTimeout(() => {
+    const primary = state.market || 'futures';
+    feed.fetchAllSymbols(primary, false).then((list) => {
+      if (list && list.length && primary === state.market && el.symbolCountBadge) {
+        el.symbolCountBadge.textContent = primary === 'us' ? '全美股' : `${list.length} 对`;
+      }
+    }).catch(() => {});
+  }, 1200);
+  setTimeout(() => {
+    const others = ['futures', 'spot', 'us'].filter((m) => m !== (state.market || 'futures'));
+    others.forEach((m) => {
+      if (!feed.getCachedCatalog(m)) {
+        feed.fetchAllSymbols(m, false).catch(() => {});
+      }
+    });
+  }, 3200);
 })();

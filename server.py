@@ -598,6 +598,149 @@ def fetch_us_quote(symbol, prepost=False):
 
 
 _us_catalog_refreshing = False
+_crypto_catalog_refreshing = {'futures': False, 'spot': False}
+_crypto_exchange_info_cache = {}
+
+
+def _fetch_crypto_exchange_meta(market, force=False):
+    """Fetch & compact active USDT trading pairs metadata (cached 10m in RAM)."""
+    now = time.time()
+    cached = _crypto_exchange_info_cache.get(market)
+    if not force and cached and (now - cached[0]) < 600 and cached[1]:
+        return cached[1]
+    prefix = '/api/binance/futures/' if market == 'futures' else '/api/binance/spot/'
+    info_path = 'fapi/v1/exchangeInfo' if market == 'futures' else 'api/v3/exchangeInfo'
+    bases = ALLOWED_PREFIXES[prefix]
+    info_res = fetch_json([b + info_path for b in bases], timeout=12)
+    meta_list = []
+    for s in (info_res.get('symbols') or []):
+        if s.get('status') != 'TRADING' or s.get('quoteAsset') != 'USDT':
+            continue
+        ct = s.get('contractType') or ('PERPETUAL' if market == 'futures' else 'SPOT')
+        if market == 'futures' and ct not in ('PERPETUAL', 'TRADIFI_PERPETUAL'):
+            continue
+        sym = s.get('symbol') or ''
+        if not sym:
+            continue
+        tick_size = None
+        for f in (s.get('filters') or []):
+            if f.get('filterType') == 'PRICE_FILTER' and f.get('tickSize'):
+                try:
+                    tick_size = float(f['tickSize'])
+                except Exception:
+                    tick_size = None
+                break
+        meta_list.append({
+            'symbol': sym,
+            'baseAsset': s.get('baseAsset') or sym.replace('USDT', ''),
+            'quoteAsset': 'USDT',
+            'contractType': ct,
+            'isTradFi': (ct == 'TRADIFI_PERPETUAL' or sym in ('XAUTUSDT', 'PAXGUSDT')),
+            'tickSize': tick_size,
+        })
+    if meta_list:
+        _crypto_exchange_info_cache[market] = (now, meta_list)
+    return meta_list
+
+
+def _refresh_crypto_catalog_sync(market):
+    mkt = 'spot' if market == 'spot' else 'futures'
+    cache_key = f'crypto_catalog_{mkt}_v1'
+    try:
+        prefix = '/api/binance/futures/' if mkt == 'futures' else '/api/binance/spot/'
+        ticker_path = 'fapi/v1/ticker/24hr' if mkt == 'futures' else 'api/v3/ticker/24hr'
+        bases = ALLOWED_PREFIXES[prefix]
+
+        meta_box = {}
+        ticker_box = {}
+
+        def load_meta():
+            try:
+                meta_box['v'] = _fetch_crypto_exchange_meta(mkt, force=False)
+            except Exception as e:
+                meta_box['err'] = e
+
+        def load_tickers():
+            try:
+                ticker_box['v'] = fetch_json([b + ticker_path for b in bases], timeout=12)
+            except Exception as e:
+                ticker_box['err'] = e
+
+        t1 = threading.Thread(target=load_meta)
+        t2 = threading.Thread(target=load_tickers)
+        t1.start()
+        t2.start()
+        t1.join(timeout=14)
+        t2.join(timeout=14)
+
+        meta_list = meta_box.get('v') or []
+        tickers = ticker_box.get('v') or []
+        if not meta_list or not isinstance(tickers, list):
+            raise RuntimeError(str(meta_box.get('err') or ticker_box.get('err') or 'empty catalog response'))
+
+        ticker_map = {t.get('symbol'): t for t in tickers if isinstance(t, dict) and t.get('symbol')}
+        items = []
+        for m in meta_list:
+            t = ticker_map.get(m['symbol'])
+            if not t:
+                continue
+            try:
+                last_p = float(t.get('lastPrice') or 0)
+                chg = float(t.get('priceChangePercent') or 0)
+                qvol = float(t.get('quoteVolume') or 0)
+                hi = float(t.get('highPrice') or 0)
+                lo = float(t.get('lowPrice') or 0)
+            except Exception:
+                continue
+            items.append({
+                'symbol': m['symbol'],
+                'baseAsset': m['baseAsset'],
+                'quoteAsset': 'USDT',
+                'contractType': m['contractType'],
+                'isTradFi': m['isTradFi'],
+                'lastPrice': last_p,
+                'priceChangePct': round(chg, 2),
+                'quoteVolume': round(qvol, 2),
+                'highPrice': hi,
+                'lowPrice': lo,
+                'tickSize': m['tickSize'],
+            })
+        items.sort(key=lambda x: x['quoteVolume'], reverse=True)
+        if items:
+            with _cache_lock:
+                _mem_cache[cache_key] = (time.time(), items)
+            save_disk_cache(cache_key, items)
+        return items
+    finally:
+        _crypto_catalog_refreshing[mkt] = False
+
+
+def build_crypto_catalog(market, force_refresh=False):
+    mkt = 'spot' if market == 'spot' else 'futures'
+    cache_key = f'crypto_catalog_{mkt}_v1'
+    with _cache_lock:
+        cached = _mem_cache.get(cache_key)
+        if cached and not force_refresh:
+            age = time.time() - cached[0]
+            if age < 30:
+                return cached[1]
+            if not _crypto_catalog_refreshing[mkt]:
+                _crypto_catalog_refreshing[mkt] = True
+                threading.Thread(target=_refresh_crypto_catalog_sync, args=(mkt,), daemon=True).start()
+            return cached[1]
+
+    if not force_refresh:
+        disk = load_disk_cache(cache_key, 86400)
+        if isinstance(disk, list) and disk:
+            with _cache_lock:
+                _mem_cache[cache_key] = (time.time() - 31, disk)
+            if not _crypto_catalog_refreshing[mkt]:
+                _crypto_catalog_refreshing[mkt] = True
+                threading.Thread(target=_refresh_crypto_catalog_sync, args=(mkt,), daemon=True).start()
+            return disk
+
+    _crypto_catalog_refreshing[mkt] = True
+    return _refresh_crypto_catalog_sync(mkt)
 
 
 def _refresh_us_catalog_sync():
@@ -656,6 +799,149 @@ def _refresh_us_catalog_sync():
         return result
     finally:
         _us_catalog_refreshing = False
+_crypto_catalog_refreshing = {'futures': False, 'spot': False}
+_crypto_exchange_info_cache = {}
+
+
+def _fetch_crypto_exchange_meta(market, force=False):
+    """Fetch & compact active USDT trading pairs metadata (cached 10m in RAM)."""
+    now = time.time()
+    cached = _crypto_exchange_info_cache.get(market)
+    if not force and cached and (now - cached[0]) < 600 and cached[1]:
+        return cached[1]
+    prefix = '/api/binance/futures/' if market == 'futures' else '/api/binance/spot/'
+    info_path = 'fapi/v1/exchangeInfo' if market == 'futures' else 'api/v3/exchangeInfo'
+    bases = ALLOWED_PREFIXES[prefix]
+    info_res = fetch_json([b + info_path for b in bases], timeout=12)
+    meta_list = []
+    for s in (info_res.get('symbols') or []):
+        if s.get('status') != 'TRADING' or s.get('quoteAsset') != 'USDT':
+            continue
+        ct = s.get('contractType') or ('PERPETUAL' if market == 'futures' else 'SPOT')
+        if market == 'futures' and ct not in ('PERPETUAL', 'TRADIFI_PERPETUAL'):
+            continue
+        sym = s.get('symbol') or ''
+        if not sym:
+            continue
+        tick_size = None
+        for f in (s.get('filters') or []):
+            if f.get('filterType') == 'PRICE_FILTER' and f.get('tickSize'):
+                try:
+                    tick_size = float(f['tickSize'])
+                except Exception:
+                    tick_size = None
+                break
+        meta_list.append({
+            'symbol': sym,
+            'baseAsset': s.get('baseAsset') or sym.replace('USDT', ''),
+            'quoteAsset': 'USDT',
+            'contractType': ct,
+            'isTradFi': (ct == 'TRADIFI_PERPETUAL' or sym in ('XAUTUSDT', 'PAXGUSDT')),
+            'tickSize': tick_size,
+        })
+    if meta_list:
+        _crypto_exchange_info_cache[market] = (now, meta_list)
+    return meta_list
+
+
+def _refresh_crypto_catalog_sync(market):
+    mkt = 'spot' if market == 'spot' else 'futures'
+    cache_key = f'crypto_catalog_{mkt}_v1'
+    try:
+        prefix = '/api/binance/futures/' if mkt == 'futures' else '/api/binance/spot/'
+        ticker_path = 'fapi/v1/ticker/24hr' if mkt == 'futures' else 'api/v3/ticker/24hr'
+        bases = ALLOWED_PREFIXES[prefix]
+
+        meta_box = {}
+        ticker_box = {}
+
+        def load_meta():
+            try:
+                meta_box['v'] = _fetch_crypto_exchange_meta(mkt, force=False)
+            except Exception as e:
+                meta_box['err'] = e
+
+        def load_tickers():
+            try:
+                ticker_box['v'] = fetch_json([b + ticker_path for b in bases], timeout=12)
+            except Exception as e:
+                ticker_box['err'] = e
+
+        t1 = threading.Thread(target=load_meta)
+        t2 = threading.Thread(target=load_tickers)
+        t1.start()
+        t2.start()
+        t1.join(timeout=14)
+        t2.join(timeout=14)
+
+        meta_list = meta_box.get('v') or []
+        tickers = ticker_box.get('v') or []
+        if not meta_list or not isinstance(tickers, list):
+            raise RuntimeError(str(meta_box.get('err') or ticker_box.get('err') or 'empty catalog response'))
+
+        ticker_map = {t.get('symbol'): t for t in tickers if isinstance(t, dict) and t.get('symbol')}
+        items = []
+        for m in meta_list:
+            t = ticker_map.get(m['symbol'])
+            if not t:
+                continue
+            try:
+                last_p = float(t.get('lastPrice') or 0)
+                chg = float(t.get('priceChangePercent') or 0)
+                qvol = float(t.get('quoteVolume') or 0)
+                hi = float(t.get('highPrice') or 0)
+                lo = float(t.get('lowPrice') or 0)
+            except Exception:
+                continue
+            items.append({
+                'symbol': m['symbol'],
+                'baseAsset': m['baseAsset'],
+                'quoteAsset': 'USDT',
+                'contractType': m['contractType'],
+                'isTradFi': m['isTradFi'],
+                'lastPrice': last_p,
+                'priceChangePct': round(chg, 2),
+                'quoteVolume': round(qvol, 2),
+                'highPrice': hi,
+                'lowPrice': lo,
+                'tickSize': m['tickSize'],
+            })
+        items.sort(key=lambda x: x['quoteVolume'], reverse=True)
+        if items:
+            with _cache_lock:
+                _mem_cache[cache_key] = (time.time(), items)
+            save_disk_cache(cache_key, items)
+        return items
+    finally:
+        _crypto_catalog_refreshing[mkt] = False
+
+
+def build_crypto_catalog(market, force_refresh=False):
+    mkt = 'spot' if market == 'spot' else 'futures'
+    cache_key = f'crypto_catalog_{mkt}_v1'
+    with _cache_lock:
+        cached = _mem_cache.get(cache_key)
+        if cached and not force_refresh:
+            age = time.time() - cached[0]
+            if age < 30:
+                return cached[1]
+            if not _crypto_catalog_refreshing[mkt]:
+                _crypto_catalog_refreshing[mkt] = True
+                threading.Thread(target=_refresh_crypto_catalog_sync, args=(mkt,), daemon=True).start()
+            return cached[1]
+
+    if not force_refresh:
+        disk = load_disk_cache(cache_key, 86400)
+        if isinstance(disk, list) and disk:
+            with _cache_lock:
+                _mem_cache[cache_key] = (time.time() - 31, disk)
+            if not _crypto_catalog_refreshing[mkt]:
+                _crypto_catalog_refreshing[mkt] = True
+                threading.Thread(target=_refresh_crypto_catalog_sync, args=(mkt,), daemon=True).start()
+            return disk
+
+    _crypto_catalog_refreshing[mkt] = True
+    return _refresh_crypto_catalog_sync(mkt)
 
 
 def build_us_catalog():
@@ -3877,6 +4163,18 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                             ev_done.set()
             return
 
+        if path == '/api/crypto/catalog':
+            qs = urllib.parse.parse_qs(parsed.query)
+            mkt = (qs.get('market', ['futures'])[0] or 'futures').lower()
+            mkt = 'spot' if mkt == 'spot' else 'futures'
+            force = (qs.get('force', ['0'])[0] or '0') in ('1', 'true', 'yes')
+            try:
+                items = build_crypto_catalog(mkt, force_refresh=force)
+                self._send_bytes(200, json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
         if path == '/api/us/catalog':
             try:
                 items = build_us_catalog()
@@ -4054,8 +4352,10 @@ def main():
 
     server = ThreadingHTTPServer((args.host, args.port), RiskChartHandler)
     print(f'RiskChart Pro v3 listening on http://{args.host}:{args.port}/', flush=True)
-    # Warm US catalog cache asynchronously on startup so search is instant
+    # Warm US & crypto catalog caches asynchronously on startup so search is instant
     threading.Thread(target=build_us_catalog, daemon=True).start()
+    threading.Thread(target=build_crypto_catalog, args=('futures',), daemon=True).start()
+    threading.Thread(target=build_crypto_catalog, args=('spot',), daemon=True).start()
     # Start 24/7 Telegram price alert & 4h/1d EMA21xEMA200 cross monitor daemon
     threading.Thread(target=_telegram_monitor_loop, daemon=True).start()
     try:

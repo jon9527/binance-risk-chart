@@ -139,6 +139,11 @@
         spot: { ts: 0, list: [] },
         us: { ts: 0, list: [] },
       };
+      this.catalogInFlight = {
+        futures: null,
+        spot: null,
+        us: null,
+      };
       // Instant client-side chart LRU cache (key -> { ts, candles, sources, meta })
       this.historyCache = new Map();
       // In-flight history fetch deduplication (hover-prefetch & click share one request)
@@ -464,79 +469,141 @@
     }
 
     /**
+     * Synchronously returns memory or localStorage catalog snapshot for 0ms modal open.
+     */
+    getCachedCatalog(market) {
+      const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+      const mem = this.catalogCache[mkt];
+      if (mem && mem.list && mem.list.length > 0) {
+        return { list: mem.list, ts: mem.ts, fresh: Date.now() - mem.ts < 30_000 };
+      }
+      try {
+        const raw = localStorage.getItem(`rc_catalog_v1_${mkt}`);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.list) && parsed.list.length > 0) {
+          const ts = Number(parsed.ts) || 0;
+          if (Date.now() - ts < 12 * 3600_000) {
+            this.catalogCache[mkt] = { ts, list: parsed.list };
+            return { list: parsed.list, ts, fresh: Date.now() - ts < 30_000 };
+          }
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    _saveCatalogCache(market, list) {
+      const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+      const ts = Date.now();
+      this.catalogCache[mkt] = { ts, list };
+      try {
+        localStorage.setItem(`rc_catalog_v1_${mkt}`, JSON.stringify({ ts, list }));
+      } catch (_) {}
+    }
+
+    /**
      * Fetches the FULL list of Binance USDT trading pairs + 24h ticker stats sorted by volume.
      */
     async fetchAllSymbols(market, forceRefresh = false) {
-      const cached = this.catalogCache[market];
-      if (!forceRefresh && cached && cached.list.length > 0 && Date.now() - cached.ts < 180_000) {
+      const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+      const cached = this.catalogCache[mkt];
+      if (!forceRefresh && cached && cached.list.length > 0 && Date.now() - cached.ts < 30_000) {
         return cached.list;
       }
-
-      if (market === 'us') {
-        const res = await fetchJsonWithTimeout('/api/us/catalog', 15000);
-        const list = Array.isArray(res?.items) ? res.items : [];
-        this.catalogCache.us = { ts: Date.now(), list };
-        return list;
+      if (!forceRefresh && this.catalogInFlight[mkt]) {
+        return this.catalogInFlight[mkt];
       }
 
-      const infoPath = market === 'futures' ? 'fapi/v1/exchangeInfo' : 'api/v3/exchangeInfo';
-      const tickerPath = market === 'futures' ? 'fapi/v1/ticker/24hr' : 'api/v3/ticker/24hr';
-
-      const [infoRes, tickerRes] = await Promise.all([
-        fetchMarketEndpoint(market, infoPath, 10000),
-        fetchMarketEndpoint(market, tickerPath, 10000),
-      ]);
-
-      const tickerMap = new Map();
-      if (Array.isArray(tickerRes)) {
-        for (const t of tickerRes) {
-          tickerMap.set(t.symbol, t);
-        }
-      }
-
-      const symbols = [];
-      const rawSymbols = Array.isArray(infoRes?.symbols) ? infoRes.symbols : [];
-      for (const s of rawSymbols) {
-        const isActive = s.status === 'TRADING';
-        const isUsdt = s.quoteAsset === 'USDT';
-        const isPerpOk =
-          market !== 'futures' ||
-          s.contractType === 'PERPETUAL' ||
-          s.contractType === 'TRADIFI_PERPETUAL';
-        if (!isActive || !isUsdt || !isPerpOk) continue;
-
-        const t = tickerMap.get(s.symbol);
-        if (!t) continue;
-        const lastPrice = Number(t.lastPrice) || 0;
-        const priceChangePct = Number(t.priceChangePercent) || 0;
-        const quoteVolume = Number(t.quoteVolume) || 0;
-        const highPrice = Number(t.highPrice) || 0;
-        const lowPrice = Number(t.lowPrice) || 0;
-
-        let tickSize = null;
-        if (Array.isArray(s.filters)) {
-          const pf = s.filters.find((f) => f.filterType === 'PRICE_FILTER');
-          if (pf && pf.tickSize) tickSize = Number(pf.tickSize);
+      const task = (async () => {
+        if (mkt === 'us') {
+          const res = await fetchJsonWithTimeout('/api/us/catalog', 15000);
+          const list = Array.isArray(res?.items) ? res.items : [];
+          if (list.length) this._saveCatalogCache('us', list);
+          return list;
         }
 
-        symbols.push({
-          symbol: s.symbol,
-          baseAsset: s.baseAsset,
-          quoteAsset: s.quoteAsset,
-          contractType: s.contractType || 'SPOT',
-          isTradFi: s.contractType === 'TRADIFI_PERPETUAL' || s.symbol === 'XAUTUSDT' || s.symbol === 'PAXGUSDT',
-          lastPrice,
-          priceChangePct,
-          quoteVolume,
-          highPrice,
-          lowPrice,
-          tickSize,
-        });
-      }
+        // Fast server-side aggregated catalog (~13KB gzip vs 2-18MB raw exchangeInfo + ticker/24hr)
+        if (IS_HTTP_ORIGIN) {
+          try {
+            const url = `/api/crypto/catalog?market=${encodeURIComponent(mkt)}${forceRefresh ? '&force=1' : ''}`;
+            const res = await fetchJsonWithTimeout(url, 12000);
+            if (res && Array.isArray(res.items) && res.items.length > 0) {
+              this._saveCatalogCache(mkt, res.items);
+              return res.items;
+            }
+          } catch (_) {
+            // Fall through to direct Binance endpoints if server endpoint unavailable
+          }
+        }
 
-      symbols.sort((a, b) => b.quoteVolume - a.quoteVolume);
-      this.catalogCache[market] = { ts: Date.now(), list: symbols };
-      return symbols;
+        const infoPath = mkt === 'futures' ? 'fapi/v1/exchangeInfo' : 'api/v3/exchangeInfo';
+        const tickerPath = mkt === 'futures' ? 'fapi/v1/ticker/24hr' : 'api/v3/ticker/24hr';
+
+        const [infoRes, tickerRes] = await Promise.all([
+          fetchMarketEndpoint(mkt, infoPath, 10000),
+          fetchMarketEndpoint(mkt, tickerPath, 10000),
+        ]);
+
+        const tickerMap = new Map();
+        if (Array.isArray(tickerRes)) {
+          for (const t of tickerRes) {
+            tickerMap.set(t.symbol, t);
+          }
+        }
+
+        const symbols = [];
+        const rawSymbols = Array.isArray(infoRes?.symbols) ? infoRes.symbols : [];
+        for (const s of rawSymbols) {
+          const isActive = s.status === 'TRADING';
+          const isUsdt = s.quoteAsset === 'USDT';
+          const isPerpOk =
+            mkt !== 'futures' ||
+            s.contractType === 'PERPETUAL' ||
+            s.contractType === 'TRADIFI_PERPETUAL';
+          if (!isActive || !isUsdt || !isPerpOk) continue;
+
+          const t = tickerMap.get(s.symbol);
+          if (!t) continue;
+          const lastPrice = Number(t.lastPrice) || 0;
+          const priceChangePct = Number(t.priceChangePercent) || 0;
+          const quoteVolume = Number(t.quoteVolume) || 0;
+          const highPrice = Number(t.highPrice) || 0;
+          const lowPrice = Number(t.lowPrice) || 0;
+
+          let tickSize = null;
+          if (Array.isArray(s.filters)) {
+            const pf = s.filters.find((f) => f.filterType === 'PRICE_FILTER');
+            if (pf && pf.tickSize) tickSize = Number(pf.tickSize);
+          }
+
+          symbols.push({
+            symbol: s.symbol,
+            baseAsset: s.baseAsset,
+            quoteAsset: s.quoteAsset,
+            contractType: s.contractType || 'SPOT',
+            isTradFi: s.contractType === 'TRADIFI_PERPETUAL' || s.symbol === 'XAUTUSDT' || s.symbol === 'PAXGUSDT',
+            lastPrice,
+            priceChangePct,
+            quoteVolume,
+            highPrice,
+            lowPrice,
+            tickSize,
+          });
+        }
+
+        symbols.sort((a, b) => b.quoteVolume - a.quoteVolume);
+        if (symbols.length) this._saveCatalogCache(mkt, symbols);
+        return symbols;
+      })();
+
+      this.catalogInFlight[mkt] = task;
+      try {
+        return await task;
+      } finally {
+        if (this.catalogInFlight[mkt] === task) {
+          this.catalogInFlight[mkt] = null;
+        }
+      }
     }
 
     async searchUsSymbols(query) {
