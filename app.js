@@ -1107,6 +1107,7 @@
     simPeekTitle: document.getElementById('simPeekTitle'),
     simPeekHorizon: document.getElementById('simPeekHorizon'),
     simPeekSummary: document.getElementById('simPeekSummary'),
+    simBottomSheet: document.getElementById('simBottomSheet'),
     wlSimSplitHandle: document.getElementById('wlSimSplitHandle'),
     simDrawerCloseBtn: document.getElementById('simDrawerCloseBtn'),
     riskMiniBar: document.getElementById('riskMiniBar'),
@@ -8390,12 +8391,17 @@
       });
     }
 
-    // 2. Primary Persistent Right Column (#wlSimDock: 自选 + 底部上拉模拟)
+    // 2. Primary Persistent Right Column (#wlSimDock: Full-Height Watchlist + GPU Pull-Up Sim Sheet)
     if (el.wlSimDock) {
       el.wlSimDock.dataset.state = isWlOpen ? 'expanded' : 'hidden';
       el.wlSimDock.classList.toggle('is-fullscreen', isFs);
       el.wlSimDock.classList.toggle('sim-split-open', wantSim);
-      el.wlSimDock.style.setProperty('--wl-split-pct', `${Math.max(22, Math.min(68, state.wlSplitPct || 37))}%`);
+      const splitTopPct = Math.max(22, Math.min(68, state.wlSplitPct || 37));
+      const sheetPct = Math.round((100 - splitTopPct) * 10) / 10;
+      el.wlSimDock.style.setProperty('--wl-split-pct', `${splitTopPct}%`);
+      el.wlSimDock.style.setProperty('--sim-sheet-pct', `${sheetPct}%`);
+      const dockH = el.wlSimDock.clientHeight || 760;
+      el.wlSimDock.style.setProperty('--sim-sheet-pad', `${Math.round((dockH * sheetPct) / 100 + 16)}px`);
       if (isWlOpen && !isFs) {
         const w = Math.max(272, Math.min(440, state.panelWidth || 304));
         el.wlSimDock.style.width = `${w}px`;
@@ -8404,11 +8410,13 @@
       }
     }
 
-    // 3. Collapsed Peek Bar, Split Handle, Pull-Up Sim Pane
-    const showPeek = isWlOpen && simSupported && !state.simDrawerOpen && !isFs;
+    // 3. Collapsed Peek Bar & GPU Bottom Sheet
+    const showPeek = isWlOpen && simSupported && !isFs;
     if (el.simDockPeekBar) el.simDockPeekBar.classList.toggle('hidden', !showPeek);
-    if (el.wlSimSplitHandle) el.wlSimSplitHandle.classList.toggle('hidden', !wantSim);
-    if (el.simPanel) el.simPanel.classList.toggle('hidden', !wantSim);
+    if (el.simBottomSheet) {
+      el.simBottomSheet.classList.toggle('hidden', !isWlOpen || !simSupported || isFs);
+      el.simBottomSheet.classList.toggle('is-open', wantSim);
+    }
     updateSimPeekBar();
 
     // 4. Splitter & Chart Edge Toggle & Top Bar Collapse Toggle
@@ -8809,7 +8817,10 @@
       if (rect.height <= 0) return;
       const rawPct = ((e.clientY - rect.top) / rect.height) * 100;
       state.wlSplitPct = Math.round(Math.max(22, Math.min(68, rawPct)) * 10) / 10;
+      const sheetPct = Math.round((100 - state.wlSplitPct) * 10) / 10;
       el.wlSimDock.style.setProperty('--wl-split-pct', `${state.wlSplitPct}%`);
+      el.wlSimDock.style.setProperty('--sim-sheet-pct', `${sheetPct}%`);
+      el.wlSimDock.style.setProperty('--sim-sheet-pad', `${Math.round((rect.height * sheetPct) / 100 + 16)}px`);
     });
     window.addEventListener('mouseup', () => {
       if (!draggingSplit) return;

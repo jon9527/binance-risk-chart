@@ -2120,7 +2120,7 @@ body[data-theme="light"] .rail-candle-btn[data-style="mono"] .cs-dn-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-gutter: stable;
+  scrollbar-width: none;
   padding: 10px 10px 12px;
   display: flex;
   flex-direction: column;
@@ -2128,12 +2128,7 @@ body[data-theme="light"] .rail-candle-btn[data-style="mono"] .cs-dn-body {
 }
 
 .sim-body::-webkit-scrollbar {
-  width: 4px;
-}
-
-.sim-body::-webkit-scrollbar-thumb {
-  background: var(--border-light);
-  border-radius: 3px;
+  display: none;
 }
 
 .sim-status-banner {
@@ -2756,17 +2751,13 @@ body[data-theme="light"] .wl-push-btn.active {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
 }
 
 .wl-list::-webkit-scrollbar {
-  width: 5px;
-}
-
-.wl-list::-webkit-scrollbar-thumb {
-  background: var(--border-light);
-  border-radius: 3px;
+  display: none;
 }
 
 .wl-group-hdr {
@@ -5248,8 +5239,9 @@ body[data-theme="light"] .chart-drawer-toggle {
   display: block;
 }
 
-/* Persistent Primary Right Dock: Watchlist (Top) + Pull-Up Simulator (Bottom) */
+/* Persistent Primary Right Dock: Watchlist (Full Height, Zero Reflow) + GPU Pull-Up Simulator Sheet */
 .wl-sim-dock {
+  position: relative;
   width: 304px;
   min-width: 272px;
   max-width: 440px;
@@ -5277,16 +5269,10 @@ body[data-theme="light"] .chart-drawer-toggle {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  transition: flex-basis 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.wl-sim-dock.sim-split-open .wl-pane {
-  flex: 0 0 var(--wl-split-pct, 37%);
-  min-height: 120px;
-}
-
-.wl-sim-dock.split-dragging .wl-pane {
-  transition: none;
+.wl-sim-dock.sim-split-open .wl-list {
+  padding-bottom: var(--sim-sheet-pad, 480px);
 }
 
 /* OpenMarket-Style Collapsed 1-Line Simulator Peek Bar */
@@ -5386,22 +5372,58 @@ body[data-theme="light"] .chart-drawer-toggle {
   transform: translateY(-1px);
 }
 
-/* OpenMarket-Style Horizontal Split Handle Between Watchlist & Pull-Up Simulator */
-.wl-sim-split-handle {
-  height: 10px;
-  min-height: 10px;
-  border-top: 1px solid var(--border);
+/* GPU-Composited Bottom Sheet Overlay (OpenMarket Style: Smooth Slide-Up Over Watchlist, Zero Reflow) */
+.sim-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--sim-sheet-pct, 63%);
+  min-height: 220px;
+  max-height: 78%;
+  display: flex;
+  flex-direction: column;
   background: var(--bg-surface);
+  border-top: 1px solid var(--border-light);
+  border-radius: 10px 10px 0 0;
+  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.44);
+  z-index: 6;
+  transform: translateY(102%);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
+}
+
+body[data-theme="light"] .sim-sheet {
+  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.sim-sheet.is-open {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sim-sheet.hidden {
+  display: none !important;
+}
+
+.wl-sim-dock.split-dragging .sim-sheet {
+  transition: none;
+}
+
+/* OpenMarket-Style Horizontal Split Handle Inside Top of Bottom Sheet */
+.wl-sim-split-handle {
+  height: 12px;
+  min-height: 12px;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: row-resize;
   flex-shrink: 0;
   user-select: none;
-}
-
-.wl-sim-split-handle.hidden {
-  display: none !important;
 }
 
 .wl-sim-split-handle .split-pill {
@@ -5414,34 +5436,18 @@ body[data-theme="light"] .chart-drawer-toggle {
 
 .wl-sim-split-handle:hover .split-pill,
 .wl-sim-split-handle.dragging .split-pill {
-  width: 46px;
+  width: 48px;
   background: var(--accent);
 }
 
 /* Pull-Up Simulator Bottom Pane */
 .sim-pane {
   flex: 1 1 0%;
-  min-height: 180px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg-surface);
-  animation: simDrawerPullUp 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes simDrawerPullUp {
-  from {
-    opacity: 0.4;
-    transform: translateY(16px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.sim-pane.hidden {
-  display: none !important;
+  background: transparent;
 }
 
 .sim-collapse-btn {
@@ -5561,8 +5567,7 @@ body[data-theme="light"] .chart-drawer-toggle {
 }
 
 .wl-sim-dock.is-fullscreen .sim-peek-bar,
-.wl-sim-dock.is-fullscreen .wl-sim-split-handle,
-.wl-sim-dock.is-fullscreen .sim-pane {
+.wl-sim-dock.is-fullscreen .sim-sheet {
   display: none !important;
 }
 
