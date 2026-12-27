@@ -10841,10 +10841,10 @@
     if (el.simHiTimingTag) el.simHiTimingTag.textContent = m.hiTimingTag;
     if (el.simLoTimingTag) el.simLoTimingTag.textContent = m.loTimingTag;
     if (el.simHiTimingText) {
-      el.simHiTimingText.textContent = `已出 ${r.pctHighIn}% · 后续 ${r.pctHighAfterNow}% · 峰 ${r.hiPeakStr}`;
+      el.simHiTimingText.textContent = `已出 ${r.pctHighIn}% · 后续 ${r.pctHighAfterNow}% · 高峰 ${r.hiPeakStr}`;
     }
     if (el.simLoTimingText) {
-      el.simLoTimingText.textContent = `已出 ${r.pctLowIn}% · 后续 ${r.pctLowAfterNow}% · 峰 ${r.loPeakStr}`;
+      el.simLoTimingText.textContent = `已出 ${r.pctLowIn}% · 后续 ${r.pctLowAfterNow}% · 高峰 ${r.loPeakStr}`;
     }
   }
 
