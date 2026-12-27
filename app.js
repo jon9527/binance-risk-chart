@@ -1131,7 +1131,6 @@
     watchlistPanel: document.getElementById('watchlistPanel'),
     wlCountBadge: document.getElementById('wlCountBadge'),
     wlLiveBadge: document.getElementById('wlLiveBadge'),
-    wlFavCurrentBtn: document.getElementById('wlFavCurrentBtn'),
     wlAddBtn: document.getElementById('wlAddBtn'),
     wlFilterGroup: document.getElementById('wlFilterGroup'),
     wlPushTabCnt: document.getElementById('wlPushTabCnt'),
@@ -6062,16 +6061,6 @@
     return n.toFixed(6);
   }
 
-  function syncWatchlistFavButton() {
-    if (!el.wlFavCurrentBtn) return;
-    const isFav = isInWatchlist(state.market, state.symbol);
-    el.wlFavCurrentBtn.classList.toggle('is-fav', isFav);
-    el.wlFavCurrentBtn.textContent = isFav ? '★ 已收藏' : '☆ 收藏当前';
-    el.wlFavCurrentBtn.title = isFav
-      ? `取消收藏 ${getTabDisplayLabel(state.symbol)}（${getMarketDisplayLabel(state.market)}）`
-      : `收藏当前 ${getTabDisplayLabel(state.symbol)}（${getMarketDisplayLabel(state.market)}）`;
-  }
-
   function getWatchlistTool(market, symbol) {
     if (market === state.market && symbol === state.symbol) {
       return state.tool;
@@ -6538,7 +6527,6 @@
     if (!el.wlList) return;
     if (el.wlCountBadge) el.wlCountBadge.textContent = String(state.watchlist.length);
     if (el.wlPushTabCnt) el.wlPushTabCnt.textContent = state.pushList.length ? String(state.pushList.length) : '';
-    syncWatchlistFavButton();
     if (el.wlFilterGroup) {
       el.wlFilterGroup.querySelectorAll('button').forEach((b) => {
         b.classList.toggle('active', b.dataset.wlFilter === state.watchlistFilter);
@@ -6633,7 +6621,6 @@
     wlRowDomMap.forEach((ref, key) => {
       ref.row.classList.toggle('active', key === activeKey);
     });
-    syncWatchlistFavButton();
   }
 
   function syncActivePinnedTab() {
@@ -9085,12 +9072,6 @@
       el.wlSimDock.classList.remove('split-dragging');
       document.body.style.cursor = '';
       persistPrefs(false);
-    });
-  }
-
-  if (el.wlFavCurrentBtn) {
-    el.wlFavCurrentBtn.addEventListener('click', () => {
-      toggleWatchlistItem(state.market, state.symbol);
     });
   }
 
