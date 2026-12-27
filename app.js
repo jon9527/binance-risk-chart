@@ -8445,7 +8445,7 @@
           btn.classList.toggle('hidden', !simSupported);
           btn.classList.toggle('active', wantSim);
         } else if (tab === 'watchlist') {
-          btn.classList.toggle('active', isWlOpen && (!isOverlay || isFs));
+          btn.classList.toggle('active', isWlOpen && (!wantSim || isFs) && (!isOverlay || isFs));
         } else if (tab === 'main' || tab === 'tools') {
           btn.classList.toggle('active', !isFs && state.drawerTab === tab);
         }
@@ -8902,6 +8902,13 @@
         if (state.wlFullscreen) {
           state.wlFullscreen = false;
           syncRightLayout(false);
+          return;
+        }
+        if (state.simDrawerOpen && state.wlDockOpen) {
+          // Full-height sim sheet is covering watchlist -> slide sim sheet down to reveal watchlist
+          state.simDrawerOpen = false;
+          if (!isWideDualViewport()) state.drawerTab = null;
+          syncRightLayout(true);
           return;
         }
         if (!isWideDualViewport() && state.drawerTab && state.wlDockOpen) {

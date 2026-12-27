@@ -5271,10 +5271,6 @@ body[data-theme="light"] .chart-drawer-toggle {
   overflow: hidden;
 }
 
-.wl-sim-dock.sim-split-open .wl-list {
-  padding-bottom: var(--sim-sheet-pad, 480px);
-}
-
 /* OpenMarket-Style Collapsed 1-Line Simulator Peek Bar */
 .sim-peek-bar {
   height: 34px;
@@ -5372,31 +5368,21 @@ body[data-theme="light"] .chart-drawer-toggle {
   transform: translateY(-1px);
 }
 
-/* GPU-Composited Bottom Sheet Overlay (OpenMarket Style: Smooth Slide-Up Over Watchlist, Zero Reflow) */
+/* GPU-Composited Full-Height Pull-Up Sheet Overlay (Covers Entire Watchlist Column Cleanly, Zero Scroll Needed) */
 .sim-sheet {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: var(--sim-sheet-pct, 63%);
-  min-height: 220px;
-  max-height: 78%;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
-  border-top: 1px solid var(--border-light);
-  border-radius: 10px 10px 0 0;
-  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.44);
   z-index: 6;
-  transform: translateY(102%);
+  transform: translateY(100%);
   opacity: 0;
   pointer-events: none;
   will-change: transform, opacity;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
-}
-
-body[data-theme="light"] .sim-sheet {
-  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.14);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease;
 }
 
 .sim-sheet.is-open {
@@ -5409,35 +5395,8 @@ body[data-theme="light"] .sim-sheet {
   display: none !important;
 }
 
-.wl-sim-dock.split-dragging .sim-sheet {
-  transition: none;
-}
-
-/* OpenMarket-Style Horizontal Split Handle Inside Top of Bottom Sheet */
 .wl-sim-split-handle {
-  height: 12px;
-  min-height: 12px;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: row-resize;
-  flex-shrink: 0;
-  user-select: none;
-}
-
-.wl-sim-split-handle .split-pill {
-  width: 34px;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--border-light);
-  transition: background 0.14s ease, width 0.14s ease;
-}
-
-.wl-sim-split-handle:hover .split-pill,
-.wl-sim-split-handle.dragging .split-pill {
-  width: 48px;
-  background: var(--accent);
+  display: none !important;
 }
 
 /* Pull-Up Simulator Bottom Pane */
@@ -5471,42 +5430,21 @@ body[data-theme="light"] .sim-sheet {
   color: var(--text-primary);
 }
 
-/* Compact Split Spacing Inside Pull-Up Simulator So Key Metrics Fit Cleanly */
+/* Full-Height Pull-Up Sheet: Exact 36px Header Alignment & 1-Glance Zero-Scroll Fit */
 .wl-sim-dock.sim-split-open .sim-header {
-  height: 32px;
-  min-height: 32px;
-  padding: 0 10px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
 }
 
 .wl-sim-dock.sim-split-open .sim-body {
-  padding: 8px 9px 10px;
-  gap: 8px;
+  padding: 10px 10px 12px;
+  gap: 10px;
 }
 
 .wl-sim-dock.sim-split-open .sim-content {
-  justify-content: flex-start;
-  gap: 8px;
-}
-
-.wl-sim-dock.sim-split-open .sim-verdict {
-  padding: 8px 10px;
-  min-height: 60px;
-}
-
-.wl-sim-dock.sim-split-open .sim-block {
-  padding: 8px 9px;
-}
-
-.wl-sim-dock.sim-split-open .sim-outcome-card {
-  padding: 7px 8px;
-}
-
-.wl-sim-dock.sim-split-open .sim-oc-pct {
-  font-size: 19px;
-}
-
-.wl-sim-dock.sim-split-open .sim-timing-block {
-  min-height: 76px;
+  justify-content: space-between;
+  gap: 9px;
 }
 
 /* Watchlist Header Fullscreen Maximize/Restore Button (FastBull Style) */
