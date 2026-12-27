@@ -10091,8 +10091,10 @@
     if (!(paintedFromCache && result.fromCache)) {
       const prevLen = state.candles.length;
       const preserveView = paintedFromSessionSnap && prevLen > 0 && state.candlesSymbolKey === targetKey;
-      const prevBarsFromEnd = preserveView ? (prevLen - 1 - state.viewRight) : 0;
-      const prevSpacing = preserveView ? state.barSpacing : 0;
+      const prevOffsetFromEnd = preserveView && Number.isFinite(state.scrollRightIdx)
+        ? (state.scrollRightIdx - (prevLen - 1))
+        : state.rightOffsetBars;
+      const prevSpacing = preserveView && Number.isFinite(state.barSpacing) ? state.barSpacing : 10.5;
 
       state.candles = result.candles;
       state.candlesSymbolKey = getProfileKey(state.market, state.symbol);
@@ -10104,8 +10106,8 @@
         applySimViewportOnly();
       } else if (preserveView) {
         state.barSpacing = prevSpacing;
-        state.viewRight = state.candles.length - 1 - prevBarsFromEnd;
-        if (state.autoScaleY) computeAutoScaleY(false);
+        state.scrollRightIdx = state.candles.length - 1 + prevOffsetFromEnd;
+        if (state.autoScaleY) computeAutoScaleY(true);
       } else {
         fitView(true);
       }
