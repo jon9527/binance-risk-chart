@@ -5872,9 +5872,60 @@
   }
 
   // ---------------- Watchlist & All-Binance Symbol Search Modal ----------------
+  const WL_QUOTES_SNAP_KEY = 'rc_wl_quotes_v1';
   const wlQuoteMap = new Map();
   const wlRowDomMap = new Map(); // key -> { row, priceEl, chgEl, flashTimer }
   let wlStreamSig = '';
+  let wlQuotesSaveTimer = null;
+
+  // Hydrate watchlist quotes synchronously (0ms) so refresh never flashes '--' rows
+  (function hydrateWlQuotesSnap() {
+    try {
+      const raw = sessionStorage.getItem(WL_QUOTES_SNAP_KEY);
+      if (!raw) return;
+      const snap = JSON.parse(raw);
+      if (!snap || !snap.q || typeof snap.q !== 'object') return;
+      if ((Date.now() - (Number(snap.ts) || 0)) > 1_800_000) return;
+      for (const [k, v] of Object.entries(snap.q)) {
+        if (!v || !(Number(v.p) > 0)) continue;
+        wlQuoteMap.set(k, {
+          lastPrice: Number(v.p),
+          priceChangePct: Number.isFinite(v.c) ? Number(v.c) : undefined,
+          highPrice: Number(v.h) > 0 ? Number(v.h) : undefined,
+          lowPrice: Number(v.l) > 0 ? Number(v.l) : undefined,
+          quoteVolume: Number(v.v) > 0 ? Number(v.v) : undefined,
+          cnName: v.n || '',
+        });
+      }
+    } catch (_) {}
+  })();
+
+  function flushWlQuotesSnap() {
+    clearTimeout(wlQuotesSaveTimer);
+    wlQuotesSaveTimer = null;
+    if (!wlQuoteMap.size) return;
+    try {
+      const q = {};
+      for (const [k, v] of wlQuoteMap.entries()) {
+        if (!v || !(Number(v.lastPrice) > 0)) continue;
+        const rec = { p: v.lastPrice };
+        if (Number.isFinite(v.priceChangePct)) rec.c = v.priceChangePct;
+        if (Number(v.highPrice) > 0) rec.h = v.highPrice;
+        if (Number(v.lowPrice) > 0) rec.l = v.lowPrice;
+        if (Number(v.quoteVolume) > 0) rec.v = v.quoteVolume;
+        if (v.cnName) rec.n = v.cnName;
+        q[k] = rec;
+      }
+      sessionStorage.setItem(WL_QUOTES_SNAP_KEY, JSON.stringify({ ts: Date.now(), q }));
+    } catch (_) {}
+  }
+
+  function scheduleSaveWlQuotesSnap() {
+    if (wlQuotesSaveTimer) return;
+    wlQuotesSaveTimer = setTimeout(flushWlQuotesSnap, 800);
+  }
+
+  window.addEventListener('pagehide', flushWlQuotesSnap);
 
   function getMarketDisplayLabel(mkt) {
     if (mkt === 'futures') return '永续';
@@ -6293,6 +6344,7 @@
       quoteVolume: nextVol,
       cnName: nextCn,
     });
+    scheduleSaveWlQuotesSnap();
 
     const domRef = wlRowDomMap.get(key);
     if (!domRef) return;

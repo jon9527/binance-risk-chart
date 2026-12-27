@@ -3067,6 +3067,188 @@ def _build_watchlist_overview_one(market, symbol):
     return entry
 
 
+def build_watchlist_quotes(fut_syms, spot_syms, us_syms, prepost=False):
+    fut_clean = []
+    seen = set()
+    for s in fut_syms[:40]:
+        s = str(s or '').strip().upper()
+        if s and s not in seen:
+            seen.add(s)
+            fut_clean.append(s)
+    spot_clean = []
+    seen = set()
+    for s in spot_syms[:40]:
+        s = str(s or '').strip().upper()
+        if s and s not in seen:
+            seen.add(s)
+            spot_clean.append(s)
+    us_clean = []
+    seen = set()
+    for s in us_syms[:40]:
+        s = str(s or '').strip().upper()
+        if s and s not in seen:
+            seen.add(s)
+            us_clean.append(s)
+
+    cache_key = ('wl_quotes', tuple(fut_clean), tuple(spot_clean), tuple(us_clean), bool(prepost))
+    now = time.time()
+    with _cache_lock:
+        cached = _mem_cache.get(cache_key)
+        if cached and (now - cached[0]) < 3.0:
+            return cached[1]
+
+    out_map = {}
+    out_lock = threading.Lock()
+    threads = []
+
+    def _put(mkt, sym, item):
+        with out_lock:
+            out_map[(mkt, sym)] = item
+
+    def _parse_binance_ticker(mkt, t):
+        sym = str(t.get('symbol') or '').upper()
+        if not sym:
+            return
+        try:
+            lp = float(t.get('lastPrice') or 0)
+        except Exception:
+            lp = 0.0
+        if lp <= 0:
+            return
+        try:
+            pct = float(t.get('priceChangePercent') or 0)
+        except Exception:
+            pct = 0.0
+        try:
+            hi = float(t.get('highPrice') or 0)
+        except Exception:
+            hi = 0.0
+        try:
+            lo = float(t.get('lowPrice') or 0)
+        except Exception:
+            lo = 0.0
+        try:
+            vol = float(t.get('quoteVolume') or 0)
+        except Exception:
+            vol = 0.0
+        _put(mkt, sym, {
+            'market': mkt,
+            'symbol': sym,
+            'lastPrice': lp,
+            'priceChangePct': pct,
+            'highPrice': hi,
+            'lowPrice': lo,
+            'quoteVolume': vol,
+        })
+
+    if fut_clean:
+        if len(fut_clean) <= 12:
+            def _load_fut_one(sym):
+                try:
+                    t = fetch_json(
+                        f'https://fapi.binance.com/fapi/v1/ticker/24hr?symbol={urllib.parse.quote(sym)}',
+                        timeout=4.0,
+                    )
+                    if isinstance(t, dict):
+                        _parse_binance_ticker('futures', t)
+                except Exception:
+                    pass
+            for s in fut_clean:
+                threads.append(threading.Thread(target=_load_fut_one, args=(s,), daemon=True))
+        else:
+            def _load_fut_all():
+                try:
+                    raw = fetch_json('https://fapi.binance.com/fapi/v1/ticker/24hr', timeout=5.0)
+                    if isinstance(raw, list):
+                        want = set(fut_clean)
+                        for t in raw:
+                            if isinstance(t, dict) and str(t.get('symbol') or '').upper() in want:
+                                _parse_binance_ticker('futures', t)
+                except Exception:
+                    pass
+            threads.append(threading.Thread(target=_load_fut_all, daemon=True))
+
+    if spot_clean:
+        def _load_spot_batch():
+            try:
+                q = urllib.parse.quote(json.dumps(spot_clean, separators=(',', ':')))
+                raw = fetch_json([
+                    f'https://api.binance.com/api/v3/ticker/24hr?symbols={q}',
+                    f'https://data-api.binance.vision/api/v3/ticker/24hr?symbols={q}',
+                ], timeout=4.0)
+                if isinstance(raw, list):
+                    for t in raw:
+                        if isinstance(t, dict):
+                            _parse_binance_ticker('spot', t)
+                    return
+            except Exception:
+                pass
+            # Fallback if one symbol in batch is invalid: query individually in parallel
+            sub_threads = []
+            def _load_spot_one(sym):
+                try:
+                    t = fetch_json([
+                        f'https://api.binance.com/api/v3/ticker/24hr?symbol={urllib.parse.quote(sym)}',
+                        f'https://data-api.binance.vision/api/v3/ticker/24hr?symbol={urllib.parse.quote(sym)}',
+                    ], timeout=3.5)
+                    if isinstance(t, dict):
+                        _parse_binance_ticker('spot', t)
+                except Exception:
+                    pass
+            for s in spot_clean:
+                st = threading.Thread(target=_load_spot_one, args=(s,), daemon=True)
+                st.start()
+                sub_threads.append(st)
+            deadline_sub = time.time() + 3.5
+            for st in sub_threads:
+                st.join(timeout=max(0.05, deadline_sub - time.time()))
+        threads.append(threading.Thread(target=_load_spot_batch, daemon=True))
+
+    if us_clean:
+        cn_lookup = {s: cn for s, cn, _ in US_CURATED}
+        def _load_us_one(sym):
+            try:
+                m = fetch_us_quote(sym, prepost=prepost)
+                if m and m.get('lastPrice'):
+                    _put('us', sym, {
+                        'market': 'us',
+                        'symbol': sym,
+                        'lastPrice': m.get('lastPrice', 0),
+                        'priceChangePct': m.get('priceChangePct', 0),
+                        'highPrice': m.get('highPrice', 0),
+                        'lowPrice': m.get('lowPrice', 0),
+                        'quoteVolume': m.get('quoteVolume', 0),
+                        'cnName': cn_lookup.get(sym) or m.get('shortName') or '',
+                    })
+            except Exception:
+                pass
+        for s in us_clean:
+            threads.append(threading.Thread(target=_load_us_one, args=(s,), daemon=True))
+
+    for t in threads:
+        t.start()
+    deadline = time.time() + 4.5
+    for t in threads:
+        t.join(timeout=max(0.05, deadline - time.time()))
+
+    items = []
+    for s in fut_clean:
+        if ('futures', s) in out_map:
+            items.append(out_map[('futures', s)])
+    for s in spot_clean:
+        if ('spot', s) in out_map:
+            items.append(out_map[('spot', s)])
+    for s in us_clean:
+        if ('us', s) in out_map:
+            items.append(out_map[('us', s)])
+
+    payload = json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    if items:
+        with _cache_lock:
+            _mem_cache[cache_key] = (time.time(), payload)
+    return payload
+
+
 def build_watchlist_overview(pairs):
     out = {}
     unique = []
@@ -3596,6 +3778,19 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 with _cache_lock:
                     _mem_cache[cache_key] = (time.time(), payload)
                 self._send_bytes(200, payload, 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
+        if path == '/api/watchlist/quotes':
+            qs = urllib.parse.parse_qs(parsed.query)
+            fut_syms = [s.strip().upper() for s in (qs.get('futures', [''])[0] or '').split(',') if s.strip()]
+            spot_syms = [s.strip().upper() for s in (qs.get('spot', [''])[0] or '').split(',') if s.strip()]
+            us_syms = [s.strip().upper() for s in (qs.get('us', [''])[0] or '').split(',') if s.strip()]
+            prepost = (qs.get('prepost', ['0'])[0] or '0') in ('1', 'true', 'yes')
+            try:
+                data = build_watchlist_quotes(fut_syms, spot_syms, us_syms, prepost=prepost)
+                self._send_bytes(200, data, 'application/json; charset=utf-8')
             except Exception as e:
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
             return

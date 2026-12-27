@@ -193,6 +193,37 @@
         else if (it.market === 'us') usSyms.push(sym);
       }
 
+      const fetchFastCryptoQuotes = async (fSyms, sSyms, isSnapshot = false) => {
+        if (!fSyms.length && !sSyms.length) return false;
+        if (IS_HTTP_ORIGIN) {
+          try {
+            const qp = [];
+            if (fSyms.length) qp.push(`futures=${encodeURIComponent(fSyms.join(','))}`);
+            if (sSyms.length) qp.push(`spot=${encodeURIComponent(sSyms.join(','))}`);
+            const res = await fetchJsonWithTimeout(`/api/watchlist/quotes?${qp.join('&')}`, 5500);
+            if (subId !== this.wlSubId) return true;
+            if (Array.isArray(res?.items) && res.items.length) {
+              for (const item of res.items) {
+                const lp = Number(item.lastPrice);
+                if (!Number.isFinite(lp) || lp <= 0) continue;
+                if (onTick) {
+                  onTick(item.market, String(item.symbol).toUpperCase(), {
+                    lastPrice: lp,
+                    priceChangePct: Number(item.priceChangePct) || 0,
+                    highPrice: Number(item.highPrice) || 0,
+                    lowPrice: Number(item.lowPrice) || 0,
+                    quoteVolume: Number(item.quoteVolume) || 0,
+                    isSnapshot,
+                  });
+                }
+              }
+              return true;
+            }
+          } catch (_) {}
+        }
+        return false;
+      };
+
       const startCryptoRestFallback = (market, syms) => {
         if (subId !== this.wlSubId) return;
         const symSet = new Set(syms);
@@ -202,6 +233,15 @@
           if (subId !== this.wlSubId || inFlight) return;
           inFlight = true;
           try {
+            const okFast = await fetchFastCryptoQuotes(
+              market === 'futures' ? syms : [],
+              market === 'spot' ? syms : [],
+              false
+            );
+            if (okFast) {
+              if (onStatus) onStatus('live', '实时');
+              return;
+            }
             const list = await fetchMarketEndpoint(market, tickerPath, 6000);
             if (subId !== this.wlSubId || !Array.isArray(list)) return;
             for (const t of list) {
@@ -325,32 +365,41 @@
           };
         };
 
-        // Prime initial snapshot quickly via REST while WS connects so rows never show '--'
-        const initTickerPath = market === 'futures' ? 'fapi/v1/ticker/24hr' : 'api/v3/ticker/24hr';
-        const symSet = new Set(syms);
-        fetchMarketEndpoint(market, initTickerPath, 6000)
-          .then((list) => {
-            if (subId !== this.wlSubId || !Array.isArray(list)) return;
-            for (const t of list) {
-              if (!symSet.has(t.symbol)) continue;
-              const lastPrice = Number(t.lastPrice);
-              if (!Number.isFinite(lastPrice) || lastPrice <= 0) continue;
-              if (onTick) {
-                onTick(market, t.symbol, {
-                  lastPrice,
-                  priceChangePct: Number(t.priceChangePercent) || 0,
-                  highPrice: Number(t.highPrice) || 0,
-                  lowPrice: Number(t.lowPrice) || 0,
-                  quoteVolume: Number(t.quoteVolume) || 0,
-                  isSnapshot: true,
-                });
-              }
-            }
-          })
-          .catch(() => {});
-
         openSocket();
       };
+
+      // Prime ALL crypto watchlist snapshots in ONE ultra-compact (<1.5 KB) targeted request (~250ms)
+      if (futSyms.length || spotSyms.length) {
+        fetchFastCryptoQuotes(futSyms, spotSyms, true).then((ok) => {
+          if (ok || subId !== this.wlSubId) return;
+          // Legacy fallback only when running standalone (file://) without RiskChart server
+          for (const [market, syms] of [['futures', futSyms], ['spot', spotSyms]]) {
+            if (!syms.length) continue;
+            const initTickerPath = market === 'futures' ? 'fapi/v1/ticker/24hr' : 'api/v3/ticker/24hr';
+            const symSet = new Set(syms);
+            fetchMarketEndpoint(market, initTickerPath, 6000)
+              .then((list) => {
+                if (subId !== this.wlSubId || !Array.isArray(list)) return;
+                for (const t of list) {
+                  if (!symSet.has(t.symbol)) continue;
+                  const lastPrice = Number(t.lastPrice);
+                  if (!Number.isFinite(lastPrice) || lastPrice <= 0) continue;
+                  if (onTick) {
+                    onTick(market, t.symbol, {
+                      lastPrice,
+                      priceChangePct: Number(t.priceChangePercent) || 0,
+                      highPrice: Number(t.highPrice) || 0,
+                      lowPrice: Number(t.lowPrice) || 0,
+                      quoteVolume: Number(t.quoteVolume) || 0,
+                      isSnapshot: true,
+                    });
+                  }
+                }
+              })
+              .catch(() => {});
+          }
+        });
+      }
 
       const startUsPoller = (syms) => {
         if (!syms.length) return;
