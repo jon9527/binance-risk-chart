@@ -6148,6 +6148,7 @@
     XAUTUSDT: '黄金',
     PAXGUSDT: '黄金',
     XAGUSDT: '白银',
+    ANTUSDT: 'Anthropic',
     XRPUSDT: '瑞波币',
     DOGEUSDT: '狗狗币',
     ADAUSDT: '艾达币',
@@ -6169,8 +6170,11 @@
 
   function getWatchlistDisplayCn(market, symbol, quoteCn) {
     if (quoteCn) return quoteCn;
-    if (market !== 'us') return CRYPTO_CN_NAMES[symbol] || '';
-    return '';
+    if (market === 'us') {
+      const usFallback = { COIN: 'Coinbase', ANT: 'Anthropic', NVDA: '英伟达', AAPL: '苹果', TSLA: '特斯拉', SPY: '标普500 ETF', QQQ: '纳斯达克100 ETF' };
+      return usFallback[symbol] || '--';
+    }
+    return CRYPTO_CN_NAMES[symbol] || '--';
   }
 
   function applyWatchlistOverviewToDom(key, ov) {
@@ -6352,8 +6356,8 @@
         <span class="wl-base">${baseText}</span>
         <span class="wl-mkt-tag ${item.market}">${getMarketDisplayLabel(item.market)}</span>
         <span class="wl-sig-slot"></span>
-        <span class="wl-fs-cn">${cnText}</span>
       </div>
+      <span class="wl-fs-col left wl-cn-col">${cnText}</span>
       <span class="wl-price">${priceStr}</span>
       <span class="wl-chg-pill ${chgClass}">${chgStr}</span>
       <span class="wl-fs-col wl-7d-val ${pct7dCls}">${pct7dStr}</span>
@@ -6378,7 +6382,7 @@
     const volEl = row.querySelector('.wl-vol');
     const riskFsEl = row.querySelector('.wl-risk-col');
     const sparkEl = row.querySelector('.wl-spark-cell');
-    const cnEl = row.querySelector('.wl-fs-cn');
+    const cnEl = row.querySelector('.wl-cn-col');
     applyWatchlistSignalDom(sigEl, sig);
     wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, pct7dEl, pct30dEl, hiEl, loEl, mtfEl, volEl, riskFsEl, sparkEl, cnEl, flashTimer: null });
 
