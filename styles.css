@@ -1921,8 +1921,8 @@ body[data-theme="light"] .hero-roll-pill.tier-3r {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 11px;
+  justify-content: flex-start;
+  gap: 10px;
 }
 
 .sim-content.hidden,
@@ -2157,7 +2157,7 @@ body[data-theme="light"] .rail-candle-btn[data-style="mono"] .cs-dn-body {
 
 .sim-verdict {
   padding: 11px 12px;
-  min-height: 74px;
+  min-height: 82px;
   border-radius: 8px;
   background: var(--bg-surface-2);
   border: 1px solid var(--border);
@@ -2207,8 +2207,7 @@ body[data-theme="light"] .rail-candle-btn[data-style="mono"] .cs-dn-body {
 }
 
 .sim-targets-block {
-  flex: 1;
-  justify-content: space-between;
+  flex: 0 0 auto;
 }
 
 .sim-block-head {
@@ -5452,8 +5451,12 @@ body[data-theme="light"] .chart-drawer-toggle {
 }
 
 .wl-sim-dock.sim-split-open .sim-content {
-  justify-content: space-between;
-  gap: 9px;
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.wl-sim-dock.sim-split-open .sim-timing-block {
+  min-height: 112px;
 }
 
 /* Watchlist Header Fullscreen Maximize/Restore Button (FastBull Style) */

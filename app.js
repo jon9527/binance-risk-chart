@@ -8341,7 +8341,8 @@
     }
   }
 
-  function syncRightLayout(save = true) {
+  function syncRightLayout(save = true, opts = {}) {
+    const { skipSimFetch = false, skipWatchlistRender = false } = opts;
     const simSupported = isSimSupportedInterval(state.interval);
     if (!simSupported && (state.simDrawerOpen || state.sim.showOverlay)) {
       state.simDrawerOpen = false;
@@ -8454,7 +8455,7 @@
 
     // 6. Keep Watchlist Rendered & Live Whenever Open
     if (isWlOpen) {
-      renderWatchlistPanel();
+      if (!skipWatchlistRender) renderWatchlistPanel();
       syncWatchlistLiveStream();
     } else {
       syncWatchlistLiveStream();
@@ -8466,7 +8467,7 @@
     if (el.railSimDot) el.railSimDot.classList.toggle('hidden', !wantSim);
     if (wantSim) {
       if (!prevShowOverlay) state.sim.pendingFocus = true;
-      ensureDailySimLoaded(false);
+      if (!skipSimFetch) ensureDailySimLoaded(false);
     } else if (prevShowOverlay) {
       state.sim.pendingFocus = false;
       if (state.autoScaleY) computeAutoScaleY(false);
@@ -8498,7 +8499,7 @@
   }
 
   function syncSimRailVisibility() {
-    syncRightLayout(false);
+    syncRightLayout(false, { skipSimFetch: true, skipWatchlistRender: true });
   }
 
   function applyRailTabState(save = true) {
