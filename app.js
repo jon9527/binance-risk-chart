@@ -10256,12 +10256,13 @@
 
   // =========================================================================
   // MTF Recursive Full-Candle Probability Simulator (Distance-Weighted)
+  // - 15m -> 今日 24 小时日线推演叠画（精准找日内进场/止损位，与 1h 共用缓存）
   // - 1h  -> 今日 24 小时 (24 根 1h / 美股盘中 7 根)
   // - 4h  -> 本周 7 天 (42 根 4h / 美股 5 个交易日)
   // =========================================================================
   function isSimSupportedInterval(interval) {
     const iv = interval || state.interval;
-    return iv === '1h' || iv === '4h';
+    return iv === '15m' || iv === '1h' || iv === '4h';
   }
 
   function getSimHorizonForInterval(interval) {
@@ -10552,8 +10553,8 @@
         anchClose,
         fullHighSlot,
         fullLowSlot,
-        keptLow: anchPostLow >= tLow - 1e-6,
-        brokeHigh: anchPostHigh > tHigh + 1e-6,
+        keptHighRaw: fullHighSlot < cutSlot,
+        keptLowRaw: fullLowSlot < cutSlot,
         closeUp: anchClose >= 0,
       });
     }
@@ -10638,6 +10639,12 @@
 
     const pctHighAfterNow = Math.round((hiAfterW / activeW) * 100);
     const pctLowAfterNow = Math.round((loAfterW / activeW) * 100);
+    const pctHighIn = 100 - pctHighAfterNow;
+    const pctLowIn = 100 - pctLowAfterNow;
+    const keptHighAllPct = Math.round((sumW(matched.filter((x) => x.keptHighRaw)) / totalW) * 100);
+    const brokeHighAllPct = 100 - keptHighAllPct;
+    const keptLowAllPct = Math.round((sumW(matched.filter((x) => x.keptLowRaw)) / totalW) * 100);
+    const brokeLowAllPct = 100 - keptLowAllPct;
     const hiPeakWin = findPeakWindow(hiTimeHist, slotsPerDay);
     const loPeakWin = findPeakWindow(loTimeHist, slotsPerDay);
 
@@ -10689,10 +10696,14 @@
       loTimeHist,
       pctHighAfterNow,
       pctLowAfterNow,
+      pctHighIn,
+      pctLowIn,
       hiPeakStr: formatSimPeakRange(raw.today.d, slotMs, hiPeakWin.start, hiPeakWin.span, horizon, isUs),
       loPeakStr: formatSimPeakRange(raw.today.d, slotMs, loPeakWin.start, loPeakWin.span, horizon, isUs),
-      keptLowAllPct: Math.round((sumW(matched.filter((x) => x.keptLow)) / totalW) * 100),
-      brokeHighAllPct: Math.round((sumW(matched.filter((x) => x.brokeHigh)) / totalW) * 100),
+      keptHighAllPct,
+      brokeHighAllPct,
+      keptLowAllPct,
+      brokeLowAllPct,
     };
 
     state.sim.result = result;
@@ -10769,9 +10780,15 @@
       vClass = lowSample ? 'warn' : 'neutral';
       vMain = `⚪ 多空均衡 · 收涨 ${r.pctA}% vs 收跌 ${r.pctB}%`;
     }
+    const hiPhrase = r.keptHighAllPct >= 58
+      ? `高点难破 ${r.keptHighAllPct}%`
+      : (r.brokeHighAllPct >= 58 ? `高点易破 ${r.brokeHighAllPct}%` : `破高 ${r.brokeHighAllPct}%`);
+    const loPhrase = r.keptLowAllPct >= 58
+      ? `低点难破 ${r.keptLowAllPct}%`
+      : (r.brokeLowAllPct >= 58 ? `低点易破 ${r.brokeLowAllPct}%` : `守低 ${r.keptLowAllPct}%`);
     const vSub = lowSample
       ? `⚠️ 样本偏少 (${r.activeCount}${unitNoun})，仅供参考 · 中位收 ${closePctStr}`
-      : `加权匹配 ${r.activeCount} ${unitNoun}相似走势 · 守低 ${r.keptLowAllPct}% / 破高 ${r.brokeHighAllPct}% · 中位收 ${closePctStr}`;
+      : `匹配 ${r.activeCount}${unitNoun} · ${hiPhrase} · ${loPhrase} · 中位收 ${closePctStr}`;
 
     if (el.simVerdictBox) el.simVerdictBox.className = `sim-verdict ${vClass}`;
     if (el.simVerdictMain) el.simVerdictMain.textContent = vMain;
@@ -10824,10 +10841,10 @@
     if (el.simHiTimingTag) el.simHiTimingTag.textContent = m.hiTimingTag;
     if (el.simLoTimingTag) el.simLoTimingTag.textContent = m.loTimingTag;
     if (el.simHiTimingText) {
-      el.simHiTimingText.textContent = `${r.pctHighAfterNow}% 在此刻之后才出高点 · 高峰 ${r.hiPeakStr}`;
+      el.simHiTimingText.textContent = `已出 ${r.pctHighIn}% · 后续 ${r.pctHighAfterNow}% · 峰 ${r.hiPeakStr}`;
     }
     if (el.simLoTimingText) {
-      el.simLoTimingText.textContent = `${r.pctLowAfterNow}% 在此刻之后才出低点 · 高峰 ${r.loPeakStr}`;
+      el.simLoTimingText.textContent = `已出 ${r.pctLowIn}% · 后续 ${r.pctLowAfterNow}% · 峰 ${r.loPeakStr}`;
     }
   }
 
@@ -10997,21 +11014,28 @@
     const last = state.candles[state.candles.length - 1];
     const open = raw.today.o;
     if (!last || !open || open <= 0 || !raw.today.bars || !raw.today.bars.length) return;
+    const slotMs = raw.slotMs || 3_600_000;
     const slotIdx = raw.useBarIndex
       ? Math.min(raw.slotsPerDay - 1, Math.max(0, raw.today.bars.length - 1))
-      : Math.floor((last.time - raw.today.d) / (raw.slotMs || 3_600_000));
+      : Math.floor((last.time - raw.today.d) / slotMs);
     if (slotIdx < 0 || slotIdx >= (raw.slotsPerDay || 24)) return;
     while (raw.today.bars.length <= slotIdx) {
       const prev = raw.today.bars[raw.today.bars.length - 1];
       raw.today.bars.push([prev[2], prev[2], prev[2]]);
     }
     const cur = raw.today.bars[slotIdx];
-    const rH = (last.high - open) / open;
-    const rL = (last.low - open) / open;
-    const rC = (last.close - open) / open;
-    if (rH > cur[0]) cur[0] = rH;
-    if (rL < cur[1]) cur[1] = rL;
-    cur[2] = rC;
+    // On finer charts (e.g. 15m showing daily 24h overlay), merge all live sub-bars in the active hourly slot
+    const slotStartMs = raw.today.d + slotIdx * slotMs;
+    const scanStart = Math.max(0, state.candles.length - 6);
+    for (let i = scanStart; i < state.candles.length; i++) {
+      const bar = state.candles[i];
+      if (!raw.useBarIndex && bar.time < slotStartMs) continue;
+      const rH = (bar.high - open) / open;
+      const rL = (bar.low - open) / open;
+      if (rH > cur[0]) cur[0] = rH;
+      if (rL < cur[1]) cur[1] = rL;
+    }
+    cur[2] = (last.close - open) / open;
   }
 
   function updateSimLiveTick(price) {
@@ -11048,6 +11072,19 @@
     r._slotSig = sig;
     r._slotIndices = arr;
     return arr;
+  }
+
+  function getSimCutIdx(r, indices) {
+    const anchorS = Math.max(0, Math.min(r.slotsPerDay - 1, r.anchorSlot !== undefined ? r.anchorSlot : Math.max(0, r.cutSlot - 1)));
+    let cutIdx = indices[anchorS];
+    // On finer charts (15m showing daily 24h), anchor directly onto the latest live 15m candle
+    if (state.interval === '15m' && r.horizon === 'day' && state.candles.length) {
+      const lastIdx = state.candles.length - 1;
+      if (lastIdx >= indices[0] && lastIdx <= indices[r.slotsPerDay]) {
+        cutIdx = lastIdx;
+      }
+    }
+    return { anchorS, cutIdx };
   }
 
   function applySimViewportOnly() {
@@ -11112,9 +11149,9 @@
     const xAtSlot = (s) => idxToX(indices[s], plotW);
     const yAtRet = (ret) => priceToY(Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + ret)), plotH);
 
-    const anchorS = Math.max(0, Math.min(r.slotsPerDay - 1, r.anchorSlot !== undefined ? r.anchorSlot : Math.max(0, r.cutSlot - 1)));
+    const { anchorS, cutIdx } = getSimCutIdx(r, indices);
     const xOpen = xAtSlot(0);
-    const xCut = xAtSlot(anchorS);
+    const xCut = idxToX(cutIdx, plotW);
     const xClose = xAtSlot(r.slotsPerDay);
     if (xClose < -20 || xOpen > plotW + 20) return;
 
@@ -11139,15 +11176,24 @@
       ctx.fillRect(futureL, zt, futureR - futureL, zh);
     }
 
+    const futureSlots = [];
+    for (let s = Math.max(anchorS + 1, r.cutSlot); s <= r.slotsPerDay; s++) {
+      if (indices[s] > cutIdx + 0.05) futureSlots.push(s);
+    }
+    if (!futureSlots.length && indices[r.slotsPerDay] >= cutIdx) {
+      futureSlots.push(r.slotsPerDay);
+    }
+    const anchorY = yAtRet(r.p50[anchorS]);
+
     const drawBand = (upperArr, lowerArr, fillCol) => {
       ctx.beginPath();
-      for (let s = anchorS; s <= r.slotsPerDay; s++) {
-        const x = xAtSlot(s);
-        const y = yAtRet(upperArr[s]);
-        if (s === anchorS) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+      ctx.moveTo(xCut, anchorY);
+      for (let i = 0; i < futureSlots.length; i++) {
+        const s = futureSlots[i];
+        ctx.lineTo(xAtSlot(s), yAtRet(upperArr[s]));
       }
-      for (let s = r.slotsPerDay; s >= anchorS; s--) {
+      for (let i = futureSlots.length - 1; i >= 0; i--) {
+        const s = futureSlots[i];
         ctx.lineTo(xAtSlot(s), yAtRet(lowerArr[s]));
       }
       ctx.closePath();
@@ -11158,11 +11204,10 @@
     drawBand(r.p75, r.p25, sp.inner);
 
     ctx.beginPath();
-    for (let s = anchorS; s <= r.slotsPerDay; s++) {
-      const x = xAtSlot(s);
-      const y = yAtRet(r.p50[s]);
-      if (s === anchorS) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+    ctx.moveTo(xCut, anchorY);
+    for (let i = 0; i < futureSlots.length; i++) {
+      const s = futureSlots[i];
+      ctx.lineTo(xAtSlot(s), yAtRet(r.p50[s]));
     }
     ctx.strokeStyle = sp.median;
     ctx.lineWidth = 2.0;
@@ -11170,7 +11215,6 @@
     ctx.stroke();
 
     // Anchor node right on the live candle close showing seamless continuation
-    const anchorY = yAtRet(r.p50[anchorS]);
     if (xCut >= 0 && xCut <= plotW && Number.isFinite(anchorY)) {
       ctx.beginPath();
       ctx.arc(xCut, anchorY, 4.2, 0, Math.PI * 2);
@@ -11243,9 +11287,9 @@
     const xAtSlot = (s) => idxToX(indices[s], plotW);
     const yAtRet = (ret) => priceToY(Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + ret)), plotH);
 
-    const anchorS = Math.max(0, Math.min(r.slotsPerDay - 1, r.anchorSlot !== undefined ? r.anchorSlot : Math.max(0, r.cutSlot - 1)));
+    const { anchorS, cutIdx } = getSimCutIdx(r, indices);
     const xOpen = xAtSlot(0);
-    const xCut = xAtSlot(anchorS);
+    const xCut = idxToX(cutIdx, plotW);
     const xClose = xAtSlot(r.slotsPerDay);
     if (xClose < -20 || xOpen > plotW + 20) return;
 
