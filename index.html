@@ -478,9 +478,6 @@
           <!-- History Loading Indicator -->
           <div class="history-loader hidden" id="historyLoader">加载更早历史K线...</div>
 
-          <!-- Toast notification inside chart -->
-          <div class="chart-toast" id="chartToast"></div>
-
           <!-- Click-to-Inspect K-Line Detail Card -->
           <div class="candle-detail-card hidden" id="candleDetailCard" role="dialog" aria-label="K线详情">
             <div class="cdc-row"><span class="cdc-lbl">时间</span><span class="cdc-val" id="cdcTime">--</span></div>
@@ -1409,19 +1406,8 @@
     </div>
   </div>
 
-  <!-- Watchlist Row Right-Click Context Menu -->
-  <div class="tool-ctx-menu wl-ctx-menu hidden" id="wlCtxMenu" role="menu">
-    <div class="tool-ctx-title" id="wlCtxTitle">BTC · 永续</div>
-    <button type="button" class="tool-ctx-item" id="wlCtxPushBtn">
-      <span class="ctx-ico" id="wlCtxPushIco">🔔</span>
-      <span class="ctx-label" id="wlCtxPushLabel">开启 TG 信号推送</span>
-    </button>
-    <div class="tool-ctx-sep"></div>
-    <button type="button" class="tool-ctx-item danger" id="wlCtxDelBtn">
-      <span class="ctx-ico">🗑</span>
-      <span class="ctx-label" id="wlCtxDelLabel">从自选移除</span>
-    </button>
-  </div>
+  <!-- Global Toast Notification (Works in Both Chart & Fullscreen Watchlist) -->
+  <div class="chart-toast" id="chartToast"></div>
 
   <script src="./binance.js"></script>
   <script src="./app.js"></script>

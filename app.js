@@ -1140,13 +1140,6 @@
     wlSort30dBtn: document.getElementById('wlSort30dBtn'),
     wlSortVolBtn: document.getElementById('wlSortVolBtn'),
     wlList: document.getElementById('wlList'),
-    wlCtxMenu: document.getElementById('wlCtxMenu'),
-    wlCtxTitle: document.getElementById('wlCtxTitle'),
-    wlCtxPushBtn: document.getElementById('wlCtxPushBtn'),
-    wlCtxPushIco: document.getElementById('wlCtxPushIco'),
-    wlCtxPushLabel: document.getElementById('wlCtxPushLabel'),
-    wlCtxDelBtn: document.getElementById('wlCtxDelBtn'),
-    wlCtxDelLabel: document.getElementById('wlCtxDelLabel'),
     railSimDot: document.getElementById('railSimDot'),
     simPanel: document.getElementById('simPanel'),
     simTotalDaysBadge: document.getElementById('simTotalDaysBadge'),
@@ -1911,14 +1904,32 @@
   }
 
   let toastTimer = null;
-  function showToast(msg, isWarn = false) {
-    el.chartToast.textContent = msg;
+  function showToast(msg, isWarn = false, action = null) {
+    el.chartToast.innerHTML = '';
+    const txt = document.createElement('span');
+    txt.textContent = msg;
+    el.chartToast.appendChild(txt);
+    const hasAct = Boolean(action && action.label && typeof action.onClick === 'function');
+    el.chartToast.classList.toggle('has-action', hasAct);
+    if (hasAct) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-undo-btn';
+      btn.textContent = action.label;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        clearTimeout(toastTimer);
+        el.chartToast.classList.remove('show', 'has-action');
+        action.onClick();
+      });
+      el.chartToast.appendChild(btn);
+    }
     el.chartToast.classList.toggle('warn', isWarn);
     el.chartToast.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-      el.chartToast.classList.remove('show');
-    }, 2200);
+      el.chartToast.classList.remove('show', 'has-action');
+    }, hasAct ? (action.duration || 4000) : 2200);
   }
 
   // ---------------- Linear & Logarithmic Coordinate Engine ----------------
@@ -5998,14 +6009,31 @@
   function removeFromWatchlist(market, symbol, silent = false) {
     const mkt = market === 'spot' || market === 'us' ? market : 'futures';
     const sym = String(symbol || '').trim().toUpperCase();
-    const prevLen = state.watchlist.length;
-    state.watchlist = state.watchlist.filter((x) => !(x.market === mkt && x.symbol === sym));
-    if (state.watchlist.length === prevLen) return false;
+    const removedIdx = state.watchlist.findIndex((x) => x.market === mkt && x.symbol === sym);
+    if (removedIdx < 0) return false;
+    state.watchlist.splice(removedIdx, 1);
     saveWatchlistAndSync();
     renderWatchlistPanel();
     syncWatchlistLiveStream();
     if (!silent) {
-      showToast(`已从自选移除 ${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`);
+      showToast(
+        `已取消收藏 ${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`,
+        false,
+        {
+          label: '撤销',
+          duration: 4200,
+          onClick: () => {
+            if (!isInWatchlist(mkt, sym)) {
+              const idx = Math.max(0, Math.min(state.watchlist.length, removedIdx));
+              state.watchlist.splice(idx, 0, { market: mkt, symbol: sym });
+              saveWatchlistAndSync();
+              renderWatchlistPanel();
+              syncWatchlistLiveStream();
+              showToast(`已恢复自选 ${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`);
+            }
+          },
+        }
+      );
     }
     return true;
   }
@@ -6344,6 +6372,7 @@
     const chgClass = hasPct ? (quote.priceChangePct >= 0 ? 'up' : 'down') : '';
     const chgStr = hasPct ? `${quote.priceChangePct >= 0 ? '+' : ''}${quote.priceChangePct.toFixed(2)}%` : '--';
 
+    const isFav = isInWatchlist(item.market, item.symbol);
     const isPush = isInPushList(item.market, item.symbol);
     const hiStr = quote && quote.highPrice > 0 ? formatWlPrice(quote.highPrice, item.market) : '--';
     const loStr = quote && quote.lowPrice > 0 ? formatWlPrice(quote.lowPrice, item.market) : '--';
@@ -6359,8 +6388,13 @@
     const pct30dCls = has30d ? (ov.pct30d >= 0 ? 'up' : 'down') : '';
     row.innerHTML = `
       <div class="wl-row-left">
+        <button type="button" class="wl-star-btn ${isFav ? 'is-fav' : ''}" data-wl-star="${key}" title="${isFav ? '点击取消收藏（移出自选）' : '点击加入自选'}">
+          <svg viewBox="0 0 16 16" width="11.5" height="11.5" fill="${isFav ? 'currentColor' : 'none'}">
+            <path d="M8 2.1l1.78 3.6 3.97.58-2.88 2.8.68 3.96L8 11.17l-3.55 1.87.68-3.96-2.88-2.8 3.97-.58L8 2.1z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+          </svg>
+        </button>
         <button type="button" class="wl-push-btn ${isPush ? 'active' : ''}" data-wl-push="${key}" title="${isPush ? '已开启 TG 信号推送（点击取消）' : '加入 TG 信号推送列表'}">
-          <svg viewBox="0 0 16 16" width="12" height="12" fill="${isPush ? 'currentColor' : 'none'}">
+          <svg viewBox="0 0 16 16" width="11.5" height="11.5" fill="${isPush ? 'currentColor' : 'none'}">
             <path d="M8 2.2a3.6 3.6 0 00-3.6 3.6v2.3L3.2 10.2h9.6l-1.2-2.1V5.8A3.6 3.6 0 008 2.2zM6.6 12.2a1.4 1.4 0 002.8 0" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
@@ -6400,23 +6434,23 @@
       feed.prefetchChart(item.market, item.symbol, state.interval, state.usPrePost);
     });
     row.addEventListener('click', (e) => {
+      const starBtn = e.target.closest('.wl-star-btn');
+      if (starBtn) {
+        e.stopPropagation();
+        toggleWatchlistItem(item.market, item.symbol);
+        return;
+      }
       const pushBtn = e.target.closest('.wl-push-btn');
       if (pushBtn) {
         e.stopPropagation();
         togglePushListItem(item.market, item.symbol);
         return;
       }
-      closeWlCtxMenu();
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
       }
       switchMarketAndSymbol(item.market, item.symbol, quote ? quote.tickSize : null);
-    });
-    row.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      openWlCtxMenu(item, e.clientX, e.clientY);
     });
 
     if (state.watchlistSort === 'none') {
@@ -9096,60 +9130,6 @@
       renderWatchlistPanel();
     });
   }
-  let wlCtxTarget = null;
-
-  function closeWlCtxMenu() {
-    wlCtxTarget = null;
-    if (el.wlCtxMenu) el.wlCtxMenu.classList.add('hidden');
-  }
-
-  function openWlCtxMenu(item, clientX, clientY) {
-    if (!el.wlCtxMenu || !item) return;
-    closeToolCtxMenu();
-    wlCtxTarget = { market: item.market, symbol: item.symbol };
-    const baseText = item.market === 'us'
-      ? item.symbol
-      : (item.symbol.endsWith('USDT') ? item.symbol.slice(0, -4) : item.symbol);
-    const isPush = isInPushList(item.market, item.symbol);
-    const inPushView = state.watchlistFilter === 'push';
-    if (el.wlCtxTitle) el.wlCtxTitle.textContent = `${baseText} · ${getMarketDisplayLabel(item.market)}`;
-    if (el.wlCtxPushIco) el.wlCtxPushIco.textContent = isPush ? '🔕' : '🔔';
-    if (el.wlCtxPushLabel) el.wlCtxPushLabel.textContent = isPush ? '关闭 TG 信号推送' : '开启 TG 信号推送';
-    if (el.wlCtxDelLabel) el.wlCtxDelLabel.textContent = inPushView ? '移出推送列表' : '从自选移除';
-
-    el.wlCtxMenu.classList.remove('hidden');
-    const mw = el.wlCtxMenu.offsetWidth || 180;
-    const mh = el.wlCtxMenu.offsetHeight || 110;
-    const left = Math.max(8, Math.min(window.innerWidth - mw - 8, clientX));
-    const top = Math.max(8, Math.min(window.innerHeight - mh - 8, clientY));
-    el.wlCtxMenu.style.left = `${left}px`;
-    el.wlCtxMenu.style.top = `${top}px`;
-  }
-
-  if (el.wlCtxPushBtn) {
-    el.wlCtxPushBtn.addEventListener('click', () => {
-      if (wlCtxTarget) togglePushListItem(wlCtxTarget.market, wlCtxTarget.symbol);
-      closeWlCtxMenu();
-    });
-  }
-  if (el.wlCtxDelBtn) {
-    el.wlCtxDelBtn.addEventListener('click', () => {
-      if (wlCtxTarget) {
-        if (state.watchlistFilter === 'push') removeFromPushList(wlCtxTarget.market, wlCtxTarget.symbol);
-        else removeFromWatchlist(wlCtxTarget.market, wlCtxTarget.symbol);
-      }
-      closeWlCtxMenu();
-    });
-  }
-  if (el.wlList) {
-    el.wlList.addEventListener('scroll', closeWlCtxMenu, { passive: true });
-  }
-  document.addEventListener('pointerdown', (e) => {
-    if (wlCtxTarget && el.wlCtxMenu && !el.wlCtxMenu.contains(e.target)) {
-      closeWlCtxMenu();
-    }
-  });
-
   if (el.wlSortVolBtn) {
     el.wlSortVolBtn.addEventListener('click', () => {
       state.watchlistSort = state.watchlistSort === 'vol_desc' ? 'vol_asc' : state.watchlistSort === 'vol_asc' ? 'none' : 'vol_desc';
@@ -9318,17 +9298,12 @@
       if (el.journalModalBackdrop) el.journalModalBackdrop.classList.add('hidden');
       el.alertsModalBackdrop.classList.add('hidden');
       closeParamPopovers();
-      if (wlCtxTarget) {
-        closeWlCtxMenu();
-        return;
-      }
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
         return;
       }
       closeToolCtxMenu();
-      closeWlCtxMenu();
       closeCandleDetailCard();
       state.pendingDraw = null;
       state.measureBox = null;
