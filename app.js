@@ -1137,6 +1137,7 @@
     wlPushTabCnt: document.getElementById('wlPushTabCnt'),
     wlSortChgBtn: document.getElementById('wlSortChgBtn'),
     wlSort7dBtn: document.getElementById('wlSort7dBtn'),
+    wlSort30dBtn: document.getElementById('wlSort30dBtn'),
     wlSortVolBtn: document.getElementById('wlSortVolBtn'),
     wlList: document.getElementById('wlList'),
     railSimDot: document.getElementById('railSimDot'),
@@ -6138,18 +6139,55 @@
     </svg>`;
   }
 
+  const CRYPTO_CN_NAMES = {
+    BTCUSDT: '比特币',
+    ETHUSDT: '以太坊',
+    SOLUSDT: 'Solana',
+    BNBUSDT: '币安币',
+    XAUUSDT: '黄金',
+    XAUTUSDT: '黄金',
+    PAXGUSDT: '黄金',
+    XAGUSDT: '白银',
+    XRPUSDT: '瑞波币',
+    DOGEUSDT: '狗狗币',
+    ADAUSDT: '艾达币',
+    SUIUSDT: 'Sui',
+    AVAXUSDT: '雪崩',
+    LINKUSDT: 'Chainlink',
+    LTCUSDT: '莱特币',
+    TRXUSDT: '波场',
+    TONUSDT: 'Toncoin',
+    HYPEUSDT: 'Hyperliquid',
+    ZECUSDT: '大零币',
+    AAVEUSDT: 'Aave',
+    UNIUSDT: 'Uniswap',
+    NEARUSDT: 'Near',
+    WLDUSDT: '世界币',
+    PEPEUSDT: 'Pepe',
+    '1000PEPEUSDT': 'Pepe',
+  };
+
+  function getWatchlistDisplayCn(market, symbol, quoteCn) {
+    if (quoteCn) return quoteCn;
+    if (market !== 'us') return CRYPTO_CN_NAMES[symbol] || '';
+    return '';
+  }
+
   function applyWatchlistOverviewToDom(key, ov) {
     const domRef = wlRowDomMap.get(key);
     if (!domRef || !ov) return;
-    if (domRef.pct7dEl) {
-      if (Number.isFinite(ov.pct7d)) {
-        domRef.pct7dEl.textContent = `${ov.pct7d >= 0 ? '+' : ''}${ov.pct7d.toFixed(2)}%`;
-        domRef.pct7dEl.className = `wl-fs-col wl-7d-val ${ov.pct7d >= 0 ? 'up' : 'down'}`;
+    const setPct = (elNode, val) => {
+      if (!elNode) return;
+      if (Number.isFinite(val)) {
+        elNode.textContent = `${val >= 0 ? '+' : ''}${val.toFixed(2)}%`;
+        elNode.className = `wl-fs-col wl-7d-val ${val >= 0 ? 'up' : 'down'}`;
       } else {
-        domRef.pct7dEl.textContent = '--';
-        domRef.pct7dEl.className = 'wl-fs-col wl-7d-val';
+        elNode.textContent = '--';
+        elNode.className = 'wl-fs-col wl-7d-val';
       }
-    }
+    };
+    setPct(domRef.pct7dEl, ov.pct7d);
+    setPct(domRef.pct30dEl, ov.pct30d);
     if (domRef.mtfEl) domRef.mtfEl.innerHTML = renderWlMtfHtml(ov.mtf);
     if (domRef.sparkEl) domRef.sparkEl.innerHTML = renderWlSparkSvg(ov.spark, ov.pct7d, key);
   }
@@ -6176,11 +6214,11 @@
       const stamp = Date.now();
       Object.entries(mapObj).forEach(([k, v]) => {
         if (!v || typeof v !== 'object') return;
-        const entry = { pct7d: v.pct7d, mtf: v.mtf, spark: v.spark, ts: stamp };
+        const entry = { pct7d: v.pct7d, pct30d: v.pct30d, mtf: v.mtf, spark: v.spark, ts: stamp };
         wlOverviewMap.set(k, entry);
         applyWatchlistOverviewToDom(k, entry);
       });
-      if (state.watchlistSort === '7d_desc' || state.watchlistSort === '7d_asc') {
+      if (['7d_desc', '7d_asc', '30d_desc', '30d_asc'].includes(state.watchlistSort)) {
         renderWatchlistPanel();
       }
     } catch (_) {
@@ -6241,6 +6279,8 @@
       domRef.chgEl.className = `wl-chg-pill ${nextPct >= 0 ? 'up' : 'down'}`;
     }
 
+    if (domRef.hiEl && nextHigh > 0) domRef.hiEl.textContent = formatWlPrice(nextHigh);
+    if (domRef.loEl && nextLow > 0) domRef.loEl.textContent = formatWlPrice(nextLow);
     if (domRef.volEl && nextVol > 0) domRef.volEl.textContent = `$${fmtCompact(nextVol)}`;
     if (domRef.cnEl && nextCn) domRef.cnEl.textContent = nextCn;
 
@@ -6290,13 +6330,18 @@
 
     const isPush = isInPushList(item.market, item.symbol);
     const inPushView = state.watchlistFilter === 'push';
+    const hiStr = quote && quote.highPrice > 0 ? formatWlPrice(quote.highPrice) : '--';
+    const loStr = quote && quote.lowPrice > 0 ? formatWlPrice(quote.lowPrice) : '--';
     const volStr = quote && quote.quoteVolume > 0 ? `$${fmtCompact(quote.quoteVolume)}` : '--';
-    const cnText = quote?.cnName || '';
+    const cnText = getWatchlistDisplayCn(item.market, item.symbol, quote?.cnName || '');
     const sig = computeWatchlistSignal(item.market, item.symbol);
     const ov = wlOverviewMap.get(key);
     const has7d = ov && Number.isFinite(ov.pct7d);
     const pct7dStr = has7d ? `${ov.pct7d >= 0 ? '+' : ''}${ov.pct7d.toFixed(2)}%` : '--';
     const pct7dCls = has7d ? (ov.pct7d >= 0 ? 'up' : 'down') : '';
+    const has30d = ov && Number.isFinite(ov.pct30d);
+    const pct30dStr = has30d ? `${ov.pct30d >= 0 ? '+' : ''}${ov.pct30d.toFixed(2)}%` : '--';
+    const pct30dCls = has30d ? (ov.pct30d >= 0 ? 'up' : 'down') : '';
     row.innerHTML = `
       <div class="wl-row-left">
         <button type="button" class="wl-push-btn ${isPush ? 'active' : ''}" data-wl-push="${key}" title="${isPush ? '已开启 TG 信号推送（点击取消）' : '加入 TG 信号推送列表'}">
@@ -6312,6 +6357,9 @@
       <span class="wl-price">${priceStr}</span>
       <span class="wl-chg-pill ${chgClass}">${chgStr}</span>
       <span class="wl-fs-col wl-7d-val ${pct7dCls}">${pct7dStr}</span>
+      <span class="wl-fs-col wl-30d-val wl-7d-val ${pct30dCls}">${pct30dStr}</span>
+      <span class="wl-fs-col wl-fs-hl wl-hi">${hiStr}</span>
+      <span class="wl-fs-col wl-fs-hl wl-lo">${loStr}</span>
       <span class="wl-fs-col center wl-mtf-col">${renderWlMtfHtml(ov ? ov.mtf : null)}</span>
       <span class="wl-fs-col wl-vol">${volStr}</span>
       <span class="wl-fs-col wl-risk-col">${formatWlRiskFsHtml(sig)}</span>
@@ -6323,13 +6371,16 @@
     const chgEl = row.querySelector('.wl-chg-pill');
     const sigEl = row.querySelector('.wl-sig-slot');
     const pct7dEl = row.querySelector('.wl-7d-val');
+    const pct30dEl = row.querySelector('.wl-30d-val');
+    const hiEl = row.querySelector('.wl-hi');
+    const loEl = row.querySelector('.wl-lo');
     const mtfEl = row.querySelector('.wl-mtf-col');
     const volEl = row.querySelector('.wl-vol');
     const riskFsEl = row.querySelector('.wl-risk-col');
     const sparkEl = row.querySelector('.wl-spark-cell');
     const cnEl = row.querySelector('.wl-fs-cn');
     applyWatchlistSignalDom(sigEl, sig);
-    wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, pct7dEl, mtfEl, volEl, riskFsEl, sparkEl, cnEl, flashTimer: null });
+    wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, pct7dEl, pct30dEl, hiEl, loEl, mtfEl, volEl, riskFsEl, sparkEl, cnEl, flashTimer: null });
 
     row.addEventListener('pointerenter', () => {
       feed.prefetchChart(item.market, item.symbol, state.interval, state.usPrePost);
@@ -6409,6 +6460,16 @@
         return (pa - pb) * dir;
       });
     }
+    if (s === '30d_desc' || s === '30d_asc') {
+      const dir = s === '30d_desc' ? -1 : 1;
+      return arr.slice().sort((a, b) => {
+        const oa = wlOverviewMap.get(`${a.market}:${a.symbol}`);
+        const ob = wlOverviewMap.get(`${b.market}:${b.symbol}`);
+        const pa = oa && Number.isFinite(oa.pct30d) ? oa.pct30d : -999999;
+        const pb = ob && Number.isFinite(ob.pct30d) ? ob.pct30d : -999999;
+        return (pa - pb) * dir;
+      });
+    }
     if (s === 'vol_desc' || s === 'vol_asc') {
       const dir = s === 'vol_desc' ? -1 : 1;
       return arr.slice().sort((a, b) => {
@@ -6450,6 +6511,12 @@
       const active7d = s === '7d_desc' || s === '7d_asc';
       el.wlSort7dBtn.classList.toggle('active', active7d);
       el.wlSort7dBtn.textContent = s === '7d_desc' ? '7天涨跌 ↓' : s === '7d_asc' ? '7天涨跌 ↑' : '7天涨跌 ⇅';
+    }
+    if (el.wlSort30dBtn) {
+      const s = state.watchlistSort;
+      const active30d = s === '30d_desc' || s === '30d_asc';
+      el.wlSort30dBtn.classList.toggle('active', active30d);
+      el.wlSort30dBtn.textContent = s === '30d_desc' ? '30天涨跌 ↓' : s === '30d_asc' ? '30天涨跌 ↑' : '30天涨跌 ⇅';
     }
     if (el.wlSortVolBtn) {
       const s = state.watchlistSort;
@@ -9010,6 +9077,12 @@
   if (el.wlSort7dBtn) {
     el.wlSort7dBtn.addEventListener('click', () => {
       state.watchlistSort = state.watchlistSort === '7d_desc' ? '7d_asc' : state.watchlistSort === '7d_asc' ? 'none' : '7d_desc';
+      renderWatchlistPanel();
+    });
+  }
+  if (el.wlSort30dBtn) {
+    el.wlSort30dBtn.addEventListener('click', () => {
+      state.watchlistSort = state.watchlistSort === '30d_desc' ? '30d_asc' : state.watchlistSort === '30d_asc' ? 'none' : '30d_desc';
       renderWatchlistPanel();
     });
   }

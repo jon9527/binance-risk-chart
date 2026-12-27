@@ -2975,6 +2975,7 @@ def _build_watchlist_overview_one(market, symbol):
     mtf = {'1h': None, '4h': None, '1d': None}
     spark = []
     pct7d = None
+    pct30d = None
 
     if market == 'us':
         def _fetch_us_ov(tf_kind):
@@ -3010,6 +3011,8 @@ def _build_watchlist_overview_one(market, symbol):
             mtf['1d'] = _trend_from_closes(c1d)
             if len(c1d) >= 6 and c1d[-6] > 0:
                 pct7d = round(((c1d[-1] - c1d[-6]) / c1d[-6]) * 100.0, 2)
+            if len(c1d) >= 22 and c1d[-22] > 0:
+                pct30d = round(((c1d[-1] - c1d[-22]) / c1d[-22]) * 100.0, 2)
             if not spark:
                 tail = c1d[-7:]
                 spark = [round(v, 5) for v in tail]
@@ -3049,9 +3052,12 @@ def _build_watchlist_overview_one(market, symbol):
                 pct7d = round(((tail[-1] - tail[0]) / tail[0]) * 100.0, 2)
         if c1d:
             mtf['1d'] = _trend_from_closes(c1d)
+            if len(c1d) >= 31 and c1d[-31] > 0:
+                pct30d = round(((c1d[-1] - c1d[-31]) / c1d[-31]) * 100.0, 2)
 
     entry = {
         'pct7d': pct7d,
+        'pct30d': pct30d,
         'mtf': mtf,
         'spark': spark,
     }
