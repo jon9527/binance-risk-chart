@@ -3191,6 +3191,7 @@ def build_mtf_status(market, symbol):
 
 class RiskChartHandler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt, *args):
         pass
