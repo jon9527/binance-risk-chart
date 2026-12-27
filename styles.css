@@ -5433,40 +5433,6 @@ body[data-theme="light"] .chart-drawer-toggle {
   background: transparent;
 }
 
-.sim-nav-group {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  overflow: hidden;
-  background: var(--bg-surface-2);
-}
-
-.sim-nav-btn {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.sim-nav-btn + .sim-nav-btn {
-  border-left: 1px solid var(--border);
-}
-
-.sim-nav-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
 .sim-collapse-btn {
   width: 22px;
   height: 22px;
@@ -5588,20 +5554,57 @@ body[data-theme="light"] .chart-drawer-toggle {
 
 .wl-sim-dock.is-fullscreen .wl-col-head,
 .wl-sim-dock.is-fullscreen .wl-row {
-  grid-template-columns: minmax(180px, 1.5fr) minmax(92px, 0.9fr) minmax(84px, 0.75fr) minmax(88px, 0.85fr) minmax(88px, 0.85fr) minmax(88px, 0.85fr) minmax(96px, 0.85fr) 32px;
+  grid-template-columns: minmax(176px, 1.35fr) minmax(92px, 0.85fr) minmax(76px, 0.68fr) minmax(76px, 0.68fr) minmax(126px, 0.9fr) minmax(88px, 0.78fr) minmax(88px, 0.75fr) 118px 26px;
   gap: 10px;
-  padding: 0 16px;
+  padding: 0 18px;
+}
+
+.wl-sim-dock.is-fullscreen .wl-col-head {
+  height: 32px;
+  min-height: 32px;
+  font-size: 11px;
 }
 
 .wl-sim-dock.is-fullscreen .wl-row {
-  height: 38px;
-  min-height: 38px;
+  height: 44px;
+  min-height: 44px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.06);
+}
+
+.wl-sim-dock.is-fullscreen .wl-row:nth-child(even):not(.active):not(:hover) {
+  background: rgba(148, 163, 184, 0.026);
+}
+
+body[data-theme="light"] .wl-sim-dock.is-fullscreen .wl-row:nth-child(even):not(.active):not(:hover) {
+  background: rgba(15, 23, 42, 0.02);
+}
+
+.wl-sim-dock.is-fullscreen .wl-base {
+  font-size: 13px;
+}
+
+.wl-sim-dock.is-fullscreen .wl-price {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* FastBull-Style Clean Minimalist Change Numbers in Fullscreen (No Heavy Colored Pill Boxes) */
+.wl-sim-dock.is-fullscreen .wl-chg-pill {
+  background: transparent !important;
+  border: none !important;
+  padding: 0;
+  height: auto;
+  min-width: 0;
+  justify-content: flex-end;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .wl-sim-dock.is-fullscreen .wl-group-hdr {
-  padding: 0 16px;
-  height: 28px;
-  min-height: 28px;
+  padding: 0 18px;
+  height: 30px;
+  min-height: 30px;
+  font-size: 11px;
 }
 
 .wl-sim-dock.is-fullscreen .wl-fs-col {
@@ -5610,15 +5613,95 @@ body[data-theme="light"] .chart-drawer-toggle {
   justify-content: flex-end;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text-secondary);
   white-space: nowrap;
+}
+
+.wl-sim-dock.is-fullscreen .wl-fs-col.center {
+  justify-content: center;
 }
 
 .wl-sim-dock.is-fullscreen .wl-col-head .wl-fs-col {
   font-family: var(--font-sans);
   font-size: 11px;
   color: var(--text-muted);
+}
+
+.wl-sim-dock.is-fullscreen .wl-7d-val {
+  font-weight: 600;
+}
+
+.wl-sim-dock.is-fullscreen .wl-7d-val.up {
+  color: var(--green);
+}
+
+.wl-sim-dock.is-fullscreen .wl-7d-val.down {
+  color: var(--red);
+}
+
+.wl-mtf-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wl-mtf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5px;
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--text-muted);
+}
+
+.wl-mtf-pill.up {
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.30);
+  background: rgba(16, 185, 129, 0.10);
+}
+
+.wl-mtf-pill.down {
+  color: #fb7185;
+  border-color: rgba(244, 63, 94, 0.30);
+  background: rgba(244, 63, 94, 0.10);
+}
+
+body[data-theme="light"] .wl-mtf-pill.up {
+  color: #059669;
+  border-color: rgba(5, 150, 105, 0.28);
+  background: rgba(16, 185, 129, 0.10);
+}
+
+body[data-theme="light"] .wl-mtf-pill.down {
+  color: #e11d48;
+  border-color: rgba(225, 29, 72, 0.28);
+  background: rgba(244, 63, 94, 0.10);
+}
+
+.wl-spark-cell {
+  justify-content: flex-end !important;
+}
+
+.wl-spark-svg {
+  width: 112px;
+  height: 28px;
+  display: block;
+  overflow: visible;
+}
+
+.wl-spark-placeholder {
+  width: 112px;
+  height: 1px;
+  background: var(--border);
+  opacity: 0.45;
+  border-radius: 2px;
 }
 
 .wl-fs-cn {

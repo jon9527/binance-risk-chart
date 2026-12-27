@@ -2946,6 +2946,150 @@ def calc_ema_last(closes, period):
     return prev
 
 
+def _trend_from_closes(closes):
+    if not closes or len(closes) < 25:
+        return None
+    last_c = closes[-1]
+    e21 = calc_ema_last(closes, 21)
+    e55 = calc_ema_last(closes, 55)
+    e200 = calc_ema_last(closes, 200)
+    if e200 is not None:
+        if last_c > e200 and (e21 is None or e21 > e200):
+            return 'up'
+        if last_c < e200 and (e21 is None or e21 < e200):
+            return 'down'
+        return 'neutral'
+    if e55 is not None:
+        return 'up' if last_c > e55 else 'down'
+    return None
+
+
+def _build_watchlist_overview_one(market, symbol):
+    cache_key = f'wl_ov_v1_{market}_{symbol}'
+    ttl = 180 if market == 'us' else 120
+    with _cache_lock:
+        cached = _mem_cache.get(cache_key)
+        if cached and (time.time() - cached[0]) < ttl:
+            return cached[1]
+
+    mtf = {'1h': None, '4h': None, '1d': None}
+    spark = []
+    pct7d = None
+
+    if market == 'us':
+        def _fetch_us_ov(tf_kind):
+            try:
+                if tf_kind == '1d':
+                    url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=5y'
+                    data = fetch_json(url, timeout=9)
+                    return parse_yahoo_chart_result(data['chart']['result'][0], normalize_day=True)
+                url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=60m&range=730d'
+                data = fetch_json(url, timeout=9)
+                return parse_yahoo_chart_result(data['chart']['result'][0], normalize_day=False)
+            except Exception:
+                return []
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            f60 = ex.submit(_fetch_us_ov, '60m')
+            f1d = ex.submit(_fetch_us_ov, '1d')
+            bars_60 = f60.result() or []
+            bars_1d = f1d.result() or []
+
+        if bars_60:
+            c60 = [float(b[4]) for b in bars_60]
+            mtf['1h'] = _trend_from_closes(c60)
+            bars_4h = resample_intraday(bars_60, 4 * 3600_000)
+            if bars_4h:
+                mtf['4h'] = _trend_from_closes([float(b[4]) for b in bars_4h])
+            tail = c60[-35:] if len(c60) >= 35 else c60
+            spark = [round(v, 5) for v in tail]
+            if len(tail) >= 2 and tail[0] > 0:
+                pct7d = round(((tail[-1] - tail[0]) / tail[0]) * 100.0, 2)
+        if bars_1d:
+            c1d = [float(b[4]) for b in bars_1d]
+            mtf['1d'] = _trend_from_closes(c1d)
+            if len(c1d) >= 6 and c1d[-6] > 0:
+                pct7d = round(((c1d[-1] - c1d[-6]) / c1d[-6]) * 100.0, 2)
+            if not spark:
+                tail = c1d[-7:]
+                spark = [round(v, 5) for v in tail]
+    else:
+        ep = 'fapi/v1/klines' if market == 'futures' else 'api/v3/klines'
+        bases = (
+            ['https://fapi.binance.com/']
+            if market == 'futures'
+            else ['https://api.binance.com/', 'https://data-api.binance.vision/']
+        )
+
+        def _fetch_crypto_ov(tf):
+            q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval={tf}&limit=1000'
+            try:
+                raw = fetch_json([b + q for b in bases], timeout=7)
+                if isinstance(raw, list):
+                    return [float(k[4]) for k in raw]
+            except Exception:
+                pass
+            return []
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+            f1h = ex.submit(_fetch_crypto_ov, '1h')
+            f4h = ex.submit(_fetch_crypto_ov, '4h')
+            f1d = ex.submit(_fetch_crypto_ov, '1d')
+            c1h = f1h.result() or []
+            c4h = f4h.result() or []
+            c1d = f1d.result() or []
+
+        if c1h:
+            mtf['1h'] = _trend_from_closes(c1h)
+        if c4h:
+            mtf['4h'] = _trend_from_closes(c4h)
+            tail = c4h[-42:] if len(c4h) >= 42 else c4h
+            spark = [round(v, 6) for v in tail]
+            if len(tail) >= 2 and tail[0] > 0:
+                pct7d = round(((tail[-1] - tail[0]) / tail[0]) * 100.0, 2)
+        if c1d:
+            mtf['1d'] = _trend_from_closes(c1d)
+
+    entry = {
+        'pct7d': pct7d,
+        'mtf': mtf,
+        'spark': spark,
+    }
+    if spark or any(mtf.values()):
+        with _cache_lock:
+            _mem_cache[cache_key] = (time.time(), entry)
+    return entry
+
+
+def build_watchlist_overview(pairs):
+    out = {}
+    unique = []
+    seen = set()
+    for mkt, sym in pairs:
+        if mkt not in ('futures', 'spot', 'us') or not sym:
+            continue
+        k = f'{mkt}:{sym}'
+        if k in seen:
+            continue
+        seen.add(k)
+        unique.append((mkt, sym, k))
+        if len(unique) >= 32:
+            break
+
+    if not unique:
+        return json.dumps({'items': {}}, separators=(',', ':')).encode('utf-8')
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        futs = {ex.submit(_build_watchlist_overview_one, mkt, sym): k for mkt, sym, k in unique}
+        for fut in concurrent.futures.as_completed(futs):
+            k = futs[fut]
+            try:
+                out[k] = fut.result()
+            except Exception:
+                pass
+    return json.dumps({'items': out}, separators=(',', ':')).encode('utf-8')
+
+
 def build_mtf_status(market, symbol):
     """Fetch 15m / 1h / 4h / 1d EMA21/55/200 trend status + Previous Day High/Low (PDH/PDL)."""
     cache_key = f'mtf_{market}_{symbol}'
@@ -3441,6 +3585,23 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 with _cache_lock:
                     _mem_cache[cache_key] = (time.time(), payload)
                 self._send_bytes(200, payload, 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
+        if path == '/api/watchlist/overview':
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw_items = (qs.get('items', [''])[0] or '').strip()
+            pairs = []
+            for tok in raw_items.split(','):
+                tok = tok.strip()
+                if ':' not in tok:
+                    continue
+                mkt, sym = tok.split(':', 1)
+                pairs.append((mkt.strip().lower(), sym.strip().upper()))
+            try:
+                data = build_watchlist_overview(pairs)
+                self._send_bytes(200, data, 'application/json; charset=utf-8')
             except Exception as e:
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
             return

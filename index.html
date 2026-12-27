@@ -956,10 +956,11 @@
             <span>交易对</span>
             <span class="right">最新价</span>
             <button type="button" class="wl-sort-btn right" id="wlSortChgBtn" title="点击切换 24h 涨跌幅排序">24h涨跌 ⇅</button>
-            <span class="wl-fs-col right">24h最高</span>
-            <span class="wl-fs-col right">24h最低</span>
+            <button type="button" class="wl-sort-btn wl-fs-col right" id="wlSort7dBtn" title="点击切换近 7 天涨跌幅排序">7天涨跌 ⇅</button>
+            <span class="wl-fs-col center">多周期趋势</span>
             <button type="button" class="wl-sort-btn wl-fs-col right" id="wlSortVolBtn" title="点击切换 24h 成交额排序">24h成交额 ⇅</button>
             <span class="wl-fs-col right">风控状态</span>
+            <span class="wl-fs-col right">最近 7 天</span>
             <span class="wl-fs-col right"></span>
           </div>
 
@@ -995,17 +996,11 @@
               <span class="sim-title">概率模拟</span>
               <span class="sim-days-pill" id="simTotalDaysBadge">--</span>
             </div>
-            <div class="sim-head-actions">
-              <div class="sim-nav-group" title="按自选顺序快速切换品种 (快捷键 Alt+↑ / Alt+↓)">
-                <button type="button" class="sim-nav-btn" id="simPrevSymBtn" title="上一个自选品种 (Alt+↑)" aria-label="上一个自选品种">‹</button>
-                <button type="button" class="sim-nav-btn" id="simNextSymBtn" title="下一个自选品种 (Alt+↓)" aria-label="下一个自选品种">›</button>
-              </div>
-              <button type="button" class="sim-collapse-btn" id="simDrawerCloseBtn" title="收起模拟并关闭云图" aria-label="收起模拟">
-                <svg viewBox="0 0 14 14" width="12" height="12" fill="none">
-                  <path d="M3.5 5.3L7 8.8l3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </button>
-            </div>
+            <button type="button" class="sim-collapse-btn" id="simDrawerCloseBtn" title="收起模拟并关闭云图" aria-label="收起模拟">
+              <svg viewBox="0 0 14 14" width="12" height="12" fill="none">
+                <path d="M3.5 5.3L7 8.8l3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
           </div>
 
           <div class="sim-body" id="simBody">

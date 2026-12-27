@@ -1136,10 +1136,9 @@
     wlFilterGroup: document.getElementById('wlFilterGroup'),
     wlPushTabCnt: document.getElementById('wlPushTabCnt'),
     wlSortChgBtn: document.getElementById('wlSortChgBtn'),
+    wlSort7dBtn: document.getElementById('wlSort7dBtn'),
     wlSortVolBtn: document.getElementById('wlSortVolBtn'),
     wlList: document.getElementById('wlList'),
-    simPrevSymBtn: document.getElementById('simPrevSymBtn'),
-    simNextSymBtn: document.getElementById('simNextSymBtn'),
     railSimDot: document.getElementById('railSimDot'),
     simPanel: document.getElementById('simPanel'),
     simTotalDaysBadge: document.getElementById('simTotalDaysBadge'),
@@ -6085,6 +6084,111 @@
     }
   }
 
+  const wlOverviewMap = new Map(); // `${market}:${symbol}` -> { pct7d, mtf, spark, ts }
+  let wlOverviewInflight = false;
+
+  function renderWlMtfHtml(mtf) {
+    if (!mtf) return '<span class="wl-fs-risk-badge is-none">--</span>';
+    const parts = ['1h', '4h', '1d'].map((tf) => {
+      const t = mtf[tf];
+      const cls = t === 'up' ? 'up' : t === 'down' ? 'down' : '';
+      const arrow = t === 'up' ? '↑' : t === 'down' ? '↓' : '–';
+      return `<span class="wl-mtf-pill ${cls}">${tf}${arrow}</span>`;
+    });
+    return `<span class="wl-mtf-chips" title="EMA200 多周期趋势共振 (1h / 4h / 1d)">${parts.join('')}</span>`;
+  }
+
+  function renderWlSparkSvg(points, pct7d, keyId) {
+    if (!Array.isArray(points) || points.length < 2) {
+      return '<span class="wl-spark-placeholder"></span>';
+    }
+    const w = 112;
+    const h = 28;
+    const padY = 3;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (let i = 0; i < points.length; i++) {
+      const v = Number(points[i]);
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    if (!Number.isFinite(minV) || !Number.isFinite(maxV)) {
+      return '<span class="wl-spark-placeholder"></span>';
+    }
+    const span = Math.max(1e-9, maxV - minV);
+    const isUp = Number.isFinite(pct7d) ? pct7d >= 0 : points[points.length - 1] >= points[0];
+    const stroke = isUp ? '#10b981' : '#f43f5e';
+    const gradId = `spg_${String(keyId).replace(/[^a-zA-Z0-9]/g, '_')}`;
+    const coords = points.map((v, idx) => {
+      const x = (idx / (points.length - 1)) * w;
+      const y = padY + (1 - (Number(v) - minV) / span) * (h - padY * 2);
+      return [x.toFixed(1), y.toFixed(1)];
+    });
+    const linePath = coords.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(' ');
+    const areaPath = `${linePath} L${w.toFixed(1)},${h} L0,${h} Z`;
+    return `<svg class="wl-spark-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${stroke}" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="${stroke}" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path d="${areaPath}" fill="url(#${gradId})"/>
+      <path d="${linePath}" fill="none" stroke="${stroke}" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`;
+  }
+
+  function applyWatchlistOverviewToDom(key, ov) {
+    const domRef = wlRowDomMap.get(key);
+    if (!domRef || !ov) return;
+    if (domRef.pct7dEl) {
+      if (Number.isFinite(ov.pct7d)) {
+        domRef.pct7dEl.textContent = `${ov.pct7d >= 0 ? '+' : ''}${ov.pct7d.toFixed(2)}%`;
+        domRef.pct7dEl.className = `wl-fs-col wl-7d-val ${ov.pct7d >= 0 ? 'up' : 'down'}`;
+      } else {
+        domRef.pct7dEl.textContent = '--';
+        domRef.pct7dEl.className = 'wl-fs-col wl-7d-val';
+      }
+    }
+    if (domRef.mtfEl) domRef.mtfEl.innerHTML = renderWlMtfHtml(ov.mtf);
+    if (domRef.sparkEl) domRef.sparkEl.innerHTML = renderWlSparkSvg(ov.spark, ov.pct7d, key);
+  }
+
+  async function fetchWatchlistOverview(force = false) {
+    if (wlOverviewInflight || !state.wlFullscreen) return;
+    const union = normalizeWatchlistItems([...state.watchlist, ...state.pushList]);
+    if (!union.length) return;
+    const now = Date.now();
+    const missing = force
+      ? union
+      : union.filter((it) => {
+          const cached = wlOverviewMap.get(`${it.market}:${it.symbol}`);
+          return !cached || (now - cached.ts) > 90_000;
+        });
+    if (!missing.length) return;
+    wlOverviewInflight = true;
+    try {
+      const itemsParam = missing.map((it) => `${it.market}:${it.symbol}`).join(',');
+      const res = await fetch(`/api/watchlist/overview?items=${encodeURIComponent(itemsParam)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const mapObj = data && data.items ? data.items : {};
+      const stamp = Date.now();
+      Object.entries(mapObj).forEach(([k, v]) => {
+        if (!v || typeof v !== 'object') return;
+        const entry = { pct7d: v.pct7d, mtf: v.mtf, spark: v.spark, ts: stamp };
+        wlOverviewMap.set(k, entry);
+        applyWatchlistOverviewToDom(k, entry);
+      });
+      if (state.watchlistSort === '7d_desc' || state.watchlistSort === '7d_asc') {
+        renderWatchlistPanel();
+      }
+    } catch (_) {
+    } finally {
+      wlOverviewInflight = false;
+    }
+  }
+
   function formatWlRiskFsHtml(sig) {
     if (!sig) return '<span class="wl-fs-risk-badge is-none">--</span>';
     if (sig.kind === 'push') {
@@ -6137,8 +6241,6 @@
       domRef.chgEl.className = `wl-chg-pill ${nextPct >= 0 ? 'up' : 'down'}`;
     }
 
-    if (domRef.hiEl && nextHigh > 0) domRef.hiEl.textContent = formatWlPrice(nextHigh);
-    if (domRef.loEl && nextLow > 0) domRef.loEl.textContent = formatWlPrice(nextLow);
     if (domRef.volEl && nextVol > 0) domRef.volEl.textContent = `$${fmtCompact(nextVol)}`;
     if (domRef.cnEl && nextCn) domRef.cnEl.textContent = nextCn;
 
@@ -6188,11 +6290,13 @@
 
     const isPush = isInPushList(item.market, item.symbol);
     const inPushView = state.watchlistFilter === 'push';
-    const hiStr = quote && quote.highPrice > 0 ? formatWlPrice(quote.highPrice) : '--';
-    const loStr = quote && quote.lowPrice > 0 ? formatWlPrice(quote.lowPrice) : '--';
     const volStr = quote && quote.quoteVolume > 0 ? `$${fmtCompact(quote.quoteVolume)}` : '--';
     const cnText = quote?.cnName || '';
     const sig = computeWatchlistSignal(item.market, item.symbol);
+    const ov = wlOverviewMap.get(key);
+    const has7d = ov && Number.isFinite(ov.pct7d);
+    const pct7dStr = has7d ? `${ov.pct7d >= 0 ? '+' : ''}${ov.pct7d.toFixed(2)}%` : '--';
+    const pct7dCls = has7d ? (ov.pct7d >= 0 ? 'up' : 'down') : '';
     row.innerHTML = `
       <div class="wl-row-left">
         <button type="button" class="wl-push-btn ${isPush ? 'active' : ''}" data-wl-push="${key}" title="${isPush ? '已开启 TG 信号推送（点击取消）' : '加入 TG 信号推送列表'}">
@@ -6207,23 +6311,25 @@
       </div>
       <span class="wl-price">${priceStr}</span>
       <span class="wl-chg-pill ${chgClass}">${chgStr}</span>
-      <span class="wl-fs-col wl-hi">${hiStr}</span>
-      <span class="wl-fs-col wl-lo">${loStr}</span>
+      <span class="wl-fs-col wl-7d-val ${pct7dCls}">${pct7dStr}</span>
+      <span class="wl-fs-col center wl-mtf-col">${renderWlMtfHtml(ov ? ov.mtf : null)}</span>
       <span class="wl-fs-col wl-vol">${volStr}</span>
       <span class="wl-fs-col wl-risk-col">${formatWlRiskFsHtml(sig)}</span>
+      <span class="wl-fs-col wl-spark-cell">${renderWlSparkSvg(ov ? ov.spark : null, ov ? ov.pct7d : null, key)}</span>
       <button type="button" class="wl-del-btn" data-wl-del="${key}" title="${inPushView ? '移出推送列表' : '从自选移除'}">×</button>
     `;
 
     const priceEl = row.querySelector('.wl-price');
     const chgEl = row.querySelector('.wl-chg-pill');
     const sigEl = row.querySelector('.wl-sig-slot');
-    const hiEl = row.querySelector('.wl-hi');
-    const loEl = row.querySelector('.wl-lo');
+    const pct7dEl = row.querySelector('.wl-7d-val');
+    const mtfEl = row.querySelector('.wl-mtf-col');
     const volEl = row.querySelector('.wl-vol');
     const riskFsEl = row.querySelector('.wl-risk-col');
+    const sparkEl = row.querySelector('.wl-spark-cell');
     const cnEl = row.querySelector('.wl-fs-cn');
     applyWatchlistSignalDom(sigEl, sig);
-    wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, hiEl, loEl, volEl, riskFsEl, cnEl, flashTimer: null });
+    wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, pct7dEl, mtfEl, volEl, riskFsEl, sparkEl, cnEl, flashTimer: null });
 
     row.addEventListener('pointerenter', () => {
       feed.prefetchChart(item.market, item.symbol, state.interval, state.usPrePost);
@@ -6293,6 +6399,16 @@
   function sortWatchlistSlice(arr) {
     const s = state.watchlistSort;
     if (s === 'none') return arr;
+    if (s === '7d_desc' || s === '7d_asc') {
+      const dir = s === '7d_desc' ? -1 : 1;
+      return arr.slice().sort((a, b) => {
+        const oa = wlOverviewMap.get(`${a.market}:${a.symbol}`);
+        const ob = wlOverviewMap.get(`${b.market}:${b.symbol}`);
+        const pa = oa && Number.isFinite(oa.pct7d) ? oa.pct7d : -999999;
+        const pb = ob && Number.isFinite(ob.pct7d) ? ob.pct7d : -999999;
+        return (pa - pb) * dir;
+      });
+    }
     if (s === 'vol_desc' || s === 'vol_asc') {
       const dir = s === 'vol_desc' ? -1 : 1;
       return arr.slice().sort((a, b) => {
@@ -6313,26 +6429,6 @@
     });
   }
 
-  function stepWatchlistSymbol(delta) {
-    const list = state.watchlist && state.watchlist.length ? state.watchlist : [];
-    if (list.length < 2) return;
-    let idx = list.findIndex((x) => x.market === state.market && x.symbol === state.symbol);
-    if (idx < 0) idx = delta > 0 ? -1 : 0;
-    const nextIdx = (idx + delta + list.length) % list.length;
-    const target = list[nextIdx];
-    if (!target) return;
-    const quote = wlQuoteMap.get(`${target.market}:${target.symbol}`);
-    switchMarketAndSymbol(target.market, target.symbol, quote ? quote.tickSize : null);
-    // Warm up the next item in the same direction for instant repeat clicks
-    const ahead = list[(nextIdx + delta + list.length) % list.length];
-    if (ahead && isSimSupportedInterval(state.interval)) {
-      feed.prefetchChart(ahead.market, ahead.symbol, state.interval, state.usPrePost);
-      if (state.simDrawerOpen) {
-        prefetchDailySim(ahead.market, ahead.symbol, getSimHorizonForInterval(state.interval));
-      }
-    }
-  }
-
   function renderWatchlistPanel() {
     if (!el.wlList) return;
     if (el.wlCountBadge) el.wlCountBadge.textContent = String(state.watchlist.length);
@@ -6348,6 +6444,12 @@
       const activeChg = s === 'desc' || s === 'asc';
       el.wlSortChgBtn.classList.toggle('active', activeChg);
       el.wlSortChgBtn.textContent = s === 'desc' ? '24h涨跌 ↓' : s === 'asc' ? '24h涨跌 ↑' : '24h涨跌 ⇅';
+    }
+    if (el.wlSort7dBtn) {
+      const s = state.watchlistSort;
+      const active7d = s === '7d_desc' || s === '7d_asc';
+      el.wlSort7dBtn.classList.toggle('active', active7d);
+      el.wlSort7dBtn.textContent = s === '7d_desc' ? '7天涨跌 ↓' : s === '7d_asc' ? '7天涨跌 ↑' : '7天涨跌 ⇅';
     }
     if (el.wlSortVolBtn) {
       const s = state.watchlistSort;
@@ -8498,6 +8600,7 @@
     if (isWlOpen) {
       if (!skipWatchlistRender) renderWatchlistPanel();
       syncWatchlistLiveStream();
+      if (isFs) fetchWatchlistOverview(false);
     } else {
       syncWatchlistLiveStream();
     }
@@ -8904,17 +9007,17 @@
       renderWatchlistPanel();
     });
   }
+  if (el.wlSort7dBtn) {
+    el.wlSort7dBtn.addEventListener('click', () => {
+      state.watchlistSort = state.watchlistSort === '7d_desc' ? '7d_asc' : state.watchlistSort === '7d_asc' ? 'none' : '7d_desc';
+      renderWatchlistPanel();
+    });
+  }
   if (el.wlSortVolBtn) {
     el.wlSortVolBtn.addEventListener('click', () => {
       state.watchlistSort = state.watchlistSort === 'vol_desc' ? 'vol_asc' : state.watchlistSort === 'vol_asc' ? 'none' : 'vol_desc';
       renderWatchlistPanel();
     });
-  }
-  if (el.simPrevSymBtn) {
-    el.simPrevSymBtn.addEventListener('click', () => stepWatchlistSymbol(-1));
-  }
-  if (el.simNextSymBtn) {
-    el.simNextSymBtn.addEventListener('click', () => stepWatchlistSymbol(1));
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -9089,9 +9192,6 @@
       state.measureBox = null;
       setDrawMode('pointer');
       render();
-    } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !isTyping) {
-      e.preventDefault();
-      stepWatchlistSymbol(e.key === 'ArrowUp' ? -1 : 1);
     } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !isTyping && state.inspectedBarIdx >= 0 && state.candles.length) {
       e.preventDefault();
       const step = e.key === 'ArrowLeft' ? -1 : 1;
