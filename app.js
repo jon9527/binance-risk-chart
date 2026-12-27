@@ -10197,22 +10197,30 @@
   }
 
   let netProbeInflight = false;
-  async function probeNetworkLatency() {
+  async function probeNetworkLatency(isRetry = false) {
     if (netProbeInflight || document.hidden) return;
     netProbeInflight = true;
     const t0 = performance.now();
+    let measuredMs = null;
+    let ok = false;
     try {
       const res = await fetch('/api/health', { cache: 'no-store' });
       await res.text();
-      const ms = Math.max(1, Math.round(performance.now() - t0));
-      netLatencySamples.push({ ms, ok: res.ok });
+      measuredMs = Math.max(1, Math.round(performance.now() - t0));
+      ok = res.ok;
     } catch (_) {
-      netLatencySamples.push({ ms: null, ok: false });
+      ok = false;
     } finally {
-      if (netLatencySamples.length > 10) netLatencySamples.shift();
       netProbeInflight = false;
-      renderNetLatencyUI();
     }
+    // If the very first cold/startup-burst sample is congested, silently re-probe once on the warm H2 stream
+    if (!isRetry && netLatencySamples.length === 0 && ok && measuredMs >= 320) {
+      setTimeout(() => probeNetworkLatency(true), 350);
+      return;
+    }
+    netLatencySamples.push({ ms: measuredMs, ok });
+    if (netLatencySamples.length > 10) netLatencySamples.shift();
+    renderNetLatencyUI();
   }
 
   function setConnectionStatus(status, label) {
@@ -11785,8 +11793,8 @@
   applySymbolProfileSettings(state.market, state.symbol);
   syncInputsFromState();
   loadMarket();
-  setTimeout(probeNetworkLatency, 650);
-  setInterval(probeNetworkLatency, 8000);
+  setTimeout(() => probeNetworkLatency(false), 1600);
+  setInterval(() => probeNetworkLatency(false), 8000);
   document.body.classList.remove('app-booting');
   requestAnimationFrame(() => document.body.classList.add('app-ready'));
   pullProfilesFromVps();
