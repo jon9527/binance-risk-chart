@@ -189,6 +189,8 @@ html, body {
   font-size: 13px;
   font-weight: 700;
   letter-spacing: -0.01em;
+  min-width: 68px;
+  text-align: left;
 }
 
 .sym-count {
@@ -198,6 +200,8 @@ html, body {
   padding: 1px 5px;
   border-radius: 4px;
   font-family: var(--font-mono);
+  min-width: 38px;
+  text-align: center;
 }
 
 .sym-caret {
@@ -265,6 +269,7 @@ body[data-theme="light"] .seg-btn.active {
   gap: 6px;
   white-space: nowrap;
   padding: 0 2px;
+  min-width: 132px;
 }
 
 .ticker-last {
@@ -272,6 +277,9 @@ body[data-theme="light"] .seg-btn.active {
   font-size: 15px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  min-width: 74px;
+  display: inline-block;
+  text-align: right;
 }
 
 .ticker-last.up { color: var(--green); }
@@ -5614,4 +5622,24 @@ body[data-theme="light"] .wl-fs-risk-badge.is-push {
   background: rgba(217, 119, 6, 0.1);
   color: #b45309;
   border-color: rgba(217, 119, 6, 0.3);
+}
+
+/* Zero-Flash Initial Hydration Reveal */
+.app-shell {
+  transition: opacity 0.1s ease-out;
+}
+
+body.app-booting .app-shell {
+  opacity: 0;
+}
+
+html[data-init-theme="light"] body {
+  background: #f1f5f9;
+}
+
+.ticker-pct {
+  min-width: 50px;
+  display: inline-block;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }

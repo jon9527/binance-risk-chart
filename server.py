@@ -153,6 +153,7 @@ US_CURATED = [
 US_NAME_MAP = {sym: (cn, cat) for sym, cn, cat in US_CURATED}
 
 _mem_cache = {}
+_static_file_cache = {}
 _cache_lock = threading.Lock()
 _inflight_history = {}
 _inflight_lock = threading.Lock()
@@ -3020,6 +3021,44 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_static_cached(self, full_path, mime):
+        st = os.stat(full_path)
+        sig = (st.st_mtime_ns, st.st_size)
+        with _cache_lock:
+            entry = _static_file_cache.get(full_path)
+        if not entry or entry[0] != sig:
+            with open(full_path, 'rb') as f:
+                raw = f.read()
+            gz = gzip.compress(raw, compresslevel=6) if len(raw) > 512 else None
+            etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+            entry = (sig, etag, raw, gz)
+            with _cache_lock:
+                _static_file_cache[full_path] = entry
+        _, etag, raw, gz = entry
+
+        inm = (self.headers.get('If-None-Match') or '').strip()
+        if inm and (inm == etag or inm == f'W/{etag}'):
+            self.send_response(304)
+            self.send_header('ETag', etag)
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('Vary', 'Accept-Encoding')
+            self.end_headers()
+            return
+
+        use_gzip = gz is not None and 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
+        body = gz if use_gzip else raw
+        self.send_response(200)
+        self.send_header('Content-Type', mime)
+        self.send_header('Content-Length', str(len(body)))
+        if use_gzip:
+            self.send_header('Content-Encoding', 'gzip')
+        self.send_header('ETag', etag)
+        self.send_header('Cache-Control', 'no-cache')
+        self.send_header('Vary', 'Accept-Encoding')
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.end_headers()
+        self.wfile.write(body)
+
     def _send_precompressed(self, status, raw_data, gz_data, content_type, cache_control='no-cache'):
         use_gzip = (
             gz_data is not None
@@ -3595,9 +3634,7 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         if mime.startswith('text/') or mime in ('application/javascript', 'application/json'):
             mime += '; charset=utf-8'
 
-        with open(full_path, 'rb') as f:
-            content = f.read()
-        self._send_bytes(200, content, mime, cache_control='no-cache')
+        self._send_static_cached(full_path, mime)
 
 
 def main():

@@ -9924,6 +9924,43 @@
     }
   }
 
+  const SESSION_SNAP_KEY = 'rc_chart_snap_v1';
+
+  function loadSessionChartSnap(market, symbol, interval, prepost) {
+    try {
+      const raw = sessionStorage.getItem(SESSION_SNAP_KEY);
+      if (!raw) return null;
+      const snap = JSON.parse(raw);
+      const wantKey = `${market}:${symbol}:${interval}:${prepost ? 1 : 0}`;
+      if (!snap || snap.k !== wantKey || !Array.isArray(snap.b) || !snap.b.length) return null;
+      if ((Date.now() - (snap.ts || 0)) > 600_000) return null;
+      return {
+        candles: snap.b.map((r) => ({ time: r[0], open: r[1], high: r[2], low: r[3], close: r[4], volume: r[5] })),
+        meta: snap.m || null,
+        sources: snap.s || [],
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveSessionChartSnap(market, symbol, interval, prepost, candles, meta, sources) {
+    if (!Array.isArray(candles) || !candles.length) return;
+    try {
+      const tail = candles.slice(-450).map((c) => [c.time, c.open, c.high, c.low, c.close, c.volume]);
+      sessionStorage.setItem(
+        SESSION_SNAP_KEY,
+        JSON.stringify({
+          k: `${market}:${symbol}:${interval}:${prepost ? 1 : 0}`,
+          ts: Date.now(),
+          b: tail,
+          m: meta || null,
+          s: Array.isArray(sources) ? sources : [],
+        })
+      );
+    } catch (_) {}
+  }
+
   async function loadMarket() {
     closeCandleDetailCard();
     syncSimRailVisibility();
@@ -9933,12 +9970,16 @@
     clearTimeout(mtfDelayTimer);
     cancelSmartPrefetch();
 
-    // Instant optimistic paint from client memory cache (<3ms switching!)
+    // Instant optimistic paint from client memory cache (<3ms) or sessionStorage refresh snapshot (0ms wait!)
     const targetKey = getProfileKey(state.market, state.symbol);
     const targetInterval = state.interval;
     const targetPrePost = state.usPrePost;
-    const cached = feed.getCachedChart(state.market, state.symbol, targetInterval, targetPrePost);
+    const memCached = feed.getCachedChart(state.market, state.symbol, targetInterval, targetPrePost);
+    const cached = (memCached && memCached.candles && memCached.candles.length)
+      ? memCached
+      : loadSessionChartSnap(state.market, state.symbol, targetInterval, targetPrePost);
     let paintedFromCache = false;
+    let paintedFromSessionSnap = !memCached && Boolean(cached);
     if (cached && cached.candles && cached.candles.length) {
       state.candles = cached.candles.map((c) => ({ ...c }));
       state.candlesSymbolKey = targetKey;
@@ -10048,6 +10089,11 @@
 
     // Skip redundant double-render & viewport reset when we already painted this exact cached snapshot
     if (!(paintedFromCache && result.fromCache)) {
+      const prevLen = state.candles.length;
+      const preserveView = paintedFromSessionSnap && prevLen > 0 && state.candlesSymbolKey === targetKey;
+      const prevBarsFromEnd = preserveView ? (prevLen - 1 - state.viewRight) : 0;
+      const prevSpacing = preserveView ? state.barSpacing : 0;
+
       state.candles = result.candles;
       state.candlesSymbolKey = getProfileKey(state.market, state.symbol);
       recalcIndicators();
@@ -10056,6 +10102,10 @@
       if (simHydrated && state.sim.showOverlay && state.sim.result) {
         state.sim.pendingFocus = false;
         applySimViewportOnly();
+      } else if (preserveView) {
+        state.barSpacing = prevSpacing;
+        state.viewRight = state.candles.length - 1 - prevBarsFromEnd;
+        if (state.autoScaleY) computeAutoScaleY(false);
       } else {
         fitView(true);
       }
@@ -10065,6 +10115,7 @@
       updateHistorySpanBadge(result.sources);
       render();
     }
+    saveSessionChartSnap(state.market, state.symbol, state.interval, state.usPrePost, state.candles, state.tickerMeta, result.sources);
 
     // Defer MTF strip slightly so primary chart paint & interaction stay zero-lag
     mtfDelayTimer = setTimeout(() => loadMtfStatus(), 140);
@@ -11382,8 +11433,9 @@
   resizeCanvas();
   applySymbolProfileSettings(state.market, state.symbol);
   syncInputsFromState();
-  requestAnimationFrame(() => document.body.classList.add('app-ready'));
   loadMarket();
+  document.body.classList.remove('app-booting');
+  requestAnimationFrame(() => document.body.classList.add('app-ready'));
   pullProfilesFromVps();
   pullAlertsFromVps();
   loadTelegramConfig(true);

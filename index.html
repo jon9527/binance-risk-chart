@@ -13,11 +13,15 @@
         if (pw >= 272 && pw <= 440) document.documentElement.style.setProperty('--init-wl-width', pw + 'px');
         var dw = Number(s.drawerWidth);
         if (dw >= 276 && dw <= 420) document.documentElement.style.setProperty('--init-drawer-width', dw + 'px');
+        if (s.chartTheme === 'light') document.documentElement.dataset.initTheme = 'light';
       } catch (_) {}
+      setTimeout(function () {
+        if (document.body) document.body.classList.remove('app-booting');
+      }, 320);
     })();
   </script>
 </head>
-<body data-theme="dark">
+<body data-theme="dark" class="app-booting">
   <div class="app-shell">
     <!-- Unified Single-Row Top Toolbar (FastBull Clean Style) -->
     <header class="topbar">
