@@ -882,7 +882,6 @@
     ema21Toggle: document.getElementById('ema21Toggle'),
     ema55Toggle: document.getElementById('ema55Toggle'),
     ema200Toggle: document.getElementById('ema200Toggle'),
-    macroSigToggle: document.getElementById('macroSigToggle'),
     td9Toggle: document.getElementById('td9Toggle'),
     pdhToggle: document.getElementById('pdhToggle'),
     bollToggle: document.getElementById('bollToggle'),
@@ -931,16 +930,12 @@
     rsiResetBtn: document.getElementById('rsiResetBtn'),
     alertListBtn: document.getElementById('alertListBtn'),
     alertCountBadge: document.getElementById('alertCountBadge'),
-    journalBtn: document.getElementById('journalBtn'),
-    saveJournalBtn: document.getElementById('saveJournalBtn'),
     mtfStrip: document.getElementById('mtfStrip'),
     createLongBtn: document.getElementById('createLongBtn'),
     createShortBtn: document.getElementById('createShortBtn'),
-    magnetBtn: document.getElementById('magnetBtn'),
     candleStyleBtn: document.getElementById('candleStyleBtn'),
     gridToggleBtn: document.getElementById('gridToggleBtn'),
     themeToggleBtn: document.getElementById('themeToggleBtn'),
-    fitViewBtn: document.getElementById('fitViewBtn'),
     clearToolBtn: document.getElementById('clearToolBtn'),
     connectionStatus: document.getElementById('connectionStatus'),
     netLatencyText: document.getElementById('netLatencyText'),
@@ -1070,13 +1065,11 @@
     metricLiq: document.getElementById('metricLiq'),
     metricFeeRow: document.getElementById('metricFeeRow'),
     metricFee: document.getElementById('metricFee'),
-    copyPlanBtn: document.getElementById('copyPlanBtn'),
 
     rollUnlockBadge: document.getElementById('rollUnlockBadge'),
     heroRollBadge: document.getElementById('heroRollBadge'),
     railRollBadge: document.getElementById('railRollBadge'),
     pyrRatioPills: document.getElementById('pyrRatioPills'),
-    pyrRow1: document.getElementById('pyrRow1'),
     pyrRow2: document.getElementById('pyrRow2'),
     pyrRow3: document.getElementById('pyrRow3'),
     pyrTag1: document.getElementById('pyrTag1'),
@@ -1094,49 +1087,28 @@
     pyrTotalPos: document.getElementById('pyrTotalPos'),
     pyrBreakeven: document.getElementById('pyrBreakeven'),
     pyrCombinedTp: document.getElementById('pyrCombinedTp'),
-    copyRollPlanBtn: document.getElementById('copyRollPlanBtn'),
 
     symbolModalBackdrop: document.getElementById('symbolModalBackdrop'),
     openMoreSymBtn: document.getElementById('openMoreSymBtn'),
-    indicatorMenuBtn: document.getElementById('indicatorMenuBtn'),
-    indicatorMenuPanel: document.getElementById('indicatorMenuPanel'),
-    indicatorCountBadge: document.getElementById('indicatorCountBadge'),
     panelToggleBtn: document.getElementById('panelToggleBtn'),
     panelResizer: document.getElementById('panelResizer'),
     workspace: document.querySelector('.workspace'),
     chartDrawerToggleBtn: document.getElementById('chartDrawerToggleBtn'),
     riskDock: document.getElementById('riskDock'),
     riskDrawerTitle: document.getElementById('riskDrawerTitle'),
-    riskDrawerCloseBtn: document.getElementById('riskDrawerCloseBtn'),
     wlSimDock: document.getElementById('wlSimDock'),
     wlFullscreenBtn: document.getElementById('wlFullscreenBtn'),
     simDockPeekBar: document.getElementById('simDockPeekBar'),
     simPeekDot: document.getElementById('simPeekDot'),
-    simPeekTitle: document.getElementById('simPeekTitle'),
     simPeekHorizon: document.getElementById('simPeekHorizon'),
     simPeekSummary: document.getElementById('simPeekSummary'),
     simBottomSheet: document.getElementById('simBottomSheet'),
-    wlSimSplitHandle: document.getElementById('wlSimSplitHandle'),
     simDrawerCloseBtn: document.getElementById('simDrawerCloseBtn'),
-    riskMiniBar: document.getElementById('riskMiniBar'),
     riskPanel: document.getElementById('riskPanel'),
-    panelMinBtn: document.getElementById('panelMinBtn'),
-    panelHideBtn: document.getElementById('panelHideBtn'),
     panelRestoreFab: document.getElementById('panelRestoreFab'),
     fabRiskText: document.getElementById('fabRiskText'),
-    miniExpandBtn: document.getElementById('miniExpandBtn'),
-    miniHideBtn: document.getElementById('miniHideBtn'),
-    miniRiskBox: document.getElementById('miniRiskBox'),
-    miniRiskPct: document.getElementById('miniRiskPct'),
-    miniRRBox: document.getElementById('miniRRBox'),
-    miniRRVal: document.getElementById('miniRRVal'),
-    miniLongBtn: document.getElementById('miniLongBtn'),
-    miniShortBtn: document.getElementById('miniShortBtn'),
-    miniRollBtn: document.getElementById('miniRollBtn'),
-    miniSaveBtn: document.getElementById('miniSaveBtn'),
     panelBody: document.getElementById('panelBody'),
     rightToolRail: document.getElementById('rightToolRail'),
-    watchlistPanel: document.getElementById('watchlistPanel'),
     wlCountBadge: document.getElementById('wlCountBadge'),
     wlAddBtn: document.getElementById('wlAddBtn'),
     wlFilterGroup: document.getElementById('wlFilterGroup'),
@@ -1193,14 +1165,6 @@
     modalMarketGroup: document.getElementById('modalMarketGroup'),
     symbolFilterTabs: document.getElementById('symbolFilterTabs'),
     symbolListContainer: document.getElementById('symbolListContainer'),
-
-    journalModalBackdrop: document.getElementById('journalModalBackdrop'),
-    journalModalClose: document.getElementById('journalModalClose'),
-    journalListContainer: document.getElementById('journalListContainer'),
-    jStatClosed: document.getElementById('jStatClosed'),
-    jStatWinRate: document.getElementById('jStatWinRate'),
-    jStatNetR: document.getElementById('jStatNetR'),
-    jStatNetU: document.getElementById('jStatNetU'),
 
     alertsModalBackdrop: document.getElementById('alertsModalBackdrop'),
     alertsModalClose: document.getElementById('alertsModalClose'),
@@ -6013,14 +5977,9 @@
     flushProfilesToVps('__watchlist__');
   }
 
-  function setWatchlistLiveBadge() {
-    // Unified into single bottom-right network latency indicator
-  }
-
   function stopWatchlistLiveStream() {
     wlStreamSig = '';
     feed.unsubscribeWatchlist();
-    setWatchlistLiveBadge('idle', '休眠');
   }
 
   function syncWatchlistLiveStream(forceRestart = false) {
@@ -6039,9 +5998,7 @@
       (mkt, sym, tick) => {
         patchWatchlistRowQuote(mkt, sym, tick);
       },
-      (status, label) => {
-        setWatchlistLiveBadge(status, label);
-      }
+      null
     );
   }
 
@@ -6837,17 +6794,6 @@
     el.coreWatchlist.appendChild(frag);
   }
 
-  function addPinnedTab(sym) {
-    const arr = getActivePinnedTabs();
-    if (!arr.includes(sym)) {
-      arr.push(sym);
-      persistPrefs();
-      renderPinnedTabs();
-      return true;
-    }
-    return false;
-  }
-
   function removePinnedTab(sym) {
     const arr = getActivePinnedTabs();
     if (arr.length <= 1) {
@@ -7088,7 +7034,6 @@
     el.ema21Toggle.checked = state.showEma[21];
     el.ema55Toggle.checked = state.showEma[55];
     el.ema200Toggle.checked = state.showEma[200];
-    if (el.macroSigToggle) el.macroSigToggle.checked = state.showMacroSignals;
     el.td9Toggle.checked = state.showTd9;
     el.pdhToggle.checked = state.showPdh;
     el.bollToggle.checked = state.showBoll;
@@ -7120,7 +7065,6 @@
     if (el.rsiOsInput) el.rsiOsInput.value = state.rsiParams.os ?? 20;
     el.logScaleBtn.classList.toggle('active', state.scaleMode === 'log');
     el.autoScaleBtn.classList.toggle('active', state.autoScaleY);
-    if (el.magnetBtn) el.magnetBtn.classList.toggle('active', state.magnet);
     el.railMagnetBtn.classList.toggle('active', state.magnet);
     updateCandleStyleBtnUI();
     document.body.dataset.theme = state.chartTheme;
@@ -7129,7 +7073,6 @@
       el.gridToggleBtn.classList.toggle('active', state.showGrid);
       el.gridToggleBtn.title = state.showGrid ? '隐藏 K 线背景网格线' : '显示 K 线背景网格线';
     }
-    updateIndicatorCountBadge();
     syncRightLayout(false);
     el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
     updateToolControlStates();
@@ -7255,9 +7198,6 @@
         el.pyrBreakeven.textContent = '--';
         el.pyrCombinedTp.textContent = '--';
       }
-      if (el.miniRiskPct) el.miniRiskPct.textContent = '--';
-      if (el.miniRRVal) el.miniRRVal.textContent = '--';
-      if (el.miniRiskBox) el.miniRiskBox.className = 'mini-stat-box safe';
       if (el.fabRiskText) el.fabRiskText.textContent = '风控';
       if (el.panelRestoreFab) el.panelRestoreFab.classList.remove('danger');
       const curWlRef = wlRowDomMap.get(`${state.market}:${state.symbol}`);
@@ -7326,11 +7266,6 @@
     }
 
     el.metricSideRR.textContent = `${m.side === 'long' ? '做多 Long' : '做空 Short'} · R/R ${m.rr.toFixed(2)}`;
-    if (el.miniRiskPct) el.miniRiskPct.textContent = `-${m.slAccPct.toFixed(1)}%`;
-    if (el.miniRRVal) el.miniRRVal.textContent = `${m.rr.toFixed(1)}R`;
-    if (el.miniRiskBox) {
-      el.miniRiskBox.className = `mini-stat-box ${m.isOverRisk || m.liqBeforeSl ? 'danger' : m.slAccPct >= riskPct * 0.85 ? 'warn' : 'safe'}`;
-    }
     if (el.fabRiskText) el.fabRiskText.textContent = `-${m.slAccPct.toFixed(1)}% · ${m.rr.toFixed(1)}R`;
     if (el.panelRestoreFab) el.panelRestoreFab.classList.toggle('danger', Boolean(m.isOverRisk || m.liqBeforeSl));
     el.metricQty.textContent = `${fmtUsdtCompact(m.notional)} U`;
@@ -7978,183 +7913,8 @@
     el.mtfStrip.appendChild(frag);
   }
 
-  // ---------------- VPS Trading Journal & Analytics ----------------
-  async function fetchJournalItems() {
-    const res = await fetch('/api/journal');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    return Array.isArray(data.items) ? data.items : [];
-  }
-
-  async function saveCurrentPlanToJournal() {
-    const m = computeMetrics();
-    if (!m) {
-      showToast('请先画好做多/做空计划再记录', true);
-      return;
-    }
-    const note = window.prompt('输入信号备注（可选，如：4h站稳EMA200 + TD9）：', '') ?? null;
-    if (note === null) return; // cancelled
-
-    const payload = {
-      symbol: state.symbol,
-      market: state.market,
-      interval: state.interval,
-      side: m.side,
-      entry: m.entry,
-      sl: m.sl,
-      tp: m.tp,
-      notional: m.notional,
-      riskUsdt: m.slLossNet,
-      rr: m.rr,
-      pyrRatio: state.pyrRatio,
-      note: note.trim(),
-      status: 'open',
-    };
-
-    try {
-      const res = await fetch('/api/journal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      showToast('📌 交易计划已保存到 VPS 日志（多设备同步）');
-    } catch (err) {
-      showToast(`保存失败: ${err.message}`, true);
-    }
-  }
-
-  async function openJournalModal() {
-    el.journalModalBackdrop.classList.remove('hidden');
-    el.journalListContainer.innerHTML = '<div class="symbol-list-empty">加载 VPS 交易日志...</div>';
-    try {
-      const items = await fetchJournalItems();
-      renderJournalItems(items);
-    } catch (err) {
-      el.journalListContainer.innerHTML = `<div class="symbol-list-empty">加载失败: ${err.message}</div>`;
-    }
-  }
-
-  function renderJournalItems(items) {
-    const closed = items.filter((it) => it.status && it.status !== 'open');
-    const wins = closed.filter((it) => it.status === 'tp');
-    const netR = closed.reduce((acc, it) => acc + (Number(it.realizedR) || 0), 0);
-    const netU = closed.reduce((acc, it) => acc + (Number(it.realizedUsdt) || 0), 0);
-
-    el.jStatClosed.textContent = `${closed.length} / ${items.length} 笔`;
-    el.jStatWinRate.textContent = closed.length ? `${((wins.length / closed.length) * 100).toFixed(1)}%` : '--';
-    el.jStatNetR.textContent = `${netR >= 0 ? '+' : ''}${netR.toFixed(2)}R`;
-    el.jStatNetR.style.color = netR >= 0 ? '#0ecb81' : '#f6465d';
-    el.jStatNetU.textContent = `${fmtUsdt(netU, true)} U`;
-    el.jStatNetU.style.color = netU >= 0 ? '#0ecb81' : '#f6465d';
-
-    if (!items.length) {
-      el.journalListContainer.innerHTML =
-        '<div class="symbol-list-empty">暂无记录，可在右侧面板点击「📌 记录计划」保存交易计划</div>';
-      return;
-    }
-
-    const statusLabels = { open: '进行中', tp: '✅ 止盈', sl: '❌ 止损', be: '🛡️ 保本' };
-    const frag = document.createDocumentFragment();
-    items.forEach((it) => {
-      const dt = new Date(it.createdAt || Date.now());
-      const tStr = `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-      const card = document.createElement('div');
-      card.className = 'j-item';
-      const pnlBadge =
-        it.status !== 'open' && it.realizedUsdt !== null && it.realizedUsdt !== undefined
-          ? `<span style="font-family:var(--font-mono);color:${it.realizedUsdt >= 0 ? '#0ecb81' : '#f6465d'}">${fmtUsdt(it.realizedUsdt, true)} U (${it.realizedR >= 0 ? '+' : ''}${Number(it.realizedR).toFixed(2)}R)</span>`
-          : '';
-
-      card.innerHTML = `
-        <div class="j-item-top">
-          <div class="j-item-meta">
-            <span class="j-side-tag ${it.side}">${it.side === 'long' ? 'Long' : 'Short'}</span>
-            <span>${it.symbol} · ${it.interval}</span>
-            <span style="color:#64748b;font-weight:400;font-size:11px">${tStr}</span>
-          </div>
-          <div style="display:flex;align-items:center;gap:8px">
-            ${pnlBadge}
-            <span class="j-status-pill ${it.status || 'open'}">${statusLabels[it.status] || '进行中'}</span>
-          </div>
-        </div>
-        <div class="j-prices">
-          <span>Entry: <b>${fmtPrice(it.entry)}</b></span>
-          <span style="color:#0ecb81">TP: <b>${fmtPrice(it.tp)}</b></span>
-          <span style="color:#f6465d">SL: <b>${fmtPrice(it.sl)}</b></span>
-          <span>仓位: <b>${fmtUsdtCompact(it.notional)}U</b></span>
-          <span>1R: <b>${fmtUsdt(it.riskUsdt)}U</b></span>
-          <span>R/R: <b>${Number(it.rr || 0).toFixed(2)}</b></span>
-        </div>
-        ${it.note ? `<div class="j-note">📝 ${it.note.replace(/</g, '&lt;')}</div>` : ''}
-        <div class="j-actions">
-          <button class="j-btn win" data-act="tp">✅ 标记止盈</button>
-          <button class="j-btn loss" data-act="sl">❌ 标记止损</button>
-          <button class="j-btn be" data-act="be">🛡️ 标记保本</button>
-          <button class="j-btn" data-act="replay">↗ 回显到图表</button>
-          <button class="j-btn" data-act="del" style="margin-left:auto">删除</button>
-        </div>
-      `;
-
-      const patchOutcome = async (status, rVal, uVal) => {
-        await fetch(`/api/journal/${encodeURIComponent(it.id)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status, realizedR: rVal, realizedUsdt: uVal }),
-        });
-        openJournalModal();
-      };
-
-      card.querySelector('[data-act="tp"]').addEventListener('click', () => {
-        const rVal = Number(it.rr) || 2;
-        patchOutcome('tp', rVal, Number((rVal * (Number(it.riskUsdt) || 0)).toFixed(2)));
-      });
-      card.querySelector('[data-act="sl"]').addEventListener('click', () => {
-        patchOutcome('sl', -1, Number((-(Number(it.riskUsdt) || 0)).toFixed(2)));
-      });
-      card.querySelector('[data-act="be"]').addEventListener('click', () => {
-        patchOutcome('be', 0, 0);
-      });
-      card.querySelector('[data-act="replay"]').addEventListener('click', () => {
-        el.journalModalBackdrop.classList.add('hidden');
-        const applyReplay = () => {
-          const lastIdx = Math.max(0, state.candles.length - 1);
-          state.tool = {
-            side: it.side,
-            entry: it.entry,
-            tp: it.tp,
-            sl: it.sl,
-            startIdx: lastIdx + 8,
-            endIdx: lastIdx + 50,
-          };
-          fitView(true);
-          updatePanelUI();
-          render();
-          showToast(`已回显计划：${it.symbol} ${it.side === 'long' ? 'Long' : 'Short'}`);
-        };
-        if (it.symbol !== state.symbol || it.interval !== state.interval) {
-          state.symbol = it.symbol;
-          state.interval = it.interval;
-          syncInputsFromState();
-          loadMarket().then(applyReplay);
-        } else {
-          applyReplay();
-        }
-      });
-      card.querySelector('[data-act="del"]').addEventListener('click', async () => {
-        await fetch(`/api/journal/${encodeURIComponent(it.id)}`, { method: 'DELETE' });
-        openJournalModal();
-      });
-
-      frag.appendChild(card);
-    });
-    el.journalListContainer.innerHTML = '';
-    el.journalListContainer.appendChild(frag);
-  }
-
   function toggleMagnet() {
     state.magnet = !state.magnet;
-    if (el.magnetBtn) el.magnetBtn.classList.toggle('active', state.magnet);
     el.railMagnetBtn.classList.toggle('active', state.magnet);
     persistPrefs();
     showToast(state.magnet ? '🧲 磁铁吸附已开启（自动贴合K线高低点）' : '磁铁吸附已关闭');
@@ -8585,19 +8345,6 @@
   }
 
   // ---------------- FastBull-Style Layout Controls (Panel Dock, Resize, Tabs, Popover, Clock) ----------------
-  function updateIndicatorCountBadge() {
-    if (!el.indicatorCountBadge) return;
-    let count = 0;
-    if (state.showEma[21]) count++;
-    if (state.showEma[55]) count++;
-    if (state.showEma[200]) count++;
-    if (state.showMacroSignals) count++;
-    if (state.showTd9) count++;
-    if (state.showPdh) count++;
-    if (state.showBoll) count++;
-    el.indicatorCountBadge.textContent = String(count);
-  }
-
   const WIDE_DUAL_MIN_W = 1450;
   let lastWideDualMode = window.innerWidth >= WIDE_DUAL_MIN_W;
   let savedDockBeforeHideAll = { wlDockOpen: true, drawerTab: null };
@@ -8797,10 +8544,6 @@
 
   function syncSimRailVisibility() {
     syncRightLayout(false, { skipSimFetch: true, skipWatchlistRender: true });
-  }
-
-  function applyRailTabState(save = true) {
-    syncRightLayout(save);
   }
 
   function updateLiveClock() {
@@ -9065,12 +8808,6 @@
       syncRightLayout(true);
     });
   }
-  if (el.riskDrawerCloseBtn) {
-    el.riskDrawerCloseBtn.addEventListener('click', () => {
-      state.drawerTab = null;
-      syncRightLayout(true);
-    });
-  }
 
   // OpenMarket-style Collapsed Sim Peek Bar & Sim Drawer Collapse Chevron
   if (el.simDockPeekBar) {
@@ -9095,38 +8832,6 @@
     el.wlFullscreenBtn.addEventListener('click', () => {
       state.wlFullscreen = !state.wlFullscreen;
       syncRightLayout(false);
-    });
-  }
-
-  // OpenMarket-style Vertical Split Drag Handle Between Top Watchlist & Bottom Simulator
-  if (el.wlSimSplitHandle && el.wlSimDock) {
-    let draggingSplit = false;
-    el.wlSimSplitHandle.addEventListener('mousedown', (e) => {
-      if (!state.simDrawerOpen || state.wlFullscreen) return;
-      draggingSplit = true;
-      el.wlSimSplitHandle.classList.add('dragging');
-      el.wlSimDock.classList.add('split-dragging');
-      document.body.style.cursor = 'row-resize';
-      e.preventDefault();
-    });
-    window.addEventListener('mousemove', (e) => {
-      if (!draggingSplit) return;
-      const rect = el.wlSimDock.getBoundingClientRect();
-      if (rect.height <= 0) return;
-      const rawPct = ((e.clientY - rect.top) / rect.height) * 100;
-      state.wlSplitPct = Math.round(Math.max(22, Math.min(68, rawPct)) * 10) / 10;
-      const sheetPct = Math.round((100 - state.wlSplitPct) * 10) / 10;
-      el.wlSimDock.style.setProperty('--wl-split-pct', `${state.wlSplitPct}%`);
-      el.wlSimDock.style.setProperty('--sim-sheet-pct', `${sheetPct}%`);
-      el.wlSimDock.style.setProperty('--sim-sheet-pad', `${Math.round((rect.height * sheetPct) / 100 + 16)}px`);
-    });
-    window.addEventListener('mouseup', () => {
-      if (!draggingSplit) return;
-      draggingSplit = false;
-      el.wlSimSplitHandle.classList.remove('dragging');
-      el.wlSimDock.classList.remove('split-dragging');
-      document.body.style.cursor = '';
-      persistPrefs(false);
     });
   }
 
@@ -9249,13 +8954,6 @@
     });
   }
 
-  document.querySelectorAll('.accordion-head').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const acc = btn.closest('.accordion');
-      if (acc) acc.classList.toggle('open');
-    });
-  });
-
   // Left-Edge Drag Resizer for Primary Right Column (or Risk Drawer when Watchlist is Closed)
   if (el.panelResizer && (el.wlSimDock || el.riskDock)) {
     let resizingPanel = false;
@@ -9331,7 +9029,6 @@
     const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
     if (e.key === 'Escape') {
       closeSymbolModal();
-      if (el.journalModalBackdrop) el.journalModalBackdrop.classList.add('hidden');
       el.alertsModalBackdrop.classList.add('hidden');
       closeParamPopovers();
       if (el.netStatusPopover && !el.netStatusPopover.classList.contains('hidden')) {
@@ -9395,22 +9092,11 @@
   ].forEach(([chk, period]) => {
     chk.addEventListener('change', () => {
       state.showEma[period] = chk.checked;
-      updateIndicatorCountBadge();
       persistPrefs();
       updateOhlcBar(state.hoverBarIdx >= 0 ? state.hoverBarIdx : state.candles.length - 1);
       render();
     });
   });
-
-  if (el.macroSigToggle) {
-    el.macroSigToggle.addEventListener('change', () => {
-      state.showMacroSignals = el.macroSigToggle.checked;
-      if (state.showMacroSignals) computeMacroSignals();
-      else state.macroSignals = [];
-      persistPrefs();
-      render();
-    });
-  }
 
   // OBV Toggle & Live Parameter Controls
   if (el.obvToggle) {
@@ -9506,14 +9192,12 @@
     state.showTd9 = el.td9Toggle.checked;
     if (state.showTd9) computeTD9();
     else state.td9Signals = [];
-    updateIndicatorCountBadge();
     persistPrefs();
     render();
   });
 
   el.pdhToggle.addEventListener('change', () => {
     state.showPdh = el.pdhToggle.checked;
-    updateIndicatorCountBadge();
     persistPrefs();
     if (state.showPdh && !state.pdh) loadMtfStatus();
     render();
@@ -9784,9 +9468,7 @@
     addPriceAlert(m.pyramid.s2.price, '+2R 加仓解锁');
   });
 
-  if (el.magnetBtn) el.magnetBtn.addEventListener('click', toggleMagnet);
   el.railMagnetBtn.addEventListener('click', toggleMagnet);
-  if (el.fitViewBtn) el.fitViewBtn.addEventListener('click', () => fitView(true));
   el.railFitBtn.addEventListener('click', () => fitView(true));
   if (el.clearToolBtn) {
     el.clearToolBtn.addEventListener('click', () => {
@@ -10651,28 +10333,6 @@
       return `${hh}:${mm}`;
     };
     return `${fmt(todayOpenTs + startSlot * slotMs)}–${fmt(todayOpenTs + (startSlot + spanSlots) * slotMs)}`;
-  }
-
-  function formatSimCutPill(r) {
-    if (r.horizon === 'month') {
-      return r.sessionType === 'us' ? `第${r.cutSlot}日` : `${r.cutSlot}日`;
-    }
-    if (r.horizon === 'week') {
-      if (r.sessionType === 'us') {
-        const names = ['', '周一', '周二', '周三', '周四', '周五'];
-        return names[Math.min(5, Math.max(1, r.cutSlot))] || `第${r.cutSlot}日`;
-      }
-      const wdNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-      const dt = new Date(r.todayOpenTs + r.cutSlot * r.slotMs + 8 * 3600_000);
-      return wdNames[dt.getUTCDay()];
-    }
-    if (r.horizon === '4h') {
-      const mins = r.cutSlot * 15;
-      const h = Math.floor(mins / 60);
-      const m = mins % 60;
-      return h > 0 ? (m ? `${h}h${m}m` : `${h}h`) : `${m}m`;
-    }
-    return `${r.cutSlot}h`;
   }
 
   function getHorizonMeta(horizon, isUs) {
