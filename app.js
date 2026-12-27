@@ -6012,13 +6012,18 @@
     return true;
   }
 
-  function formatWlPrice(price) {
+  function formatWlPrice(price, market = '') {
     const n = Number(price);
     if (!Number.isFinite(n) || n <= 0) return '--';
+    if (market === 'us') {
+      if (n >= 1000) return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (n >= 1) return n.toFixed(2);
+      return n.toFixed(4);
+    }
     if (n >= 1000) return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    if (n >= 100) return n.toFixed(2);
-    if (n >= 1) return n.toFixed(4);
-    if (n >= 0.01) return n.toFixed(5);
+    if (n >= 10) return n.toFixed(2);
+    if (n >= 1) return n.toFixed(3);
+    if (n >= 0.01) return n.toFixed(4);
     return n.toFixed(6);
   }
 
@@ -6266,7 +6271,7 @@
     if (!domRef) return;
 
     if (nextPrice > 0) {
-      domRef.priceEl.textContent = formatWlPrice(nextPrice);
+      domRef.priceEl.textContent = formatWlPrice(nextPrice, market);
       if (!tick.isSnapshot && prevPrice > 0 && nextPrice !== prevPrice) {
         const cls = nextPrice > prevPrice ? 'tick-up' : 'tick-down';
         domRef.priceEl.classList.remove('tick-up', 'tick-down');
@@ -6283,8 +6288,8 @@
       domRef.chgEl.className = `wl-chg-pill ${nextPct >= 0 ? 'up' : 'down'}`;
     }
 
-    if (domRef.hiEl && nextHigh > 0) domRef.hiEl.textContent = formatWlPrice(nextHigh);
-    if (domRef.loEl && nextLow > 0) domRef.loEl.textContent = formatWlPrice(nextLow);
+    if (domRef.hiEl && nextHigh > 0) domRef.hiEl.textContent = formatWlPrice(nextHigh, market);
+    if (domRef.loEl && nextLow > 0) domRef.loEl.textContent = formatWlPrice(nextLow, market);
     if (domRef.volEl && nextVol > 0) domRef.volEl.textContent = `$${fmtCompact(nextVol)}`;
     if (domRef.cnEl && nextCn) domRef.cnEl.textContent = nextCn;
 
@@ -6327,15 +6332,15 @@
     const volTip = quote?.quoteVolume ? ` · 24h额 $${fmtCompact(quote.quoteVolume)}` : '';
     row.title = `${item.symbol}${cnTip} (${getMarketDisplayLabel(item.market)})${volTip}`;
 
-    const priceStr = quote && quote.lastPrice ? formatWlPrice(quote.lastPrice) : '--';
+    const priceStr = quote && quote.lastPrice ? formatWlPrice(quote.lastPrice, item.market) : '--';
     const hasPct = quote && Number.isFinite(quote.priceChangePct) && quote.lastPrice > 0;
     const chgClass = hasPct ? (quote.priceChangePct >= 0 ? 'up' : 'down') : '';
     const chgStr = hasPct ? `${quote.priceChangePct >= 0 ? '+' : ''}${quote.priceChangePct.toFixed(2)}%` : '--';
 
     const isPush = isInPushList(item.market, item.symbol);
     const inPushView = state.watchlistFilter === 'push';
-    const hiStr = quote && quote.highPrice > 0 ? formatWlPrice(quote.highPrice) : '--';
-    const loStr = quote && quote.lowPrice > 0 ? formatWlPrice(quote.lowPrice) : '--';
+    const hiStr = quote && quote.highPrice > 0 ? formatWlPrice(quote.highPrice, item.market) : '--';
+    const loStr = quote && quote.lowPrice > 0 ? formatWlPrice(quote.lowPrice, item.market) : '--';
     const volStr = quote && quote.quoteVolume > 0 ? `$${fmtCompact(quote.quoteVolume)}` : '--';
     const cnText = getWatchlistDisplayCn(item.market, item.symbol, quote?.cnName || '');
     const sig = computeWatchlistSignal(item.market, item.symbol);
