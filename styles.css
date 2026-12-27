@@ -5556,7 +5556,7 @@ body[data-theme="light"] .chart-drawer-toggle {
 
 .wl-sim-dock.is-fullscreen .wl-col-head,
 .wl-sim-dock.is-fullscreen .wl-row {
-  grid-template-columns: minmax(116px, 132px) minmax(90px, 126px) minmax(88px, 0.95fr) minmax(74px, 0.82fr) minmax(74px, 0.82fr) minmax(78px, 0.82fr) minmax(84px, 0.92fr) minmax(84px, 0.92fr) minmax(122px, 1.1fr) minmax(86px, 0.92fr) minmax(84px, 0.88fr) 114px 24px;
+  grid-template-columns: minmax(116px, 134px) minmax(90px, 128px) minmax(88px, 0.95fr) minmax(74px, 0.82fr) minmax(74px, 0.82fr) minmax(78px, 0.82fr) minmax(84px, 0.92fr) minmax(84px, 0.92fr) minmax(122px, 1.12fr) minmax(86px, 0.92fr) minmax(84px, 0.88fr) 116px;
   gap: 8px;
   padding: 0 18px;
 }
@@ -5567,7 +5567,7 @@ body[data-theme="light"] .chart-drawer-toggle {
   }
   .wl-sim-dock.is-fullscreen .wl-col-head,
   .wl-sim-dock.is-fullscreen .wl-row {
-    grid-template-columns: minmax(112px, 126px) minmax(80px, 110px) minmax(84px, 0.95fr) minmax(72px, 0.82fr) minmax(72px, 0.82fr) minmax(74px, 0.82fr) minmax(118px, 1.05fr) minmax(82px, 0.88fr) minmax(80px, 0.85fr) 110px 24px;
+    grid-template-columns: minmax(112px, 128px) minmax(80px, 112px) minmax(84px, 0.95fr) minmax(72px, 0.82fr) minmax(72px, 0.82fr) minmax(74px, 0.82fr) minmax(118px, 1.05fr) minmax(82px, 0.88fr) minmax(80px, 0.85fr) 112px;
   }
 }
 
@@ -5742,14 +5742,10 @@ body[data-theme="light"] .wl-mtf-pill.down {
   display: inline;
 }
 
-.wl-sim-dock.is-fullscreen .wl-del-btn {
-  position: static;
-  opacity: 0.45;
-  margin-left: auto;
-}
-
-.wl-sim-dock.is-fullscreen .wl-row:hover .wl-del-btn {
-  opacity: 1;
+.wl-ctx-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 172px;
 }
 
 .wl-fs-risk-badge {

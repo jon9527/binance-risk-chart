@@ -965,7 +965,6 @@
             <button type="button" class="wl-sort-btn wl-fs-col right" id="wlSortVolBtn" title="点击切换 24h 成交额排序">24h成交额 ⇅</button>
             <span class="wl-fs-col right">风控状态</span>
             <span class="wl-fs-col right">最近 7 天</span>
-            <span class="wl-fs-col right"></span>
           </div>
 
           <div class="wl-list" id="wlList"></div>
@@ -1408,6 +1407,20 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- Watchlist Row Right-Click Context Menu -->
+  <div class="tool-ctx-menu wl-ctx-menu hidden" id="wlCtxMenu" role="menu">
+    <div class="tool-ctx-title" id="wlCtxTitle">BTC · 永续</div>
+    <button type="button" class="tool-ctx-item" id="wlCtxPushBtn">
+      <span class="ctx-ico" id="wlCtxPushIco">🔔</span>
+      <span class="ctx-label" id="wlCtxPushLabel">开启 TG 信号推送</span>
+    </button>
+    <div class="tool-ctx-sep"></div>
+    <button type="button" class="tool-ctx-item danger" id="wlCtxDelBtn">
+      <span class="ctx-ico">🗑</span>
+      <span class="ctx-label" id="wlCtxDelLabel">从自选移除</span>
+    </button>
   </div>
 
   <script src="./binance.js"></script>

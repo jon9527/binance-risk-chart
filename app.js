@@ -1140,6 +1140,13 @@
     wlSort30dBtn: document.getElementById('wlSort30dBtn'),
     wlSortVolBtn: document.getElementById('wlSortVolBtn'),
     wlList: document.getElementById('wlList'),
+    wlCtxMenu: document.getElementById('wlCtxMenu'),
+    wlCtxTitle: document.getElementById('wlCtxTitle'),
+    wlCtxPushBtn: document.getElementById('wlCtxPushBtn'),
+    wlCtxPushIco: document.getElementById('wlCtxPushIco'),
+    wlCtxPushLabel: document.getElementById('wlCtxPushLabel'),
+    wlCtxDelBtn: document.getElementById('wlCtxDelBtn'),
+    wlCtxDelLabel: document.getElementById('wlCtxDelLabel'),
     railSimDot: document.getElementById('railSimDot'),
     simPanel: document.getElementById('simPanel'),
     simTotalDaysBadge: document.getElementById('simTotalDaysBadge'),
@@ -6338,7 +6345,6 @@
     const chgStr = hasPct ? `${quote.priceChangePct >= 0 ? '+' : ''}${quote.priceChangePct.toFixed(2)}%` : '--';
 
     const isPush = isInPushList(item.market, item.symbol);
-    const inPushView = state.watchlistFilter === 'push';
     const hiStr = quote && quote.highPrice > 0 ? formatWlPrice(quote.highPrice, item.market) : '--';
     const loStr = quote && quote.lowPrice > 0 ? formatWlPrice(quote.lowPrice, item.market) : '--';
     const volStr = quote && quote.quoteVolume > 0 ? `$${fmtCompact(quote.quoteVolume)}` : '--';
@@ -6373,7 +6379,6 @@
       <span class="wl-fs-col wl-vol">${volStr}</span>
       <span class="wl-fs-col wl-risk-col">${formatWlRiskFsHtml(sig)}</span>
       <span class="wl-fs-col wl-spark-cell">${renderWlSparkSvg(ov ? ov.spark : null, ov ? ov.pct7d : null, key)}</span>
-      <button type="button" class="wl-del-btn" data-wl-del="${key}" title="${inPushView ? '移出推送列表' : '从自选移除'}">×</button>
     `;
 
     const priceEl = row.querySelector('.wl-price');
@@ -6401,21 +6406,17 @@
         togglePushListItem(item.market, item.symbol);
         return;
       }
-      const delBtn = e.target.closest('.wl-del-btn');
-      if (delBtn) {
-        e.stopPropagation();
-        if (state.watchlistFilter === 'push') {
-          removeFromPushList(item.market, item.symbol);
-        } else {
-          removeFromWatchlist(item.market, item.symbol);
-        }
-        return;
-      }
+      closeWlCtxMenu();
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
       }
       switchMarketAndSymbol(item.market, item.symbol, quote ? quote.tickSize : null);
+    });
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openWlCtxMenu(item, e.clientX, e.clientY);
     });
 
     if (state.watchlistSort === 'none') {
@@ -6527,7 +6528,61 @@
       el.wlSort30dBtn.classList.toggle('active', active30d);
       el.wlSort30dBtn.textContent = s === '30d_desc' ? '30天涨跌 ↓' : s === '30d_asc' ? '30天涨跌 ↑' : '30天涨跌 ⇅';
     }
-    if (el.wlSortVolBtn) {
+    let wlCtxTarget = null;
+
+  function closeWlCtxMenu() {
+    wlCtxTarget = null;
+    if (el.wlCtxMenu) el.wlCtxMenu.classList.add('hidden');
+  }
+
+  function openWlCtxMenu(item, clientX, clientY) {
+    if (!el.wlCtxMenu || !item) return;
+    closeToolCtxMenu();
+    wlCtxTarget = { market: item.market, symbol: item.symbol };
+    const baseText = item.market === 'us'
+      ? item.symbol
+      : (item.symbol.endsWith('USDT') ? item.symbol.slice(0, -4) : item.symbol);
+    const isPush = isInPushList(item.market, item.symbol);
+    const inPushView = state.watchlistFilter === 'push';
+    if (el.wlCtxTitle) el.wlCtxTitle.textContent = `${baseText} · ${getMarketDisplayLabel(item.market)}`;
+    if (el.wlCtxPushIco) el.wlCtxPushIco.textContent = isPush ? '🔕' : '🔔';
+    if (el.wlCtxPushLabel) el.wlCtxPushLabel.textContent = isPush ? '关闭 TG 信号推送' : '开启 TG 信号推送';
+    if (el.wlCtxDelLabel) el.wlCtxDelLabel.textContent = inPushView ? '移出推送列表' : '从自选移除';
+
+    el.wlCtxMenu.classList.remove('hidden');
+    const mw = el.wlCtxMenu.offsetWidth || 180;
+    const mh = el.wlCtxMenu.offsetHeight || 110;
+    const left = Math.max(8, Math.min(window.innerWidth - mw - 8, clientX));
+    const top = Math.max(8, Math.min(window.innerHeight - mh - 8, clientY));
+    el.wlCtxMenu.style.left = `${left}px`;
+    el.wlCtxMenu.style.top = `${top}px`;
+  }
+
+  if (el.wlCtxPushBtn) {
+    el.wlCtxPushBtn.addEventListener('click', () => {
+      if (wlCtxTarget) togglePushListItem(wlCtxTarget.market, wlCtxTarget.symbol);
+      closeWlCtxMenu();
+    });
+  }
+  if (el.wlCtxDelBtn) {
+    el.wlCtxDelBtn.addEventListener('click', () => {
+      if (wlCtxTarget) {
+        if (state.watchlistFilter === 'push') removeFromPushList(wlCtxTarget.market, wlCtxTarget.symbol);
+        else removeFromWatchlist(wlCtxTarget.market, wlCtxTarget.symbol);
+      }
+      closeWlCtxMenu();
+    });
+  }
+  if (el.wlList) {
+    el.wlList.addEventListener('scroll', closeWlCtxMenu, { passive: true });
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (wlCtxTarget && el.wlCtxMenu && !el.wlCtxMenu.contains(e.target)) {
+      closeWlCtxMenu();
+    }
+  });
+
+  if (el.wlSortVolBtn) {
       const s = state.watchlistSort;
       const activeVol = s === 'vol_desc' || s === 'vol_asc';
       el.wlSortVolBtn.classList.toggle('active', activeVol);
@@ -9095,6 +9150,60 @@
       renderWatchlistPanel();
     });
   }
+  let wlCtxTarget = null;
+
+  function closeWlCtxMenu() {
+    wlCtxTarget = null;
+    if (el.wlCtxMenu) el.wlCtxMenu.classList.add('hidden');
+  }
+
+  function openWlCtxMenu(item, clientX, clientY) {
+    if (!el.wlCtxMenu || !item) return;
+    closeToolCtxMenu();
+    wlCtxTarget = { market: item.market, symbol: item.symbol };
+    const baseText = item.market === 'us'
+      ? item.symbol
+      : (item.symbol.endsWith('USDT') ? item.symbol.slice(0, -4) : item.symbol);
+    const isPush = isInPushList(item.market, item.symbol);
+    const inPushView = state.watchlistFilter === 'push';
+    if (el.wlCtxTitle) el.wlCtxTitle.textContent = `${baseText} · ${getMarketDisplayLabel(item.market)}`;
+    if (el.wlCtxPushIco) el.wlCtxPushIco.textContent = isPush ? '🔕' : '🔔';
+    if (el.wlCtxPushLabel) el.wlCtxPushLabel.textContent = isPush ? '关闭 TG 信号推送' : '开启 TG 信号推送';
+    if (el.wlCtxDelLabel) el.wlCtxDelLabel.textContent = inPushView ? '移出推送列表' : '从自选移除';
+
+    el.wlCtxMenu.classList.remove('hidden');
+    const mw = el.wlCtxMenu.offsetWidth || 180;
+    const mh = el.wlCtxMenu.offsetHeight || 110;
+    const left = Math.max(8, Math.min(window.innerWidth - mw - 8, clientX));
+    const top = Math.max(8, Math.min(window.innerHeight - mh - 8, clientY));
+    el.wlCtxMenu.style.left = `${left}px`;
+    el.wlCtxMenu.style.top = `${top}px`;
+  }
+
+  if (el.wlCtxPushBtn) {
+    el.wlCtxPushBtn.addEventListener('click', () => {
+      if (wlCtxTarget) togglePushListItem(wlCtxTarget.market, wlCtxTarget.symbol);
+      closeWlCtxMenu();
+    });
+  }
+  if (el.wlCtxDelBtn) {
+    el.wlCtxDelBtn.addEventListener('click', () => {
+      if (wlCtxTarget) {
+        if (state.watchlistFilter === 'push') removeFromPushList(wlCtxTarget.market, wlCtxTarget.symbol);
+        else removeFromWatchlist(wlCtxTarget.market, wlCtxTarget.symbol);
+      }
+      closeWlCtxMenu();
+    });
+  }
+  if (el.wlList) {
+    el.wlList.addEventListener('scroll', closeWlCtxMenu, { passive: true });
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (wlCtxTarget && el.wlCtxMenu && !el.wlCtxMenu.contains(e.target)) {
+      closeWlCtxMenu();
+    }
+  });
+
   if (el.wlSortVolBtn) {
     el.wlSortVolBtn.addEventListener('click', () => {
       state.watchlistSort = state.watchlistSort === 'vol_desc' ? 'vol_asc' : state.watchlistSort === 'vol_asc' ? 'none' : 'vol_desc';
@@ -9263,12 +9372,17 @@
       if (el.journalModalBackdrop) el.journalModalBackdrop.classList.add('hidden');
       el.alertsModalBackdrop.classList.add('hidden');
       closeParamPopovers();
+      if (wlCtxTarget) {
+        closeWlCtxMenu();
+        return;
+      }
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
         return;
       }
       closeToolCtxMenu();
+      closeWlCtxMenu();
       closeCandleDetailCard();
       state.pendingDraw = null;
       state.measureBox = null;
@@ -9727,91 +9841,131 @@
   if (el.toolCtxMenu) el.toolCtxMenu.addEventListener('click', (e) => e.stopPropagation());
   if (el.ctxSnapEntryBtn) {
     el.ctxSnapEntryBtn.addEventListener('click', () => {
+      if (wlCtxTarget) {
+        closeWlCtxMenu();
+        return;
+      }
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
         return;
       }
       closeToolCtxMenu();
+      closeWlCtxMenu();
       snapEntryToLivePrice();
     });
   }
   if (el.ctxFlipBtn) {
     el.ctxFlipBtn.addEventListener('click', () => {
+      if (wlCtxTarget) {
+        closeWlCtxMenu();
+        return;
+      }
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
         return;
       }
       closeToolCtxMenu();
+      closeWlCtxMenu();
       flipPositionToolSide();
     });
   }
   if (el.toolCtxMenu) {
     el.toolCtxMenu.querySelectorAll('.ctx-vis-item').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (state.wlFullscreen) {
+        if (wlCtxTarget) {
+        closeWlCtxMenu();
+        return;
+      }
+      if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
         return;
       }
       closeToolCtxMenu();
+      closeWlCtxMenu();
         setToolVisibilityMode(btn.dataset.vis || 'all');
       });
     });
   }
   if (el.ctxOpenPosBtn) {
     el.ctxOpenPosBtn.addEventListener('click', () => {
+      if (wlCtxTarget) {
+        closeWlCtxMenu();
+        return;
+      }
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
         return;
       }
       closeToolCtxMenu();
+      closeWlCtxMenu();
       toggleToolOpenPos();
     });
   }
   if (el.ctxLockBtn) {
     el.ctxLockBtn.addEventListener('click', () => {
+      if (wlCtxTarget) {
+        closeWlCtxMenu();
+        return;
+      }
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
         return;
       }
       closeToolCtxMenu();
+      closeWlCtxMenu();
       toggleToolLock();
     });
   }
   if (el.ctxLayerBtn) {
     el.ctxLayerBtn.addEventListener('click', () => {
+      if (wlCtxTarget) {
+        closeWlCtxMenu();
+        return;
+      }
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
         return;
       }
       closeToolCtxMenu();
+      closeWlCtxMenu();
       toggleToolLayer();
     });
   }
   if (el.ctxHideBtn) {
     el.ctxHideBtn.addEventListener('click', () => {
+      if (wlCtxTarget) {
+        closeWlCtxMenu();
+        return;
+      }
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
         return;
       }
       closeToolCtxMenu();
+      closeWlCtxMenu();
       toggleToolHidden();
     });
   }
   if (el.ctxDeleteBtn) {
     el.ctxDeleteBtn.addEventListener('click', () => {
+      if (wlCtxTarget) {
+        closeWlCtxMenu();
+        return;
+      }
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
         return;
       }
       closeToolCtxMenu();
+      closeWlCtxMenu();
       state.tool = null;
       state.toolHidden = false;
       saveCurrentSymbolProfile(true);
