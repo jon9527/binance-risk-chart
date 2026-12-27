@@ -1136,7 +1136,10 @@
     wlFilterGroup: document.getElementById('wlFilterGroup'),
     wlPushTabCnt: document.getElementById('wlPushTabCnt'),
     wlSortChgBtn: document.getElementById('wlSortChgBtn'),
+    wlSortVolBtn: document.getElementById('wlSortVolBtn'),
     wlList: document.getElementById('wlList'),
+    simPrevSymBtn: document.getElementById('simPrevSymBtn'),
+    simNextSymBtn: document.getElementById('simNextSymBtn'),
     railSimDot: document.getElementById('railSimDot'),
     simPanel: document.getElementById('simPanel'),
     simTotalDaysBadge: document.getElementById('simTotalDaysBadge'),
@@ -6288,8 +6291,19 @@
   }
 
   function sortWatchlistSlice(arr) {
-    if (state.watchlistSort === 'none') return arr;
-    const dir = state.watchlistSort === 'desc' ? -1 : 1;
+    const s = state.watchlistSort;
+    if (s === 'none') return arr;
+    if (s === 'vol_desc' || s === 'vol_asc') {
+      const dir = s === 'vol_desc' ? -1 : 1;
+      return arr.slice().sort((a, b) => {
+        const qa = wlQuoteMap.get(`${a.market}:${a.symbol}`);
+        const qb = wlQuoteMap.get(`${b.market}:${b.symbol}`);
+        const va = qa && Number.isFinite(qa.quoteVolume) && qa.quoteVolume > 0 ? qa.quoteVolume : -1;
+        const vb = qb && Number.isFinite(qb.quoteVolume) && qb.quoteVolume > 0 ? qb.quoteVolume : -1;
+        return (va - vb) * dir;
+      });
+    }
+    const dir = s === 'desc' ? -1 : 1;
     return arr.slice().sort((a, b) => {
       const qa = wlQuoteMap.get(`${a.market}:${a.symbol}`);
       const qb = wlQuoteMap.get(`${b.market}:${b.symbol}`);
@@ -6297,6 +6311,26 @@
       const pb = qb && Number.isFinite(qb.priceChangePct) ? qb.priceChangePct : -999999;
       return (pa - pb) * dir;
     });
+  }
+
+  function stepWatchlistSymbol(delta) {
+    const list = state.watchlist && state.watchlist.length ? state.watchlist : [];
+    if (list.length < 2) return;
+    let idx = list.findIndex((x) => x.market === state.market && x.symbol === state.symbol);
+    if (idx < 0) idx = delta > 0 ? -1 : 0;
+    const nextIdx = (idx + delta + list.length) % list.length;
+    const target = list[nextIdx];
+    if (!target) return;
+    const quote = wlQuoteMap.get(`${target.market}:${target.symbol}`);
+    switchMarketAndSymbol(target.market, target.symbol, quote ? quote.tickSize : null);
+    // Warm up the next item in the same direction for instant repeat clicks
+    const ahead = list[(nextIdx + delta + list.length) % list.length];
+    if (ahead && isSimSupportedInterval(state.interval)) {
+      feed.prefetchChart(ahead.market, ahead.symbol, state.interval, state.usPrePost);
+      if (state.simDrawerOpen) {
+        prefetchDailySim(ahead.market, ahead.symbol, getSimHorizonForInterval(state.interval));
+      }
+    }
   }
 
   function renderWatchlistPanel() {
@@ -6311,8 +6345,15 @@
     }
     if (el.wlSortChgBtn) {
       const s = state.watchlistSort;
-      el.wlSortChgBtn.classList.toggle('active', s !== 'none');
+      const activeChg = s === 'desc' || s === 'asc';
+      el.wlSortChgBtn.classList.toggle('active', activeChg);
       el.wlSortChgBtn.textContent = s === 'desc' ? '24h涨跌 ↓' : s === 'asc' ? '24h涨跌 ↑' : '24h涨跌 ⇅';
+    }
+    if (el.wlSortVolBtn) {
+      const s = state.watchlistSort;
+      const activeVol = s === 'vol_desc' || s === 'vol_asc';
+      el.wlSortVolBtn.classList.toggle('active', activeVol);
+      el.wlSortVolBtn.textContent = s === 'vol_desc' ? '24h成交额 ↓' : s === 'vol_asc' ? '24h成交额 ↑' : '24h成交额 ⇅';
     }
 
     // Clear existing flash timers & DOM cache before rebuild
@@ -8859,9 +8900,21 @@
 
   if (el.wlSortChgBtn) {
     el.wlSortChgBtn.addEventListener('click', () => {
-      state.watchlistSort = state.watchlistSort === 'none' ? 'desc' : state.watchlistSort === 'desc' ? 'asc' : 'none';
+      state.watchlistSort = state.watchlistSort === 'desc' ? 'asc' : state.watchlistSort === 'asc' ? 'none' : 'desc';
       renderWatchlistPanel();
     });
+  }
+  if (el.wlSortVolBtn) {
+    el.wlSortVolBtn.addEventListener('click', () => {
+      state.watchlistSort = state.watchlistSort === 'vol_desc' ? 'vol_asc' : state.watchlistSort === 'vol_asc' ? 'none' : 'vol_desc';
+      renderWatchlistPanel();
+    });
+  }
+  if (el.simPrevSymBtn) {
+    el.simPrevSymBtn.addEventListener('click', () => stepWatchlistSymbol(-1));
+  }
+  if (el.simNextSymBtn) {
+    el.simNextSymBtn.addEventListener('click', () => stepWatchlistSymbol(1));
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -9036,6 +9089,9 @@
       state.measureBox = null;
       setDrawMode('pointer');
       render();
+    } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !isTyping) {
+      e.preventDefault();
+      stepWatchlistSymbol(e.key === 'ArrowUp' ? -1 : 1);
     } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !isTyping && state.inspectedBarIdx >= 0 && state.candles.length) {
       e.preventDefault();
       const step = e.key === 'ArrowLeft' ? -1 : 1;

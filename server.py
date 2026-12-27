@@ -2852,15 +2852,57 @@ def _check_sim_digest_once(cfg):
             _tg_runtime['lastError'] = f'概率速报: {e}'
 
 
+def _prune_disk_cache_and_state():
+    """Keep VPS disk & tg_state bounded: delete >14d stale cache files & >30d seen entries."""
+    now = time.time()
+    cache_cutoff = now - 14 * 86400
+    try:
+        if os.path.isdir(CACHE_DIR):
+            for name in os.listdir(CACHE_DIR):
+                if not name.endswith('.json'):
+                    continue
+                fp = os.path.join(CACHE_DIR, name)
+                try:
+                    if os.path.isfile(fp) and os.path.getmtime(fp) < cache_cutoff:
+                        os.unlink(fp)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    try:
+        seen = load_tg_seen()
+        if isinstance(seen, dict) and seen:
+            cutoff_ms = int((now - 30 * 86400) * 1000)
+            pruned = {k: v for k, v in seen.items() if isinstance(v, (int, float)) and v >= cutoff_ms}
+            if len(pruned) != len(seen):
+                save_tg_seen(pruned)
+    except Exception:
+        pass
+
+    try:
+        with _cache_lock:
+            stale_keys = [k for k, v in _mem_cache.items() if isinstance(v, tuple) and len(v) >= 1 and (now - v[0]) > 3600]
+            for k in stale_keys:
+                _mem_cache.pop(k, None)
+    except Exception:
+        pass
+
+
 def _telegram_monitor_loop():
     last_fast_ema = 0.0
     last_slow_ema = 0.0
     last_digest_chk = 0.0
+    last_prune_ts = 0.0
     while True:
         try:
+            now_loop = time.time()
+            if now_loop - last_prune_ts >= 6 * 3600.0:
+                last_prune_ts = now_loop
+                _prune_disk_cache_and_state()
             cfg = load_tg_config()
             if cfg.get('enabled') and cfg.get('botToken') and cfg.get('chatId'):
-                now = time.time()
+                now = now_loop
                 _tg_runtime['lastCheckTs'] = int(now * 1000)
                 need_price_alerts = bool(cfg.get('priceAlerts'))
                 need_plan_alerts = bool(cfg.get('planAlerts', True))

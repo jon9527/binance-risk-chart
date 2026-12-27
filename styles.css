@@ -5433,6 +5433,40 @@ body[data-theme="light"] .chart-drawer-toggle {
   background: transparent;
 }
 
+.sim-nav-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--bg-surface-2);
+}
+
+.sim-nav-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.sim-nav-btn + .sim-nav-btn {
+  border-left: 1px solid var(--border);
+}
+
+.sim-nav-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
 .sim-collapse-btn {
   width: 22px;
   height: 22px;
