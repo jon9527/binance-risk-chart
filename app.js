@@ -609,10 +609,9 @@
       }
       if (prof && prof.tool) {
         state.tool = hydrateTool(prof.tool);
-      } else if (prof && prof.hasCustomTool && prof.tool === null) {
-        state.tool = null;
       } else {
-        createPositionTool('long', false);
+        state.tool = null;
+        state.toolHidden = false;
       }
       updateProfileBadge();
       updatePanelUI();
@@ -6887,8 +6886,8 @@
       `;
 
       row.addEventListener('pointerenter', () => {
-      feed.prefetchChart(item.market, item.symbol, state.interval, state.usPrePost);
-    });
+        feed.prefetchChart(mkt, s.symbol, state.interval, state.usPrePost);
+      });
     row.addEventListener('click', (e) => {
         const favBtn = e.target.closest('.fav-wl-btn');
         if (favBtn) {
