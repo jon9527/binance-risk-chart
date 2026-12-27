@@ -2275,17 +2275,17 @@ def _get_monitored_watchlist():
 def _fetch_bars_for_ema(market, symbol, tf):
     if market == 'us':
         if tf == '1d':
-            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=2y'
+            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=5y'
             data = fetch_json(url, timeout=10)
             res = data['chart']['result'][0]
             return parse_yahoo_chart_result(res, normalize_day=True)
         if tf == '15m':
-            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=15m&range=30d'
+            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=15m&range=60d'
             data = fetch_json(url, timeout=10)
             res = data['chart']['result'][0]
             return parse_yahoo_chart_result(res, normalize_day=False)
-        # 1h or 4h US bars
-        rng = '120d' if tf == '4h' else '60d'
+        # 1h or 4h US bars — long warmup so EMA200 fully converges to match chart
+        rng = '730d' if tf == '4h' else '180d'
         url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=60m&range={rng}'
         data = fetch_json(url, timeout=10)
         res = data['chart']['result'][0]
@@ -2295,12 +2295,12 @@ def _fetch_bars_for_ema(market, symbol, tf):
         return bars
 
     if market == 'futures':
-        url = f'https://fapi.binance.com/fapi/v1/klines?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(tf)}&limit=260'
+        url = f'https://fapi.binance.com/fapi/v1/klines?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(tf)}&limit=1000'
         raw = fetch_json([url], timeout=8)
     else:
         urls = [
-            f'https://api.binance.com/api/v3/klines?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(tf)}&limit=260',
-            f'https://data-api.binance.vision/api/v3/klines?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(tf)}&limit=260',
+            f'https://api.binance.com/api/v3/klines?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(tf)}&limit=1000',
+            f'https://data-api.binance.vision/api/v3/klines?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(tf)}&limit=1000',
         ]
         raw = fetch_json(urls, timeout=8)
     return parse_binance_klines(raw) if isinstance(raw, list) else []
@@ -2969,7 +2969,7 @@ def build_mtf_status(market, symbol):
         )
 
         def fetch_one(tf):
-            q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval={tf}&limit=240'
+            q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval={tf}&limit=1000'
             try:
                 raw = fetch_json([b + q for b in bases], timeout=7)
                 if isinstance(raw, list):
