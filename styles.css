@@ -2156,8 +2156,9 @@ body[data-theme="light"] .rail-candle-btn[data-style="mono"] .cs-dn-body {
 }
 
 .sim-verdict {
-  padding: 11px 12px;
-  min-height: 82px;
+  padding: 10px 12px;
+  height: 84px;
+  min-height: 84px;
   border-radius: 8px;
   background: var(--bg-surface-2);
   border: 1px solid var(--border);
@@ -2165,6 +2166,7 @@ body[data-theme="light"] .rail-candle-btn[data-style="mono"] .cs-dn-body {
   flex-direction: column;
   justify-content: center;
   gap: 5px;
+  flex-shrink: 0;
 }
 
 .sim-verdict.bull {
@@ -2187,6 +2189,9 @@ body[data-theme="light"] .rail-candle-btn[data-style="mono"] .cs-dn-body {
   font-weight: 700;
   color: var(--text-primary);
   line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sim-verdict-sub {
@@ -2357,6 +2362,9 @@ body[data-theme="light"] .sim-outcome-card.side-b.active .sim-oc-pct { color: #e
   font-size: 10px;
   color: var(--text-muted);
   line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sim-time-right {
@@ -2461,22 +2469,27 @@ body[data-theme="light"] .sim-t-pct.up { color: #059669; }
 body[data-theme="light"] .sim-t-pct.down { color: #e11d48; }
 
 .sim-timing-block {
-  min-height: 92px;
+  height: 102px;
+  min-height: 102px;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .sim-timing-row {
   display: flex;
   flex-direction: column;
+  justify-content: center;
+  height: 36px;
   gap: 2px;
   font-size: 11.5px;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 .sim-tm-tag {
   font-weight: 700;
   flex-shrink: 0;
   font-size: 11px;
+  line-height: 1.3;
 }
 
 .sim-tm-tag.up { color: #22c55e; }
@@ -2487,6 +2500,9 @@ body[data-theme="light"] .sim-tm-tag.down { color: #e11d48; }
 .sim-tm-text {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sim-opts-row {
@@ -5456,7 +5472,8 @@ body[data-theme="light"] .chart-drawer-toggle {
 }
 
 .wl-sim-dock.sim-split-open .sim-timing-block {
-  min-height: 112px;
+  height: 102px;
+  min-height: 102px;
 }
 
 /* Watchlist Header Fullscreen Maximize/Restore Button (FastBull Style) */

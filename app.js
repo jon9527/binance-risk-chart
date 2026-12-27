@@ -10756,10 +10756,10 @@
     if (el.simHiTimingTag) el.simHiTimingTag.textContent = m.hiTimingTag;
     if (el.simLoTimingTag) el.simLoTimingTag.textContent = m.loTimingTag;
     if (el.simHiTimingText) {
-      el.simHiTimingText.textContent = `${r.pctHighAfterNow}% 在此刻之后才出高点 · 高峰 ${r.hiPeakStr}${m.tzNote}`;
+      el.simHiTimingText.textContent = `${r.pctHighAfterNow}% 在此刻之后才出高点 · 高峰 ${r.hiPeakStr}`;
     }
     if (el.simLoTimingText) {
-      el.simLoTimingText.textContent = `${r.pctLowAfterNow}% 在此刻之后才出低点 · 高峰 ${r.loPeakStr}${m.tzNote}`;
+      el.simLoTimingText.textContent = `${r.pctLowAfterNow}% 在此刻之后才出低点 · 高峰 ${r.loPeakStr}`;
     }
   }
 
