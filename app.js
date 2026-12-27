@@ -943,6 +943,14 @@
     fitViewBtn: document.getElementById('fitViewBtn'),
     clearToolBtn: document.getElementById('clearToolBtn'),
     connectionStatus: document.getElementById('connectionStatus'),
+    netLatencyText: document.getElementById('netLatencyText'),
+    netStatusPopover: document.getElementById('netStatusPopover'),
+    netPopTitle: document.getElementById('netPopTitle'),
+    netPopSub: document.getElementById('netPopSub'),
+    netPopMs: document.getElementById('netPopMs'),
+    netPopBars: document.getElementById('netPopBars'),
+    netPopFeed: document.getElementById('netPopFeed'),
+    netReconnectBtn: document.getElementById('netReconnectBtn'),
     historyLoader: document.getElementById('historyLoader'),
     chartToast: document.getElementById('chartToast'),
     candleDetailCard: document.getElementById('candleDetailCard'),
@@ -1130,7 +1138,6 @@
     rightToolRail: document.getElementById('rightToolRail'),
     watchlistPanel: document.getElementById('watchlistPanel'),
     wlCountBadge: document.getElementById('wlCountBadge'),
-    wlLiveBadge: document.getElementById('wlLiveBadge'),
     wlAddBtn: document.getElementById('wlAddBtn'),
     wlFilterGroup: document.getElementById('wlFilterGroup'),
     wlPushTabCnt: document.getElementById('wlPushTabCnt'),
@@ -5955,12 +5962,8 @@
     flushProfilesToVps('__watchlist__');
   }
 
-  function setWatchlistLiveBadge(status, label) {
-    if (!el.wlLiveBadge) return;
-    const isLive = status === 'ws' || status === 'live';
-    el.wlLiveBadge.classList.toggle('live', isLive);
-    const txt = el.wlLiveBadge.querySelector('.wl-live-txt');
-    if (txt) txt.textContent = label || (isLive ? '实时' : '连接中');
+  function setWatchlistLiveBadge() {
+    // Unified into single bottom-right network latency indicator
   }
 
   function stopWatchlistLiveStream() {
@@ -9279,6 +9282,11 @@
       if (el.journalModalBackdrop) el.journalModalBackdrop.classList.add('hidden');
       el.alertsModalBackdrop.classList.add('hidden');
       closeParamPopovers();
+      if (el.netStatusPopover && !el.netStatusPopover.classList.contains('hidden')) {
+        el.netStatusPopover.classList.add('hidden');
+        if (el.connectionStatus) el.connectionStatus.classList.remove('open');
+        return;
+      }
       if (state.wlFullscreen) {
         state.wlFullscreen = false;
         syncRightLayout(false);
@@ -9857,7 +9865,39 @@
     render();
   });
 
-  el.connectionStatus.addEventListener('click', () => loadMarket());
+  if (el.connectionStatus) {
+    el.connectionStatus.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!el.netStatusPopover) return;
+      const willOpen = el.netStatusPopover.classList.contains('hidden');
+      el.netStatusPopover.classList.toggle('hidden', !willOpen);
+      el.connectionStatus.classList.toggle('open', willOpen);
+      if (willOpen) {
+        renderNetLatencyPopover();
+        probeNetworkLatency();
+      }
+    });
+  }
+  if (el.netReconnectBtn) {
+    el.netReconnectBtn.addEventListener('click', () => {
+      loadMarket();
+      probeNetworkLatency();
+      if (el.netStatusPopover) el.netStatusPopover.classList.add('hidden');
+      if (el.connectionStatus) el.connectionStatus.classList.remove('open');
+      showToast('正在重新连接行情...');
+    });
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (
+      el.netStatusPopover &&
+      !el.netStatusPopover.classList.contains('hidden') &&
+      !el.netStatusPopover.contains(e.target) &&
+      (!el.connectionStatus || !el.connectionStatus.contains(e.target))
+    ) {
+      el.netStatusPopover.classList.add('hidden');
+      if (el.connectionStatus) el.connectionStatus.classList.remove('open');
+    }
+  });
 
   // Numeric Inputs
   function onNumericInput(inputEl, key, cb) {
@@ -10081,10 +10121,103 @@
     render();
   });
 
-  // ---------------- Market Loading ----------------
+  // ---------------- Market Loading & Unified Network Latency ----------------
+  let netFeedStatus = 'live';
+  let netFeedLabel = 'WS 实时连接';
+  const netLatencySamples = []; // last 10: { ms: number|null, ok: boolean }
+
+  function renderNetLatencyUI() {
+    const latest = netLatencySamples.length ? netLatencySamples[netLatencySamples.length - 1] : null;
+    const ms = latest && latest.ok ? latest.ms : null;
+    let mode = 'live';
+    if (latest && !latest.ok) mode = 'offline';
+    else if (netFeedStatus === 'demo') mode = 'demo';
+    else if (ms !== null && ms >= 350) mode = 'slow';
+
+    if (el.connectionStatus) {
+      const isOpen = el.netStatusPopover && !el.netStatusPopover.classList.contains('hidden');
+      el.connectionStatus.className = `status-pill ${mode}${isOpen ? ' open' : ''}`;
+    }
+    if (el.netLatencyText) {
+      if (mode === 'offline') el.netLatencyText.textContent = '断开';
+      else if (ms !== null) el.netLatencyText.textContent = `${ms}ms`;
+      else el.netLatencyText.textContent = '--ms';
+    }
+    if (el.netStatusPopover && !el.netStatusPopover.classList.contains('hidden')) {
+      renderNetLatencyPopover(mode, ms);
+    }
+  }
+
+  function renderNetLatencyPopover(modeArg, msArg) {
+    if (!el.netStatusPopover) return;
+    const latest = netLatencySamples.length ? netLatencySamples[netLatencySamples.length - 1] : null;
+    const ms = msArg !== undefined ? msArg : (latest && latest.ok ? latest.ms : null);
+    let mode = modeArg;
+    if (!mode) {
+      if (latest && !latest.ok) mode = 'offline';
+      else if (netFeedStatus === 'demo') mode = 'demo';
+      else if (ms !== null && ms >= 350) mode = 'slow';
+      else mode = 'live';
+    }
+    el.netStatusPopover.classList.remove('live', 'slow', 'demo', 'offline');
+    el.netStatusPopover.classList.add(mode);
+
+    if (el.netPopTitle) {
+      el.netPopTitle.textContent = mode === 'offline' ? '连接中断' : mode === 'slow' ? '网络较慢' : '已连接';
+    }
+    if (el.netPopSub) {
+      el.netPopSub.textContent =
+        mode === 'offline'
+          ? '无法连接服务器，请检查网络或点击重连。'
+          : mode === 'slow'
+            ? '当前延迟偏高，行情同步可能略有延迟。'
+            : '行情和价格准时到达。';
+    }
+    if (el.netPopMs) {
+      el.netPopMs.textContent = ms !== null ? `${ms} ms` : '-- ms';
+    }
+    if (el.netPopFeed) {
+      el.netPopFeed.textContent = netFeedLabel || 'WS 实时连接';
+    }
+    if (el.netPopBars) {
+      const slots = 10;
+      const pad = Math.max(0, slots - netLatencySamples.length);
+      let htmlStr = '';
+      for (let i = 0; i < pad; i++) {
+        htmlStr += '<span class="net-bar-cell"></span>';
+      }
+      netLatencySamples.forEach((s, idx) => {
+        const isLast = idx === netLatencySamples.length - 1;
+        const cls = !s.ok ? 'err' : s.ms >= 350 ? 'slow' : 'ok';
+        const tip = s.ok ? `${s.ms} ms` : '超时/失败';
+        htmlStr += `<span class="net-bar-cell ${cls}${isLast ? ' latest' : ''}" title="${tip}"></span>`;
+      });
+      el.netPopBars.innerHTML = htmlStr;
+    }
+  }
+
+  let netProbeInflight = false;
+  async function probeNetworkLatency() {
+    if (netProbeInflight || document.hidden) return;
+    netProbeInflight = true;
+    const t0 = performance.now();
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      const ms = Math.max(1, Math.round(performance.now() - t0));
+      netLatencySamples.push({ ms, ok: res.ok });
+    } catch (_) {
+      netLatencySamples.push({ ms: null, ok: false });
+    } finally {
+      if (netLatencySamples.length > 10) netLatencySamples.shift();
+      netProbeInflight = false;
+      renderNetLatencyUI();
+    }
+  }
+
   function setConnectionStatus(status, label) {
-    el.connectionStatus.className = `status-pill ${status}`;
-    el.connectionStatus.querySelector('.status-text').textContent = label;
+    netFeedStatus = status || 'live';
+    if (label) netFeedLabel = label;
+    renderNetLatencyUI();
   }
 
   let mtfDelayTimer = null;
@@ -11651,6 +11784,8 @@
   applySymbolProfileSettings(state.market, state.symbol);
   syncInputsFromState();
   loadMarket();
+  probeNetworkLatency();
+  setInterval(probeNetworkLatency, 8000);
   document.body.classList.remove('app-booting');
   requestAnimationFrame(() => document.body.classList.add('app-ready'));
   pullProfilesFromVps();

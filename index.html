@@ -919,10 +919,6 @@
             <div class="wl-title-wrap">
               <span class="wl-title">自选列表</span>
               <span class="wl-count-badge" id="wlCountBadge">0</span>
-              <span class="wl-live-pill" id="wlLiveBadge" title="所有币安永续/现货均通过 WebSocket 实时推送，美股每4秒批量刷新">
-                <span class="wl-live-dot"></span>
-                <span class="wl-live-txt">实时</span>
-              </span>
             </div>
             <div class="wl-head-actions">
               <button type="button" class="wl-add-btn" id="wlAddBtn" title="搜索并添加交易对到自选">＋</button>
@@ -1155,12 +1151,41 @@
       </div>
       <div class="footer-right">
         <span class="footer-clock" id="liveClock">--:--:-- UTC+8</span>
-        <div class="status-pill" id="connectionStatus" title="点击重新连接币安行情">
-          <span class="status-dot"></span>
-          <span class="status-text">连接中...</span>
-        </div>
+        <button type="button" class="status-pill" id="connectionStatus" title="查看网络延迟与连接状态">
+          <svg class="net-wifi-svg" viewBox="0 0 18 14" width="14" height="11" fill="none" aria-hidden="true">
+            <path class="wifi-arc-3" d="M1.5 4.4C5.6 0.9 12.4 0.9 16.5 4.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <path class="wifi-arc-2" d="M4.3 7.4C6.9 5.1 11.1 5.1 13.7 7.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <path class="wifi-arc-1" d="M7.1 10.3C8.2 9.4 9.8 9.4 10.9 10.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <circle class="wifi-dot" cx="9" cy="12.5" r="1.2" fill="currentColor"/>
+          </svg>
+          <span class="status-text" id="netLatencyText">--ms</span>
+        </button>
       </div>
     </footer>
+
+    <!-- OpenMarket-Style Compact Network Latency Popover (Anchored Bottom-Right) -->
+    <div class="net-popover hidden" id="netStatusPopover" role="dialog" aria-label="网络连接状态">
+      <div class="net-pop-head">
+        <svg class="net-wifi-svg" viewBox="0 0 18 14" width="15" height="12" fill="none" aria-hidden="true">
+          <path class="wifi-arc-3" d="M1.5 4.4C5.6 0.9 12.4 0.9 16.5 4.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          <path class="wifi-arc-2" d="M4.3 7.4C6.9 5.1 11.1 5.1 13.7 7.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          <path class="wifi-arc-1" d="M7.1 10.3C8.2 9.4 9.8 9.4 10.9 10.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          <circle class="wifi-dot" cx="9" cy="12.5" r="1.2" fill="currentColor"/>
+        </svg>
+        <strong id="netPopTitle">已连接</strong>
+      </div>
+      <div class="net-pop-sub" id="netPopSub">行情和价格准时到达。</div>
+      <div class="net-pop-row">
+        <span>延迟</span>
+        <strong id="netPopMs">-- ms</strong>
+      </div>
+      <div class="net-pop-bars" id="netPopBars"></div>
+      <div class="net-pop-cap">最近 10 次检测</div>
+      <div class="net-pop-foot">
+        <span class="net-pop-feed" id="netPopFeed">WS 实时连接</span>
+        <button type="button" class="net-reconn-btn" id="netReconnectBtn">重新连接</button>
+      </div>
+    </div>
   </div>
 
   <!-- Searchable All-Binance Symbol Picker Modal -->
