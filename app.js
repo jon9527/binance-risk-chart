@@ -383,6 +383,7 @@
       tp: tool.tp,
       sl: tool.sl,
       locked: Boolean(tool.locked),
+      hidden: Boolean(tool.hidden),
       isOpen: Boolean(tool.isOpen),
       visMode: tool.visMode || 'all',
       visAnchorMs: tool.visAnchorMs || null,
@@ -417,6 +418,7 @@
       tp: savedTool.tp,
       sl: savedTool.sl,
       locked: Boolean(savedTool.locked),
+      hidden: Boolean(savedTool.hidden),
       isOpen: Boolean(savedTool.isOpen),
       visMode: savedTool.visMode || 'all',
       visAnchorMs: Number.isFinite(Number(savedTool.visAnchorMs)) ? Number(savedTool.visAnchorMs) : null,
@@ -610,6 +612,7 @@
       }
       if (prof && prof.tool) {
         state.tool = hydrateTool(prof.tool);
+        state.toolHidden = Boolean(state.tool && state.tool.hidden);
       } else {
         state.tool = null;
         state.toolHidden = false;
@@ -2362,6 +2365,7 @@
       tp,
       sl,
       locked: false,
+      hidden: false,
       visMode: 'all',
       visAnchorMs: null,
       visAnchorLabel: null,
@@ -8270,6 +8274,7 @@
       state.tool.visAnchorMs = window.BinanceIntervalMs(state.interval);
       state.tool.visAnchorLabel = state.interval;
     }
+    state.tool.hidden = false;
     state.toolHidden = false;
     saveCurrentSymbolProfile(true);
     updateToolControlStates();
@@ -8348,9 +8353,10 @@
       showToast('当前还没有放置风控框');
       return;
     }
-    if (state.toolHidden) {
+    if (state.toolHidden || state.tool.hidden) {
+      state.tool.hidden = false;
       state.toolHidden = false;
-      persistPrefs(false);
+      saveCurrentSymbolProfile(true);
       updateToolControlStates();
       render();
       showToast('👁 已恢复显示风控框');
@@ -8360,14 +8366,17 @@
       state.tool.visMode = 'all';
       state.tool.visAnchorMs = null;
       state.tool.visAnchorLabel = null;
+      state.tool.hidden = false;
+      state.toolHidden = false;
       saveCurrentSymbolProfile(true);
       updateToolControlStates();
       render();
       showToast('👁 已恢复为「所有周期」显示风控框');
       return;
     }
+    state.tool.hidden = true;
     state.toolHidden = true;
-    persistPrefs(false);
+    saveCurrentSymbolProfile(true);
     updateToolControlStates();
     render();
     showToast('👁 已临时隐藏风控框（配置保留，点眼睛或按 H 随时恢复）');
@@ -10789,7 +10798,9 @@
     if (el.simOpenRef) el.simOpenRef.textContent = `现价 ${fmtPrice(anchorPrice)}`;
 
     const lowSample = r.activeCount < (r.horizon === 'week' ? 16 : 20);
-    const closePctStr = `${r.closeMed >= 0 ? '+' : ''}${(r.closeMed * 100).toFixed(2)}%`;
+    const closeMedPrice = Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + (r.closeMed || 0)));
+    const remClosePct = anchorPrice > 0 ? ((closeMedPrice - anchorPrice) / anchorPrice) * 100 : 0;
+    const remCloseStr = `${remClosePct >= 0 ? '+' : ''}${remClosePct.toFixed(2)}%`;
     let vClass = 'neutral';
     let vMain = '';
     if (r.activeFilter === 'a') {
@@ -10815,8 +10826,8 @@
       ? `低点难破 ${r.keptLowAllPct}%`
       : (r.brokeLowAllPct >= 58 ? `低点易破 ${r.brokeLowAllPct}%` : `守低 ${r.keptLowAllPct}%`);
     const vSub = lowSample
-      ? `⚠️ 样本偏少 (${r.activeCount}${unitNoun})，仅供参考 · 中位收 ${closePctStr}`
-      : `匹配 ${r.activeCount}${unitNoun} · ${hiPhrase} · ${loPhrase} · 中位收 ${closePctStr}`;
+      ? `⚠️ 样本偏少 (${r.activeCount}${unitNoun}) · 现价→收盘 ${remCloseStr}`
+      : `匹配 ${r.activeCount}${unitNoun} · ${hiPhrase} · ${loPhrase} · 现价→收盘 ${remCloseStr}`;
 
     if (el.simVerdictBox) el.simVerdictBox.className = `sim-verdict ${vClass}`;
     if (el.simVerdictMain) el.simVerdictMain.textContent = vMain;
@@ -11124,7 +11135,7 @@
     const closeIdx = indices[r.slotsPerDay];
     const spanBars = Math.max(8, closeIdx - openIdx);
     const leftPad = Math.max(4, spanBars * 0.22);
-    const labelReservePx = Math.min(152, Math.max(132, plotW * 0.22));
+    const labelReservePx = Math.min(182, Math.max(162, plotW * 0.25));
     const availW = Math.max(180, plotW - labelReservePx);
     state.barSpacing = Math.max(2.6, Math.min(28, availW / (spanBars + leftPad)));
     const rightPad = Math.max(4, labelReservePx / state.barSpacing);
@@ -11253,6 +11264,18 @@
       ctx.stroke();
     }
 
+    // Endpoint node right on the close dashed line marking projected median close
+    const endCloseY = yAtRet(r.p50[r.slotsPerDay]);
+    if (xClose >= 0 && xClose <= plotW && Number.isFinite(endCloseY)) {
+      ctx.beginPath();
+      ctx.arc(xClose, endCloseY, 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = sp.median;
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = isLight ? '#ffffff' : '#0b1017';
+      ctx.stroke();
+    }
+
     const lineList = focusDown
       ? [
           { ret: r.targets.lo80, strong: false },
@@ -11349,21 +11372,70 @@
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
       const tx = xClose + 6;
+      const anchorPrice = Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + (r.tClose || 0)));
+      const closeRet = Number.isFinite(r.p50[r.slotsPerDay]) ? r.p50[r.slotsPerDay] : (r.closeMed || 0);
+      const closePrice = Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + closeRet));
+      const remPct = anchorPrice > 0 ? ((closePrice - anchorPrice) / anchorPrice) * 100 : 0;
+      const remStr = `${remPct >= 0 ? '+' : ''}${remPct.toFixed(2)}%`;
 
+      const rightLabels = [];
       lineList.forEach((item) => {
         const y = yAtRet(item.ret);
         if (y < 68 || y > plotH - 28) return;
         const pVal = Math.max(MIN_LOG_PRICE, r.todayOpen * (1 + item.ret));
-        const txt = `${item.label} ${fmtPrice(pVal)}`;
-        const tw = ctx.measureText(txt).width;
+        rightLabels.push({
+          y,
+          txt: `${item.label} ${fmtPrice(pVal)}`,
+          strong: item.strong,
+          isClose: false,
+        });
+      });
+
+      const yCloseEnd = yAtRet(closeRet);
+      if (Number.isFinite(yCloseEnd) && yCloseEnd >= 68 && yCloseEnd <= plotH - 28) {
+        rightLabels.push({
+          y: yCloseEnd,
+          txt: `预期收 ${fmtPrice(closePrice)} ${remStr}`,
+          strong: true,
+          isClose: true,
+        });
+      }
+
+      // Vertical de-overlap so the projected-close pill never collides with 80%/50%/20% labels
+      rightLabels.sort((a, b) => a.y - b.y);
+      const minGap = 18;
+      for (let i = 1; i < rightLabels.length; i++) {
+        if (rightLabels[i].y - rightLabels[i - 1].y < minGap) {
+          rightLabels[i].y = rightLabels[i - 1].y + minGap;
+        }
+      }
+      for (let i = rightLabels.length - 1; i >= 0; i--) {
+        const maxY = plotH - 28 - (rightLabels.length - 1 - i) * minGap;
+        if (rightLabels[i].y > maxY) rightLabels[i].y = maxY;
+      }
+
+      rightLabels.forEach((item) => {
+        const y = item.y;
+        if (y < 66 || y > plotH - 24) return;
+        const tw = ctx.measureText(item.txt).width;
         const bx = tx - 3;
-        ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.84)' : 'rgba(15, 23, 36, 0.78)';
+        ctx.fillStyle = item.isClose
+          ? (isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(15, 23, 36, 0.90)')
+          : (isLight ? 'rgba(255, 255, 255, 0.84)' : 'rgba(15, 23, 36, 0.78)');
         drawRoundRect(ctx, bx, y - 8, tw + 9, 16, 4);
         ctx.fill();
-        ctx.fillStyle = item.strong
-          ? (isLight ? '#0f172a' : '#f1f5f9')
-          : (isLight ? '#475569' : '#cbd5e1');
-        ctx.fillText(txt, tx + 2, y + 0.5);
+        if (item.isClose) {
+          ctx.strokeStyle = sp.median;
+          ctx.lineWidth = 1;
+          drawRoundRect(ctx, bx, y - 8, tw + 9, 16, 4);
+          ctx.stroke();
+        }
+        ctx.fillStyle = item.isClose
+          ? sp.median
+          : item.strong
+            ? (isLight ? '#0f172a' : '#f1f5f9')
+            : (isLight ? '#475569' : '#cbd5e1');
+        ctx.fillText(item.txt, tx + 2, y + 0.5);
       });
     }
 
