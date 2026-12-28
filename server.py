@@ -2920,7 +2920,7 @@ def _scan_ema_cross_once(cfg, target_tfs=None):
                 _tg_runtime['lastError'] = ''
             except Exception as e:
                 _tg_runtime['lastError'] = f'{sym} {tf}: {e}'
-            time.sleep(0.18)
+            time.sleep(0.08)
 
     if seen_changed:
         save_tg_seen(seen)
@@ -3175,12 +3175,56 @@ def _prune_disk_cache_and_state():
         pass
 
 
+_TG_CLOSE_OFFSET_SEC = 3.0
+_TG_TF_SEC = {
+    '15m': 900,
+    '1h': 3600,
+    '4h': 14400,
+    '1d': 86400,
+}
+
+
+def _compute_close_aligned_tfs(now_ts, last_close_slots, enabled_tfs):
+    """Return EMA timeframes that just passed (candle_close + 3s) and update slot cursors."""
+    due = []
+    for tf in enabled_tfs:
+        sec = _TG_TF_SEC.get(tf)
+        if not sec:
+            continue
+        slot = int((now_ts - _TG_CLOSE_OFFSET_SEC) // sec)
+        prev = last_close_slots.get(tf)
+        if prev is None:
+            last_close_slots[tf] = slot
+        elif slot > prev:
+            last_close_slots[tf] = slot
+            due.append(tf)
+    return due
+
+
+def _seconds_until_next_close_trigger(now_ts, enabled_tfs, max_wait=10.0):
+    """Wake up right at (next candle close + 3s) so confirmed EMA crosses push within ~3-5s."""
+    wait = float(max_wait)
+    for tf in enabled_tfs:
+        sec = _TG_TF_SEC.get(tf)
+        if not sec:
+            continue
+        # Next trigger timestamp strictly after now_ts: k * sec + offset
+        slot = int((now_ts - _TG_CLOSE_OFFSET_SEC) // sec)
+        next_ts = (slot + 1) * sec + _TG_CLOSE_OFFSET_SEC
+        delta = next_ts - now_ts
+        if 0.0 < delta < wait:
+            wait = delta
+    return max(0.25, wait)
+
+
 def _telegram_monitor_loop():
     last_fast_ema = 0.0
     last_slow_ema = 0.0
+    last_close_slots = {}
     last_digest_chk = 0.0
     last_prune_ts = 0.0
     while True:
+        sleep_sec = 10.0
         try:
             now_loop = time.time()
             if now_loop - last_prune_ts >= 6 * 3600.0:
@@ -3205,6 +3249,15 @@ def _telegram_monitor_loop():
                         if need_plan_alerts:
                             _check_open_plan_alerts_once(cfg, pm)
                 if cfg.get('emaCross'):
+                    enabled_tfs = [tf for tf in (cfg.get('emaTimeframes') or list(VALID_EMA_TFS)) if tf in _TG_TF_SEC]
+                    due_tfs = _compute_close_aligned_tfs(now, last_close_slots, enabled_tfs)
+                    if due_tfs:
+                        _tg_runtime['lastEmaScanTs'] = int(now * 1000)
+                        _scan_ema_cross_once(cfg, target_tfs=tuple(due_tfs))
+                        if '15m' in due_tfs:
+                            last_fast_ema = now
+                        if any(tf in due_tfs for tf in ('1h', '4h', '1d')):
+                            last_slow_ema = now
                     if now - last_fast_ema >= 30.0:
                         last_fast_ema = now
                         _tg_runtime['lastEmaScanTs'] = int(now * 1000)
@@ -3213,12 +3266,13 @@ def _telegram_monitor_loop():
                         last_slow_ema = now
                         _tg_runtime['lastEmaScanTs'] = int(now * 1000)
                         _scan_ema_cross_once(cfg, target_tfs=('1h', '4h', '1d'))
+                    sleep_sec = _seconds_until_next_close_trigger(time.time(), enabled_tfs, max_wait=10.0)
                 if cfg.get('simDigest') and (now - last_digest_chk >= 45.0):
                     last_digest_chk = now
                     _check_sim_digest_once(cfg)
         except Exception as e:
             _tg_runtime['lastError'] = str(e)
-        _tg_wakeup.wait(timeout=10.0)
+        _tg_wakeup.wait(timeout=sleep_sec)
         _tg_wakeup.clear()
 
 
