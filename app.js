@@ -983,6 +983,8 @@
     ctxOpenPosBtn: document.getElementById('ctxOpenPosBtn'),
     ctxOpenPosLabel: document.getElementById('ctxOpenPosLabel'),
     ctxSnapEntryBtn: document.getElementById('ctxSnapEntryBtn'),
+    ctxSnapSlBtn: document.getElementById('ctxSnapSlBtn'),
+    ctxSnapSlLabel: document.getElementById('ctxSnapSlLabel'),
     ctxFlipBtn: document.getElementById('ctxFlipBtn'),
     ctxFlipLabel: document.getElementById('ctxFlipLabel'),
     ctxLockBtn: document.getElementById('ctxLockBtn'),
@@ -8048,6 +8050,10 @@
         ico.style.color = '';
       }
     }
+    if (el.ctxSnapSlLabel) {
+      const riskPct = Math.max(0.1, Number(state.riskLimitPct) || 5);
+      el.ctxSnapSlLabel.textContent = `止损对齐风险上限 (${riskPct}%)`;
+    }
     if (el.ctxFlipLabel) {
       el.ctxFlipLabel.textContent = state.tool.side === 'long' ? '反转为空单 (Long → Short)' : '反转为多单 (Short → Long)';
     }
@@ -9526,6 +9532,12 @@
       snapEntryToLivePrice();
     });
   }
+  if (el.ctxSnapSlBtn) {
+    el.ctxSnapSlBtn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      snapSlToRiskLimit();
+    });
+  }
   if (el.ctxFlipBtn) {
     el.ctxFlipBtn.addEventListener('click', () => {
       closeToolCtxMenu();
@@ -9874,9 +9886,12 @@
   onPriceBoxChange(el.entryPriceInput, 'entry');
   onPriceBoxChange(el.slPriceInput, 'sl');
 
-  el.snapToRiskBtn.addEventListener('click', () => {
+  function snapSlToRiskLimit() {
     const m = computeMetrics();
-    if (!state.tool || !m || m.riskLimitPrice === null) return;
+    if (!state.tool || !m || m.riskLimitPrice === null) {
+      showToast('当前模式无可用风险上限价');
+      return;
+    }
     if (!isToolVisibleInCurrentInterval()) {
       showToast('👁 风控框已隐藏，请先恢复显示后再对齐止损');
       return;
@@ -9890,7 +9905,9 @@
     showToast(`止损已精确对齐至 ${m.riskLimitPct}% 风险上限价 (${fmtPrice(m.riskLimitPrice)})`);
     updatePanelUI();
     render();
-  });
+  }
+
+  el.snapToRiskBtn.addEventListener('click', snapSlToRiskLimit);
 
   // ---------------- Market Loading & Unified Network Latency ----------------
   let netFeedStatus = 'live';
