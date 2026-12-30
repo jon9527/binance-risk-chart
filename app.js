@@ -6733,7 +6733,11 @@
     } catch (err) {
       if (state.catalogLoadingMarket === mkt) state.catalogLoadingMarket = null;
       if (!hasInstantSnap) {
-        el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">拉取失败 (${err.message})，请检查网络或重试</div>`;
+        const emptyDiv = document.createElement('div');
+        emptyDiv.className = 'symbol-list-empty';
+        emptyDiv.textContent = `拉取失败 (${err?.message || '网络异常'})，请检查网络或重试`;
+        el.symbolListContainer.innerHTML = '';
+        el.symbolListContainer.appendChild(emptyDiv);
       }
     }
   }

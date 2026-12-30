@@ -600,6 +600,29 @@ def fetch_us_quote(symbol, prepost=False):
 _us_catalog_refreshing = False
 _crypto_catalog_refreshing = {'futures': False, 'spot': False}
 _crypto_exchange_info_cache = {}
+_catalog_bytes_cache = {}
+
+
+def _encode_catalog_bytes(items):
+    raw = json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    gz = gzip.compress(raw, compresslevel=3) if len(raw) > 1024 else None
+    return raw, gz
+
+
+def _store_catalog_bytes(cache_key, items):
+    raw, gz = _encode_catalog_bytes(items)
+    with _cache_lock:
+        _catalog_bytes_cache[cache_key] = (id(items), raw, gz)
+    return raw, gz
+
+
+def _get_catalog_bytes(cache_key, items):
+    obj_id = id(items)
+    with _cache_lock:
+        cached = _catalog_bytes_cache.get(cache_key)
+        if cached and cached[0] == obj_id:
+            return cached[1], cached[2]
+    return _store_catalog_bytes(cache_key, items)
 
 
 def _fetch_crypto_exchange_meta(market, force=False):
@@ -707,8 +730,10 @@ def _refresh_crypto_catalog_sync(market):
             })
         items.sort(key=lambda x: x['quoteVolume'], reverse=True)
         if items:
+            raw_b, gz_b = _encode_catalog_bytes(items)
             with _cache_lock:
                 _mem_cache[cache_key] = (time.time(), items)
+                _catalog_bytes_cache[cache_key] = (id(items), raw_b, gz_b)
             save_disk_cache(cache_key, items)
         return items
     finally:
@@ -799,149 +824,6 @@ def _refresh_us_catalog_sync():
         return result
     finally:
         _us_catalog_refreshing = False
-_crypto_catalog_refreshing = {'futures': False, 'spot': False}
-_crypto_exchange_info_cache = {}
-
-
-def _fetch_crypto_exchange_meta(market, force=False):
-    """Fetch & compact active USDT trading pairs metadata (cached 10m in RAM)."""
-    now = time.time()
-    cached = _crypto_exchange_info_cache.get(market)
-    if not force and cached and (now - cached[0]) < 600 and cached[1]:
-        return cached[1]
-    prefix = '/api/binance/futures/' if market == 'futures' else '/api/binance/spot/'
-    info_path = 'fapi/v1/exchangeInfo' if market == 'futures' else 'api/v3/exchangeInfo'
-    bases = ALLOWED_PREFIXES[prefix]
-    info_res = fetch_json([b + info_path for b in bases], timeout=12)
-    meta_list = []
-    for s in (info_res.get('symbols') or []):
-        if s.get('status') != 'TRADING' or s.get('quoteAsset') != 'USDT':
-            continue
-        ct = s.get('contractType') or ('PERPETUAL' if market == 'futures' else 'SPOT')
-        if market == 'futures' and ct not in ('PERPETUAL', 'TRADIFI_PERPETUAL'):
-            continue
-        sym = s.get('symbol') or ''
-        if not sym:
-            continue
-        tick_size = None
-        for f in (s.get('filters') or []):
-            if f.get('filterType') == 'PRICE_FILTER' and f.get('tickSize'):
-                try:
-                    tick_size = float(f['tickSize'])
-                except Exception:
-                    tick_size = None
-                break
-        meta_list.append({
-            'symbol': sym,
-            'baseAsset': s.get('baseAsset') or sym.replace('USDT', ''),
-            'quoteAsset': 'USDT',
-            'contractType': ct,
-            'isTradFi': (ct == 'TRADIFI_PERPETUAL' or sym in ('XAUTUSDT', 'PAXGUSDT')),
-            'tickSize': tick_size,
-        })
-    if meta_list:
-        _crypto_exchange_info_cache[market] = (now, meta_list)
-    return meta_list
-
-
-def _refresh_crypto_catalog_sync(market):
-    mkt = 'spot' if market == 'spot' else 'futures'
-    cache_key = f'crypto_catalog_{mkt}_v1'
-    try:
-        prefix = '/api/binance/futures/' if mkt == 'futures' else '/api/binance/spot/'
-        ticker_path = 'fapi/v1/ticker/24hr' if mkt == 'futures' else 'api/v3/ticker/24hr'
-        bases = ALLOWED_PREFIXES[prefix]
-
-        meta_box = {}
-        ticker_box = {}
-
-        def load_meta():
-            try:
-                meta_box['v'] = _fetch_crypto_exchange_meta(mkt, force=False)
-            except Exception as e:
-                meta_box['err'] = e
-
-        def load_tickers():
-            try:
-                ticker_box['v'] = fetch_json([b + ticker_path for b in bases], timeout=12)
-            except Exception as e:
-                ticker_box['err'] = e
-
-        t1 = threading.Thread(target=load_meta)
-        t2 = threading.Thread(target=load_tickers)
-        t1.start()
-        t2.start()
-        t1.join(timeout=14)
-        t2.join(timeout=14)
-
-        meta_list = meta_box.get('v') or []
-        tickers = ticker_box.get('v') or []
-        if not meta_list or not isinstance(tickers, list):
-            raise RuntimeError(str(meta_box.get('err') or ticker_box.get('err') or 'empty catalog response'))
-
-        ticker_map = {t.get('symbol'): t for t in tickers if isinstance(t, dict) and t.get('symbol')}
-        items = []
-        for m in meta_list:
-            t = ticker_map.get(m['symbol'])
-            if not t:
-                continue
-            try:
-                last_p = float(t.get('lastPrice') or 0)
-                chg = float(t.get('priceChangePercent') or 0)
-                qvol = float(t.get('quoteVolume') or 0)
-                hi = float(t.get('highPrice') or 0)
-                lo = float(t.get('lowPrice') or 0)
-            except Exception:
-                continue
-            items.append({
-                'symbol': m['symbol'],
-                'baseAsset': m['baseAsset'],
-                'quoteAsset': 'USDT',
-                'contractType': m['contractType'],
-                'isTradFi': m['isTradFi'],
-                'lastPrice': last_p,
-                'priceChangePct': round(chg, 2),
-                'quoteVolume': round(qvol, 2),
-                'highPrice': hi,
-                'lowPrice': lo,
-                'tickSize': m['tickSize'],
-            })
-        items.sort(key=lambda x: x['quoteVolume'], reverse=True)
-        if items:
-            with _cache_lock:
-                _mem_cache[cache_key] = (time.time(), items)
-            save_disk_cache(cache_key, items)
-        return items
-    finally:
-        _crypto_catalog_refreshing[mkt] = False
-
-
-def build_crypto_catalog(market, force_refresh=False):
-    mkt = 'spot' if market == 'spot' else 'futures'
-    cache_key = f'crypto_catalog_{mkt}_v1'
-    with _cache_lock:
-        cached = _mem_cache.get(cache_key)
-        if cached and not force_refresh:
-            age = time.time() - cached[0]
-            if age < 30:
-                return cached[1]
-            if not _crypto_catalog_refreshing[mkt]:
-                _crypto_catalog_refreshing[mkt] = True
-                threading.Thread(target=_refresh_crypto_catalog_sync, args=(mkt,), daemon=True).start()
-            return cached[1]
-
-    if not force_refresh:
-        disk = load_disk_cache(cache_key, 86400)
-        if isinstance(disk, list) and disk:
-            with _cache_lock:
-                _mem_cache[cache_key] = (time.time() - 31, disk)
-            if not _crypto_catalog_refreshing[mkt]:
-                _crypto_catalog_refreshing[mkt] = True
-                threading.Thread(target=_refresh_crypto_catalog_sync, args=(mkt,), daemon=True).start()
-            return disk
-
-    _crypto_catalog_refreshing[mkt] = True
-    return _refresh_crypto_catalog_sync(mkt)
 
 
 def build_us_catalog():
@@ -1786,408 +1668,6 @@ def build_weekly_sim(market, symbol):
         'todayAtrPct': round(max(0.005, cur_atr), 5),
         'today': today_payload,
         'days': weeks_out,
-    }
-
-
-def _fetch_binance_15m_history_for_sim(market, symbol, target_sessions=620):
-    """
-    Fetch ~104 days (~10,000 15m bars = ~620 4h sessions) from Binance with persistent
-    disk cache + fast incremental tail updates (<100ms after warm).
-    """
-    safe_sym = symbol.replace('/', '_').replace('.', '_')
-    cache_key = f'sim_15m_{market}_{safe_sym}'
-    cached = load_disk_cache(cache_key, 86400 * 14)
-    now_ms = int(time.time() * 1000)
-    step_ms = 900_000
-
-    ep = 'fapi/v1/klines' if market == 'futures' else 'api/v3/klines'
-    bases = (
-        ['https://fapi.binance.com/']
-        if market == 'futures'
-        else ['https://api.binance.com/', 'https://data-api.binance.vision/']
-    )
-
-    def _fetch_batch(end_ms, limit=1000):
-        q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval=15m&limit={limit}'
-        if end_ms is not None:
-            q += f'&endTime={int(end_ms)}'
-        try:
-            raw = fetch_json([b + q for b in bases], timeout=9)
-            if isinstance(raw, list) and raw:
-                return parse_binance_klines(raw)
-        except Exception:
-            pass
-        return []
-
-    if isinstance(cached, dict) and isinstance(cached.get('bars'), list) and cached['bars']:
-        bars = cached['bars']
-        last_ts = bars[-1][0]
-        age_bars = max(0, (now_ms - last_ts) // step_ms)
-        tail_limit = min(1000, max(96, int(age_bars) + 24))
-        fresh = _fetch_batch(None, limit=tail_limit)
-        if fresh:
-            by_t = {b[0]: b for b in bars}
-            for b in fresh:
-                by_t[b[0]] = b
-            bars = [by_t[t] for t in sorted(by_t.keys())]
-            cutoff = now_ms - (target_sessions + 30) * 14_400_000
-            bars = [b for b in bars if b[0] >= cutoff]
-            if (time.time() - (cached.get('savedAt') or 0)) > 900:
-                save_disk_cache(cache_key, {'bars': bars, 'savedAt': int(time.time())})
-        return bars
-
-    num_batches = max(1, (target_sessions * 16 + 999) // 1000)
-    end_times = [None if k == 0 else (now_ms - k * 1000 * step_ms) for k in range(num_batches)]
-    collected = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        futs = [pool.submit(_fetch_batch, et, 1000) for et in end_times]
-        for fut in concurrent.futures.as_completed(futs):
-            res = fut.result()
-            if res:
-                collected.extend(res)
-    if not collected:
-        return []
-
-    by_t = {b[0]: b for b in collected}
-    bars = [by_t[t] for t in sorted(by_t.keys())]
-    cutoff = now_ms - (target_sessions + 30) * 14_400_000
-    bars = [b for b in bars if b[0] >= cutoff]
-    if bars:
-        save_disk_cache(cache_key, {'bars': bars, 'savedAt': int(time.time())})
-    return bars
-
-
-def build_4h_sim(market, symbol):
-    """
-    Build normalized historical 4-hour candle trajectory dataset (for 15m chart).
-    - Crypto: 16 x 15m slots per UTC 4h block (00/04/08/12/16/20 UTC), ~620 sessions (~104 days).
-    - US Stocks: 13 x 15m slots per half-day session (AM 09:30-12:45 / PM 12:45-16:00 ET), ~120 sessions.
-    """
-    now_ms = int(time.time() * 1000)
-    step_ms = 900_000
-
-    if market == 'us':
-        hist = fetch_us_history(symbol, '15m', prepost=False)
-        raw_bars = hist.get('candles') or []
-        if not raw_bars:
-            return {'symbol': symbol, 'market': market, 'horizon': '4h', 'slotsPerDay': 13, 'slotMs': step_ms, 'sessionType': 'us', 'days': [], 'today': None, 'todayAtrPct': 0.012}
-
-        by_sess = {}
-        for b in raw_bars:
-            ts_s = b[0] / 1000.0
-            off = _us_eastern_offset_sec(ts_s)
-            dt_et = datetime.datetime.fromtimestamp(ts_s + off, datetime.timezone.utc)
-            mins = dt_et.hour * 60 + dt_et.minute
-            half = 0 if mins < 12 * 60 + 45 else 1
-            skey = (dt_et.year, dt_et.month, dt_et.day, half)
-            by_sess.setdefault(skey, []).append(b)
-
-        sorted_keys = sorted(by_sess.keys())
-        if not sorted_keys:
-            return {'symbol': symbol, 'market': market, 'horizon': '4h', 'slotsPerDay': 13, 'slotMs': step_ms, 'sessionType': 'us', 'days': [], 'today': None, 'todayAtrPct': 0.012}
-
-        cur_key = sorted_keys[-1]
-        sess_out = []
-        tr_pcts = []
-        prev_close = None
-        for skey in sorted_keys[:-1]:
-            sbars = sorted(by_sess[skey], key=lambda x: x[0])[:13]
-            if len(sbars) < 10 or sbars[0][1] <= 0:
-                continue
-            while len(sbars) < 13:
-                lc = sbars[-1][4]
-                sbars.append([sbars[-1][0] + step_ms, lc, lc, lc, lc, 0.0])
-            o = float(sbars[0][1])
-            s_hi = max(b[2] for b in sbars)
-            s_lo = min(b[3] for b in sbars)
-            s_cl = float(sbars[-1][4])
-            atr_pct = (sum(tr_pcts[-14:]) / len(tr_pcts[-14:])) if tr_pcts else ((s_hi - s_lo) / o)
-            slots = [[round((b[2] - o) / o, 5), round((b[3] - o) / o, 5), round((b[4] - o) / o, 5)] for b in sbars]
-            sess_out.append({'d': int(sbars[0][0]), 'w': int(skey[3]), 'o': round(o, 6), 'a': round(max(0.001, atr_pct), 5), 'h': slots})
-            base_ref = prev_close if (prev_close and prev_close > 0) else o
-            tr = max(s_hi - s_lo, abs(s_hi - base_ref), abs(s_lo - base_ref))
-            tr_pcts.append(max(0.001, tr / base_ref))
-            prev_close = s_cl
-
-        cur_atr = (sum(tr_pcts[-14:]) / len(tr_pcts[-14:])) if tr_pcts else 0.012
-        cur_bars = sorted(by_sess[cur_key], key=lambda x: x[0])[:13]
-        t_o = float(cur_bars[0][1])
-        t_slots = [[round((b[2] - t_o) / t_o, 5), round((b[3] - t_o) / t_o, 5), round((b[4] - t_o) / t_o, 5)] for b in cur_bars]
-        return {
-            'symbol': symbol,
-            'market': market,
-            'horizon': '4h',
-            'slotsPerDay': 13,
-            'slotMs': step_ms,
-            'sessionType': 'us',
-            'todayAtrPct': round(max(0.001, cur_atr), 5),
-            'today': {'d': int(cur_bars[0][0]), 'w': int(cur_key[3]), 'o': round(t_o, 6), 'bars': t_slots, 'lastSlotTs': int(cur_bars[-1][0])},
-            'days': sess_out,
-        }
-
-    # Crypto Futures / Spot (16 x 15m slots per 4h UTC block)
-    raw_bars = _fetch_binance_15m_history_for_sim(market, symbol, target_sessions=620)
-    if not raw_bars:
-        return {'symbol': symbol, 'market': market, 'horizon': '4h', 'slotsPerDay': 16, 'slotMs': step_ms, 'sessionType': 'crypto', 'days': [], 'today': None, 'todayAtrPct': 0.012}
-
-    blk_unit = 14_400_000
-    cur_blk_ms = (now_ms // blk_unit) * blk_unit
-    by_blk = {}
-    for b in raw_bars:
-        b_ms = (b[0] // blk_unit) * blk_unit
-        slot = int((b[0] - b_ms) // step_ms)
-        if 0 <= slot < 16:
-            by_blk.setdefault(b_ms, {})[slot] = b
-
-    sorted_blks = sorted(by_blk.keys())
-    blks_out = []
-    tr_pcts = []
-    prev_close = None
-    for b_ms in sorted_blks:
-        if b_ms >= cur_blk_ms:
-            continue
-        s_map = by_blk[b_ms]
-        if len(s_map) < 14:
-            continue
-        first_s = min(s_map.keys())
-        o = float(s_map[first_s][1])
-        if o <= 0:
-            continue
-        slots = []
-        last_c = o
-        b_hi = o
-        b_lo = o
-        for s in range(16):
-            bar = s_map.get(s)
-            if bar is not None:
-                bh, bl, bc = float(bar[2]), float(bar[3]), float(bar[4])
-                last_c = bc
-            else:
-                bh = bl = bc = last_c
-            if bh > b_hi:
-                b_hi = bh
-            if bl < b_lo:
-                b_lo = bl
-            slots.append([round((bh - o) / o, 5), round((bl - o) / o, 5), round((bc - o) / o, 5)])
-        atr_pct = (sum(tr_pcts[-14:]) / len(tr_pcts[-14:])) if tr_pcts else ((b_hi - b_lo) / o)
-        sess_of_day = int((b_ms % 86_400_000) // blk_unit)
-        blks_out.append({'d': int(b_ms), 'w': sess_of_day, 'o': round(o, 6), 'a': round(max(0.001, atr_pct), 5), 'h': slots})
-        base_ref = prev_close if (prev_close and prev_close > 0) else o
-        tr = max(b_hi - b_lo, abs(b_hi - base_ref), abs(b_lo - base_ref))
-        tr_pcts.append(max(0.001, tr / base_ref))
-        prev_close = last_c
-
-    cur_atr = (sum(tr_pcts[-14:]) / len(tr_pcts[-14:])) if tr_pcts else 0.012
-    cur_map = by_blk.get(cur_blk_ms)
-    active_blk_ms = cur_blk_ms
-    if not cur_map and sorted_blks:
-        active_blk_ms = sorted_blks[-1]
-        cur_map = by_blk.get(active_blk_ms)
-
-    today_payload = None
-    if cur_map:
-        min_s = min(cur_map.keys())
-        max_s = max(cur_map.keys())
-        t_o = float(cur_map[min_s][1])
-        if t_o > 0:
-            t_bars = []
-            last_c = t_o
-            for s in range(0, max_s + 1):
-                bar = cur_map.get(s)
-                if bar is not None:
-                    bh, bl, bc = float(bar[2]), float(bar[3]), float(bar[4])
-                    last_c = bc
-                else:
-                    bh = bl = bc = last_c
-                t_bars.append([round((bh - t_o) / t_o, 5), round((bl - t_o) / t_o, 5), round((bc - t_o) / t_o, 5)])
-            today_payload = {
-                'd': int(active_blk_ms),
-                'w': int((active_blk_ms % 86_400_000) // blk_unit),
-                'o': round(t_o, 6),
-                'bars': t_bars,
-                'lastSlotTs': int(active_blk_ms + max_s * step_ms),
-            }
-
-    return {
-        'symbol': symbol,
-        'market': market,
-        'horizon': '4h',
-        'slotsPerDay': 16,
-        'slotMs': step_ms,
-        'sessionType': 'crypto',
-        'todayAtrPct': round(max(0.001, cur_atr), 5),
-        'today': today_payload,
-        'days': blks_out,
-    }
-
-
-def build_monthly_sim(market, symbol):
-    """
-    Build normalized historical Monthly Candle trajectory dataset (for 1d chart).
-    - Crypto: 30 x 1d slots per calendar month using full stitched history (BTC 2011+, Gold 2000+, ETH 2017+).
-    - US Stocks: 21 x 1d trading-day slots per calendar month using full IPO-to-present daily history.
-    """
-    now_dt = datetime.datetime.now(datetime.timezone.utc)
-    cur_ym = (now_dt.year, now_dt.month)
-
-    if market == 'us':
-        hist = fetch_us_history(symbol, '1d', prepost=False)
-        raw_bars = hist.get('candles') or []
-        if not raw_bars:
-            return {'symbol': symbol, 'market': market, 'horizon': 'month', 'slotsPerDay': 21, 'slotMs': 86_400_000, 'sessionType': 'us', 'useBarIndex': True, 'days': [], 'today': None, 'todayAtrPct': 0.10}
-
-        by_ym = {}
-        for b in raw_bars:
-            dt = datetime.datetime.fromtimestamp(b[0] / 1000.0, datetime.timezone.utc)
-            by_ym.setdefault((dt.year, dt.month), []).append(b)
-
-        sorted_yms = sorted(by_ym.keys())
-        if not sorted_yms:
-            return {'symbol': symbol, 'market': market, 'horizon': 'month', 'slotsPerDay': 21, 'slotMs': 86_400_000, 'sessionType': 'us', 'useBarIndex': True, 'days': [], 'today': None, 'todayAtrPct': 0.10}
-
-        active_ym = sorted_yms[-1]
-        months_out = []
-        tr_pcts = []
-        prev_close = None
-        for ym in sorted_yms[:-1]:
-            mbars = sorted(by_ym[ym], key=lambda x: x[0])
-            if len(mbars) < 17 or mbars[0][1] <= 0:
-                continue
-            o = float(mbars[0][1])
-            m_hi = max(b[2] for b in mbars)
-            m_lo = min(b[3] for b in mbars)
-            m_cl = float(mbars[-1][4])
-            # Standardize to 21 slots preserving exact full-month high/low/close in tail slot if >21 trading days
-            slots = []
-            for s in range(21):
-                if s < len(mbars):
-                    if s == 20 and len(mbars) > 21:
-                        tail = mbars[20:]
-                        bh = max(b[2] for b in tail)
-                        bl = min(b[3] for b in tail)
-                        bc = float(tail[-1][4])
-                    else:
-                        bh, bl, bc = float(mbars[s][2]), float(mbars[s][3]), float(mbars[s][4])
-                else:
-                    bh = bl = bc = m_cl
-                slots.append([round((bh - o) / o, 5), round((bl - o) / o, 5), round((bc - o) / o, 5)])
-            atr_pct = (sum(tr_pcts[-12:]) / len(tr_pcts[-12:])) if tr_pcts else ((m_hi - m_lo) / o)
-            months_out.append({'d': int(mbars[0][0]), 'w': int(ym[1]), 'o': round(o, 6), 'a': round(max(0.01, atr_pct), 5), 'h': slots})
-            base_ref = prev_close if (prev_close and prev_close > 0) else o
-            tr = max(m_hi - m_lo, abs(m_hi - base_ref), abs(m_lo - base_ref))
-            tr_pcts.append(max(0.01, tr / base_ref))
-            prev_close = m_cl
-
-        cur_atr = (sum(tr_pcts[-12:]) / len(tr_pcts[-12:])) if tr_pcts else 0.10
-        cur_bars = sorted(by_ym[active_ym], key=lambda x: x[0])
-        t_o = float(cur_bars[0][1])
-        t_slots = [[round((b[2] - t_o) / t_o, 5), round((b[3] - t_o) / t_o, 5), round((b[4] - t_o) / t_o, 5)] for b in cur_bars[:21]]
-        return {
-            'symbol': symbol,
-            'market': market,
-            'horizon': 'month',
-            'slotsPerDay': 21,
-            'slotMs': 86_400_000,
-            'sessionType': 'us',
-            'useBarIndex': True,
-            'todayAtrPct': round(max(0.01, cur_atr), 5),
-            'today': {'d': int(cur_bars[0][0]), 'w': int(active_ym[1]), 'o': round(t_o, 6), 'bars': t_slots, 'lastSlotTs': int(cur_bars[-1][0])},
-            'days': months_out,
-        }
-
-    # Crypto Futures / Spot (full stitched 1d history -> 30 daily slots per calendar month)
-    hist = build_full_history(market, symbol, '1d')
-    raw_bars = hist.get('candles') or []
-    if not raw_bars:
-        return {'symbol': symbol, 'market': market, 'horizon': 'month', 'slotsPerDay': 30, 'slotMs': 86_400_000, 'sessionType': 'crypto', 'days': [], 'today': None, 'todayAtrPct': 0.20}
-
-    by_ym = {}
-    for b in raw_bars:
-        dt = datetime.datetime.fromtimestamp(b[0] / 1000.0, datetime.timezone.utc)
-        by_ym.setdefault((dt.year, dt.month), {})[dt.day] = b
-
-    sorted_yms = sorted(by_ym.keys())
-    months_out = []
-    tr_pcts = []
-    prev_close = None
-    for ym in sorted_yms:
-        if ym >= cur_ym:
-            continue
-        d_map = by_ym[ym]
-        if len(d_map) < 25:
-            continue
-        first_d = min(d_map.keys())
-        o = float(d_map[first_d][1])
-        if o <= 0:
-            continue
-        slots = []
-        last_c = o
-        m_hi = o
-        m_lo = o
-        for day_num in range(1, 31):
-            bar = d_map.get(day_num)
-            if bar is not None:
-                bh, bl, bc = float(bar[2]), float(bar[3]), float(bar[4])
-                last_c = bc
-            else:
-                bh = bl = bc = last_c
-            if day_num == 30 and 31 in d_map:
-                b31 = d_map[31]
-                bh = max(bh, float(b31[2]))
-                bl = min(bl, float(b31[3]))
-                bc = float(b31[4])
-                last_c = bc
-            if bh > m_hi:
-                m_hi = bh
-            if bl < m_lo:
-                m_lo = bl
-            slots.append([round((bh - o) / o, 5), round((bl - o) / o, 5), round((bc - o) / o, 5)])
-        atr_pct = (sum(tr_pcts[-12:]) / len(tr_pcts[-12:])) if tr_pcts else ((m_hi - m_lo) / o)
-        m_start_ms = int(datetime.datetime(ym[0], ym[1], 1, tzinfo=datetime.timezone.utc).timestamp() * 1000)
-        months_out.append({'d': m_start_ms, 'w': int(ym[1]), 'o': round(o, 6), 'a': round(max(0.01, atr_pct), 5), 'h': slots})
-        base_ref = prev_close if (prev_close and prev_close > 0) else o
-        tr = max(m_hi - m_lo, abs(m_hi - base_ref), abs(m_lo - base_ref))
-        tr_pcts.append(max(0.01, tr / base_ref))
-        prev_close = last_c
-
-    cur_atr = (sum(tr_pcts[-12:]) / len(tr_pcts[-12:])) if tr_pcts else 0.20
-    active_ym = cur_ym if cur_ym in by_ym else (sorted_yms[-1] if sorted_yms else None)
-    today_payload = None
-    if active_ym:
-        cur_map = by_ym[active_ym]
-        min_d = min(cur_map.keys())
-        max_d = min(30, max(cur_map.keys()))
-        t_o = float(cur_map[min_d][1])
-        if t_o > 0:
-            t_bars = []
-            last_c = t_o
-            for day_num in range(1, max_d + 1):
-                bar = cur_map.get(day_num)
-                if bar is not None:
-                    bh, bl, bc = float(bar[2]), float(bar[3]), float(bar[4])
-                    last_c = bc
-                else:
-                    bh = bl = bc = last_c
-                t_bars.append([round((bh - t_o) / t_o, 5), round((bl - t_o) / t_o, 5), round((bc - t_o) / t_o, 5)])
-            m_start_ms = int(datetime.datetime(active_ym[0], active_ym[1], 1, tzinfo=datetime.timezone.utc).timestamp() * 1000)
-            today_payload = {
-                'd': m_start_ms,
-                'w': int(active_ym[1]),
-                'o': round(t_o, 6),
-                'bars': t_bars,
-                'lastSlotTs': int(cur_map[max(cur_map.keys())][0]),
-            }
-
-    return {
-        'symbol': symbol,
-        'market': market,
-        'horizon': 'month',
-        'slotsPerDay': 30,
-        'slotMs': 86_400_000,
-        'sessionType': 'crypto',
-        'todayAtrPct': round(max(0.01, cur_atr), 5),
-        'today': today_payload,
-        'days': months_out,
     }
 
 
@@ -4168,7 +3648,7 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             market = (qs.get('market', ['futures'])[0] or 'futures').lower()
             symbol = (qs.get('symbol', ['BTCUSDT'])[0] or 'BTCUSDT').upper()
             horizon = (qs.get('horizon', ['day'])[0] or 'day').lower()
-            if horizon not in ('4h', 'day', 'week', 'month'):
+            if horizon not in ('day', 'week'):
                 horizon = 'day'
             if market not in ('futures', 'spot', 'us') or not symbol:
                 self._send_bytes(400, b'{"error":"invalid parameters"}', 'application/json')
@@ -4194,12 +3674,8 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                         self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
                         return
             try:
-                if horizon == '4h':
-                    res = build_4h_sim(market, symbol)
-                elif horizon == 'week':
+                if horizon == 'week':
                     res = build_weekly_sim(market, symbol)
-                elif horizon == 'month':
-                    res = build_monthly_sim(market, symbol)
                 else:
                     res = build_daily_sim(market, symbol)
                 payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
@@ -4224,7 +3700,8 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             force = (qs.get('force', ['0'])[0] or '0') in ('1', 'true', 'yes')
             try:
                 items = build_crypto_catalog(mkt, force_refresh=force)
-                self._send_bytes(200, json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+                raw_b, gz_b = _get_catalog_bytes(f'crypto_catalog_{mkt}_v1', items)
+                self._send_precompressed(200, raw_b, gz_b, 'application/json; charset=utf-8')
             except Exception as e:
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
             return
@@ -4232,7 +3709,8 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         if path == '/api/us/catalog':
             try:
                 items = build_us_catalog()
-                self._send_bytes(200, json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+                raw_b, gz_b = _get_catalog_bytes('us_catalog_v1', items)
+                self._send_precompressed(200, raw_b, gz_b, 'application/json; charset=utf-8')
             except Exception as e:
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
             return
@@ -4398,13 +3876,20 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         self._send_static_cached(full_path, mime)
 
 
+class RiskChartHTTPServer(ThreadingHTTPServer):
+    # Prevent Linux TCP SYN 1s retransmits under concurrent burst loads (default backlog is only 5)
+    request_queue_size = 128
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 def main():
     parser = argparse.ArgumentParser(description='Binance RiskChart Pro Server')
     parser.add_argument('--host', default='0.0.0.0', help='Bind host')
     parser.add_argument('--port', type=int, default=3100, help='Bind port')
     args = parser.parse_args()
 
-    server = ThreadingHTTPServer((args.host, args.port), RiskChartHandler)
+    server = RiskChartHTTPServer((args.host, args.port), RiskChartHandler)
     print(f'RiskChart Pro v3 listening on http://{args.host}:{args.port}/', flush=True)
     # Warm US & crypto catalog caches asynchronously on startup so search is instant
     threading.Thread(target=build_us_catalog, daemon=True).start()
