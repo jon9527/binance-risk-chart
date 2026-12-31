@@ -2618,7 +2618,9 @@ body[data-theme="light"] .wl-push-btn.active {
 
 .wl-group-dot.futures { background: #f59e0b; }
 .wl-group-dot.spot { background: #38bdf8; }
-.wl-group-dot.us { background: #a855f7; }
+.wl-group-dot.us { background: #e2e8f0; }
+
+body[data-theme="light"] .wl-group-dot.us { background: #334155; }
 
 .wl-group-cnt {
   font-family: var(--font-sans);
@@ -2703,9 +2705,9 @@ body[data-theme="light"] .wl-push-btn.active {
 }
 
 .wl-mkt-tag.us {
-  background: rgba(168, 85, 247, 0.16);
-  color: #c084fc;
-  border: 1px solid rgba(168, 85, 247, 0.3);
+  background: rgba(226, 232, 240, 0.14);
+  color: #f1f5f9;
+  border: 1px solid rgba(226, 232, 240, 0.42);
 }
 
 body[data-theme="light"] .wl-mkt-tag.futures {
@@ -2721,9 +2723,9 @@ body[data-theme="light"] .wl-mkt-tag.spot {
 }
 
 body[data-theme="light"] .wl-mkt-tag.us {
-  background: rgba(124, 58, 237, 0.11);
-  color: #6d28d9;
-  border-color: rgba(124, 58, 237, 0.26);
+  background: rgba(51, 65, 85, 0.10);
+  color: #1e293b;
+  border-color: rgba(51, 65, 85, 0.32);
 }
 
 .wl-plan-dot {
