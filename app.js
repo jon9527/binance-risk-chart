@@ -5479,11 +5479,25 @@
 
   window.addEventListener('mousemove', (e) => {
     const { x, y } = getMousePos(e);
-    const { plotW, plotH, totalPlotH, subPanes } = getChartDims();
-    state.mouseX = x;
-    state.mouseY = y;
+    const { w, h, plotW, plotH, totalPlotH, subPanes } = getChartDims();
 
     if (!state.drag) {
+      const inside = x >= 0 && x <= w && y >= 0 && y <= h;
+      if (!inside) {
+        if (state.mouseX >= 0 || state.mouseY >= 0 || state.hoverBarIdx !== -1) {
+          state.mouseX = -1;
+          state.mouseY = -1;
+          if (state.hoverBarIdx !== -1) {
+            state.hoverBarIdx = -1;
+            if (state.candles.length) updateOhlcBar(state.candles.length - 1);
+          }
+          scheduleRender();
+        }
+        return;
+      }
+      state.mouseX = x;
+      state.mouseY = y;
+
       // Live preview for 2-point TradingView drawings & measure ruler
       if (state.pendingDraw && y <= plotH) {
         state.pendingDraw.idx2 = xToIdx(x, plotW);
@@ -5517,23 +5531,25 @@
       }
 
       const barIdx = Math.round(xToIdx(x, plotW));
-      if (barIdx >= 0 && barIdx < state.candles.length) {
-        state.hoverBarIdx = barIdx;
-        updateOhlcBar(barIdx);
-      } else {
-        state.hoverBarIdx = -1;
-        updateOhlcBar(state.candles.length - 1);
+      const nextHoverIdx = (barIdx >= 0 && barIdx < state.candles.length) ? barIdx : -1;
+      if (nextHoverIdx !== state.hoverBarIdx) {
+        state.hoverBarIdx = nextHoverIdx;
+        if (state.candles.length) {
+          updateOhlcBar(nextHoverIdx >= 0 ? nextHoverIdx : state.candles.length - 1);
+        }
       }
-      render();
+      scheduleRender();
       return;
     }
 
+    state.mouseX = x;
+    state.mouseY = y;
     const d = state.drag;
 
     if (d.type === 'measure' && state.measureBox) {
       state.measureBox.idx2 = xToIdx(x, plotW);
       state.measureBox.p2 = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(Math.min(plotH, Math.max(0, y)), plotH), x, plotW, plotH));
-      render();
+      scheduleRender();
       return;
     }
 
@@ -5550,7 +5566,7 @@
         state.tMax = d.origTMax + dy * tPerPx;
       }
       maybeLoadOlderHistory();
-      render();
+      scheduleRender();
       return;
     }
 
@@ -5561,7 +5577,7 @@
       const half = Math.max(1e-9, ((d.origTMax - d.origTMin) / 2) * factor);
       state.tMin = state.scaleMode === 'log' ? mid - half : Math.max(0, mid - half);
       state.tMax = mid + half;
-      render();
+      scheduleRender();
       return;
     }
 
@@ -5569,7 +5585,7 @@
       const dx = x - d.startX;
       const factor = Math.exp(dx * 0.005);
       state.barSpacing = Math.max(0.35, Math.min(60, d.origSpacing * factor));
-      render();
+      scheduleRender();
       return;
     }
 
@@ -5598,13 +5614,13 @@
           dr.p2 = Math.max(MIN_LOG_PRICE, d.orig.p2 + dyPrice);
         }
       }
-      render();
+      scheduleRender();
       return;
     }
 
     if (d.type === 'hline') {
       d.line.price = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
-      render();
+      scheduleRender();
       return;
     }
 
@@ -5616,7 +5632,7 @@
       d.alertObj.triggered = false;
       persistPrefs();
       syncAlertsToVps();
-      render();
+      scheduleRender();
       return;
     }
 
@@ -5687,7 +5703,7 @@
       }
 
       updatePanelUI();
-      render();
+      scheduleRender();
     }
   });
 
@@ -11851,14 +11867,17 @@
     }
   }
 
-  // Tick countdown timer every second (paused when tab is hidden to save CPU/battery)
+  // Tick countdown timer every second (paused when tab is hidden; skip redundant full canvas redraw if freshly painted)
   updateLiveClock();
   setInterval(() => {
     if (document.hidden) return;
     updateLiveClock();
     if (state.isLive && state.candles.length && state.market !== 'us') {
-      updateTickerStrip();
-      scheduleRender();
+      const now = Date.now();
+      if (now - lastLiveCanvasTs >= 900) {
+        lastLiveCanvasTs = now;
+        scheduleRender();
+      }
     }
   }, 1000);
 
@@ -11881,8 +11900,11 @@
   function resizeCanvas() {
     const dpr = window.devicePixelRatio || 1;
     const rect = chartStage.getBoundingClientRect();
-    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    const nextW = Math.max(1, Math.floor(rect.width * dpr));
+    const nextH = Math.max(1, Math.floor(rect.height * dpr));
+    if (canvas.width === nextW && canvas.height === nextH) return;
+    canvas.width = nextW;
+    canvas.height = nextH;
     measureSimHeaderClearance();
     render();
   }

@@ -25,12 +25,12 @@
 
   function getCombinedWsUrl(market, symbol, interval) {
     const sym = symbol.toLowerCase();
-    const streams = `${sym}@kline_${interval}/${sym}@aggTrade`;
     if (market === 'futures') {
-      // Binance Futures 2026 live market stream path (/market/stream pushes ~45ms aggTrade + kline!)
-      return `wss://fstream.binance.com/market/stream?streams=${streams}`;
+      // Binance Futures @kline pushes every 250ms with exact live OHLCV (avoids 100msg/s @aggTrade CPU/IPC flood)
+      return `wss://fstream.binance.com/market/stream?streams=${sym}@kline_${interval}`;
     }
-    return `wss://stream.binance.com:9443/stream?streams=${streams}`;
+    // Spot @kline + 1Hz @miniTicker keeps live price snappy without high-frequency @aggTrade churn
+    return `wss://stream.binance.com:9443/stream?streams=${sym}@kline_${interval}/${sym}@miniTicker`;
   }
 
   function intervalToMs(interval) {
@@ -921,6 +921,12 @@
           try {
             const envelope = JSON.parse(evt.data);
             const msg = envelope.data || envelope;
+            if (msg.e === '24hrMiniTicker' && msg.c) {
+              if (onTradeTick) {
+                onTradeTick(Number(msg.c), Number(msg.v) || 0, Number(msg.E) || Date.now());
+              }
+              return;
+            }
             if (msg.e === 'aggTrade' && msg.p) {
               if (onTradeTick) {
                 onTradeTick(Number(msg.p), Number(msg.q) || 0, Number(msg.T) || Date.now());
