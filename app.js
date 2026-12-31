@@ -10342,17 +10342,18 @@
         if (!state.candles.length) return;
         const last = state.candles[state.candles.length - 1];
         checkAlertsOnPrice(bar.close);
+        const isNewBar = bar.time > last.time;
         if (bar.time === last.time) {
           state.candles[state.candles.length - 1] = bar;
           updateLastBarIndicators();
-        } else if (bar.time > last.time) {
+        } else if (isNewBar) {
           state.candles.push(bar);
           recalcIndicators();
         }
         updateTickerStrip();
         if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
         if (state.inspectedBarIdx >= 0) updateCandleDetailCard(false);
-        updateSimLiveTick(bar.close);
+        updateSimLiveTick(bar.close, isNewBar);
         scheduleRender();
       },
     });
@@ -11222,20 +11223,46 @@
     cur[2] = (last.close - open) / open;
   }
 
-  function updateSimLiveTick(price) {
+  function updateSimLiveTick(price, isNewBar = false) {
     if (!isSimSupportedInterval(state.interval)) return;
     const horizon = getSimHorizonForInterval(state.interval);
     if (!state.sim.raw || state.sim.rawKey !== `${horizon}:${state.market}:${state.symbol}`) return;
     const raw = state.sim.raw;
     if (!raw.today || !raw.today.bars || !raw.today.bars.length || !raw.today.o) return;
+
+    const now = Date.now();
+    const slotMs = raw.slotMs || 3_600_000;
+    const slotsPerDay = raw.slotsPerDay || 24;
+    const lastBarTs = state.candles.length ? state.candles[state.candles.length - 1].time : now;
+
+    // 1. Auto-rollover across 08:00 UTC+8 daily / weekly session boundary without manual page reload
+    if (!raw.useBarIndex && Number.isFinite(raw.today.d)) {
+      const slotIdx = Math.floor((lastBarTs - raw.today.d) / slotMs);
+      if (slotIdx >= slotsPerDay) {
+        if (!state.sim.loading && (now - (state.sim.lastRolloverReqTs || 0)) > 15_000) {
+          state.sim.lastRolloverReqTs = now;
+          ensureDailySimLoaded(true, true);
+        }
+        return;
+      }
+      // 2. Auto-advance into new hourly / 4h slot as soon as a new live candle opens
+      if (isNewBar || slotIdx >= raw.today.bars.length) {
+        syncSimTodayWithLiveCandles();
+        state.sim.lastLiveSyncTs = now;
+        computeDailySim();
+        return;
+      }
+    }
+
     const ret = (price - raw.today.o) / raw.today.o;
     const lastSlot = raw.today.bars[raw.today.bars.length - 1];
     let changed = false;
     if (ret > lastSlot[0]) { lastSlot[0] = ret; changed = true; }
     if (ret < lastSlot[1]) { lastSlot[1] = ret; changed = true; }
     if (Math.abs(ret - lastSlot[2]) > 0.0002) { lastSlot[2] = ret; changed = true; }
-    const now = Date.now();
-    if (changed && (now - state.sim.lastLiveSyncTs) > 2500 && (state.sim.showOverlay || state.simDrawerOpen)) {
+    const isExpanded = Boolean(state.sim.showOverlay || state.simDrawerOpen);
+    const minInterval = isExpanded ? 2500 : 15_000;
+    if (changed && (now - state.sim.lastLiveSyncTs) > minInterval) {
       state.sim.lastLiveSyncTs = now;
       computeDailySim();
     }
