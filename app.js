@@ -127,6 +127,9 @@
       raw: null,
       rawKey: '',
       cache: new Map(), // `${horizon}:${market}:${symbol}` -> { ts, data }
+      peekCache: new Map(), // `${horizon}:${market}:${symbol}` -> { ts, summary }
+      peekSummary: null,
+      peekKey: '',
       inflight: new Map(), // `${horizon}:${market}:${symbol}` -> Promise
       prefetchTimers: [],
       result: null,
@@ -1812,7 +1815,7 @@
       state.boll.dn[i] = Math.max(1e-9, mean - bm * sd);
     }
     const nowTs = Date.now();
-    if (nowTs - lastHeavyTickCalcAt < 350) return;
+    if (nowTs - lastHeavyTickCalcAt < 1000) return;
     lastHeavyTickCalcAt = nowTs;
     if (state.showVwap) {
       state.vwap = computeVWAP(state.candles, state.vwapParams, state.market, state.interval);
@@ -2046,7 +2049,10 @@
 
   function fitView(includeTool = true) {
     state.barSpacing = 10.5;
-    state.scrollRightIdx = state.candles.length - 1 + state.rightOffsetBars;
+    const { plotW } = getChartDims();
+    const visibleBars = plotW > 80 ? Math.floor(plotW / state.barSpacing) : 120;
+    const effRightOffset = Math.min(state.rightOffsetBars, Math.max(8, Math.floor(visibleBars * 0.36)));
+    state.scrollRightIdx = state.candles.length - 1 + effRightOffset;
     state.autoScaleY = true;
     el.autoScaleBtn.classList.add('active');
     computeAutoScaleY(includeTool);
@@ -8563,25 +8569,29 @@
     const supported = isSimSupportedInterval(state.interval);
     if (!supported) return;
     const horizon = getSimHorizonForInterval(state.interval);
+    const curKey = `${horizon}:${state.market}:${state.symbol}`;
     if (el.simPeekHorizon) {
       el.simPeekHorizon.textContent = horizon === 'week' ? '本周 7天' : '今日 24h';
     }
     const r = state.sim.result;
-    const matchesCur = r && r.horizon === horizon && state.sim.rawKey === `${horizon}:${state.market}:${state.symbol}`;
+    const matchesFull = r && r.horizon === horizon && state.sim.rawKey === curKey;
+    const ps = !matchesFull && state.sim.peekKey === curKey ? state.sim.peekSummary : null;
+    const pctA = matchesFull ? r.pctA : (ps ? ps.pctUp : null);
+    const pctB = matchesFull ? r.pctB : (ps ? ps.pctDn : null);
     if (el.simPeekSummary && el.simPeekDot) {
       el.simPeekSummary.classList.remove('bull', 'bear');
       el.simPeekDot.classList.remove('bull', 'bear');
-      if (matchesCur) {
-        if (r.pctA >= 56) {
-          el.simPeekSummary.textContent = `偏多 ${r.pctA}%`;
+      if (Number.isFinite(pctA) && Number.isFinite(pctB)) {
+        if (pctA >= 56) {
+          el.simPeekSummary.textContent = `偏多 ${pctA}%`;
           el.simPeekSummary.classList.add('bull');
           el.simPeekDot.classList.add('bull');
-        } else if (r.pctB >= 56) {
-          el.simPeekSummary.textContent = `偏空 ${r.pctB}%`;
+        } else if (pctB >= 56) {
+          el.simPeekSummary.textContent = `偏空 ${pctB}%`;
           el.simPeekSummary.classList.add('bear');
           el.simPeekDot.classList.add('bear');
         } else {
-          el.simPeekSummary.textContent = `均衡 ${r.pctA}/${r.pctB}`;
+          el.simPeekSummary.textContent = `均衡 ${pctA}/${pctB}`;
         }
       } else {
         el.simPeekSummary.textContent = '';
@@ -10202,25 +10212,26 @@
     const pp = state.usPrePost;
 
     const queue = [];
-    // 1. Pre-warm core sibling timeframes of the current symbol
-    for (const tf of ['15m', '1h', '4h', '1d']) {
+    // 1. Pre-warm nearest 2 core sibling timeframes (lightweight 300-bar fast tail only)
+    const siblingOrder = iv === '1h' ? ['15m', '4h'] : (iv === '4h' ? ['1h', '1d'] : (iv === '15m' ? ['1h', '4h'] : ['1h', '4h']));
+    for (const tf of siblingOrder) {
       if (tf !== iv) queue.push([mkt, sym, tf, pp]);
     }
-    // 2. Pre-warm top 3 pinned tabs at the current timeframe
+    // 2. Pre-warm top 2 pinned tabs at the current timeframe
     const tabs = getActivePinnedTabs();
     let tabAdded = 0;
     for (const tSym of tabs) {
       if (tSym === sym) continue;
       const tMkt = (tSym === 'XAUUSDT' || tSym === 'XAUTUSDT') ? 'futures' : mkt;
       queue.push([tMkt, tSym, iv, pp]);
-      if (++tabAdded >= 3) break;
+      if (++tabAdded >= 2) break;
     }
 
     queue.forEach((args, idx) => {
       const tid = setTimeout(() => {
-        if (state.market !== mkt || state.symbol !== sym || state.interval !== iv) return;
+        if (document.hidden || state.market !== mkt || state.symbol !== sym || state.interval !== iv) return;
         feed.prefetchChart(args[0], args[1], args[2], args[3]);
-      }, 320 + idx * 170);
+      }, 750 + idx * 450);
       prefetchTimers.push(tid);
     });
   }
@@ -10329,7 +10340,7 @@
       symbol: state.symbol,
       interval: state.interval,
       prepost: state.usPrePost,
-      limit: 500,
+      limit: 420,
       onStatus: setConnectionStatus,
       onTickerMeta: (meta) => {
         state.tickerMeta = meta;
@@ -10339,6 +10350,7 @@
         if (!fresh || !fresh.candles || !fresh.candles.length) return;
         if (state.candlesSymbolKey !== targetKey || state.interval !== targetInterval || state.usPrePost !== targetPrePost) return;
         const prevLen = state.candles.length;
+        const prevFirstTs = prevLen ? state.candles[0].time : null;
         const prevLast = prevLen ? state.candles[prevLen - 1] : null;
         const merged = fresh.candles;
         // Preserve any newer live WS tick on the latest bar
@@ -10350,19 +10362,32 @@
             mLast.low = Math.min(mLast.low, prevLast.low);
           }
         }
-        const delta = merged.length - prevLen;
-        state.candles = merged;
-        if (delta > 0) {
-          state.scrollRightIdx += delta;
-          if (state.tool) {
-            state.tool.startIdx += delta;
-            state.tool.endIdx += delta;
+        // Compute exact left-prepend shift (so tail bar additions don't shift anchored tool/viewport)
+        let prependDelta = 0;
+        if (prevFirstTs !== null) {
+          for (let i = 0; i < merged.length; i++) {
+            if (merged[i].time >= prevFirstTs) {
+              prependDelta = i;
+              break;
+            }
           }
+        }
+        const tailAdded = Math.max(0, (merged.length - prependDelta) - prevLen);
+        state.candles = merged;
+        if (prependDelta > 0) {
+          state.scrollRightIdx += prependDelta;
+          if (state.tool) {
+            state.tool.startIdx += prependDelta;
+            state.tool.endIdx += prependDelta;
+          }
+        } else if (tailAdded > 0 && state.scrollRightIdx >= prevLen - 3) {
+          state.scrollRightIdx += tailAdded;
         }
         recalcIndicators();
         updateTickerStrip();
         if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
         updateHistorySpanBadge(fresh.sources);
+        saveSessionChartSnap(state.market, state.symbol, state.interval, state.usPrePost, state.candles, state.tickerMeta, fresh.sources);
         scheduleRender();
       },
       onTradeTick: (price) => {
@@ -10408,7 +10433,15 @@
         : state.rightOffsetBars;
       const prevSpacing = preserveView && Number.isFinite(state.barSpacing) ? state.barSpacing : 10.5;
 
-      state.candles = result.candles;
+      // Never shrink bar count if session snapshot had slightly more bars than Stage-1 fast tail
+      if (preserveView && result.candles.length < prevLen) {
+        const byT = new Map();
+        for (let i = 0; i < state.candles.length; i++) byT.set(state.candles[i].time, state.candles[i]);
+        for (let i = 0; i < result.candles.length; i++) byT.set(result.candles[i].time, result.candles[i]);
+        state.candles = Array.from(byT.values()).sort((a, b) => a.time - b.time);
+      } else {
+        state.candles = result.candles;
+      }
       state.candlesSymbolKey = getProfileKey(state.market, state.symbol);
       recalcIndicators();
       restoreSymbolProfileGeometry(state.market, state.symbol);
@@ -10445,32 +10478,47 @@
     // Quietly pre-warm sibling timeframes & pinned tabs in background
     scheduleSmartPrefetch();
 
-    // Refresh MTF Recursive Probability Simulator (1h -> 今日24h | 4h -> 本周7天)
+    // Refresh MTF Recursive Probability Simulator (15m/1h -> 今日24h | 4h -> 本周7天)
     if (state.sim.showOverlay || state.simDrawerOpen) {
       ensureDailySimLoaded(false);
     } else {
       state.sim.result = null;
+      const preMkt = state.market;
+      const preSym = state.symbol;
+      const preH = getSimHorizonForInterval(state.interval);
+      const preKey = `${preH}:${preMkt}:${preSym}`;
+      const cachedPeek = state.sim.peekCache.get(preKey);
+      if (cachedPeek && (Date.now() - cachedPeek.ts) < 120_000) {
+        state.sim.peekKey = preKey;
+        state.sim.peekSummary = cachedPeek.summary;
+      } else {
+        state.sim.peekKey = '';
+        state.sim.peekSummary = null;
+      }
       updateSimPeekBar();
-      // Quietly pre-warm current 1h/4h sim in background so peek bar updates & clicking 模拟 renders in 1 instant frame
-      if (isSimSupportedInterval(state.interval)) {
-        const preMkt = state.market;
-        const preSym = state.symbol;
-        const preH = getSimHorizonForInterval(state.interval);
+      // Ultra-lightweight (~180B) summary fetch replaces 173KB full-payload prefetch while warming server RAM!
+      if (isSimSupportedInterval(state.interval) && (!cachedPeek || (Date.now() - cachedPeek.ts) >= 90_000)) {
         setTimeout(() => {
-          if (state.market !== preMkt || state.symbol !== preSym || getSimHorizonForInterval(state.interval) !== preH) return;
-          fetchDailySimShared(preMkt, preSym, preH)
+          if (document.hidden || state.market !== preMkt || state.symbol !== preSym || getSimHorizonForInterval(state.interval) !== preH) return;
+          if (state.sim.showOverlay || state.simDrawerOpen) return;
+          fetch(`/api/daily_sim?market=${encodeURIComponent(preMkt)}&symbol=${encodeURIComponent(preSym)}&horizon=${encodeURIComponent(preH)}&summary=1`)
+            .then((resp) => (resp.ok ? resp.json() : null))
             .then((data) => {
-              if (!data || state.market !== preMkt || state.symbol !== preSym || getSimHorizonForInterval(state.interval) !== preH) return;
+              if (!data || !data.summary) return;
+              state.sim.peekCache.set(preKey, { ts: Date.now(), summary: data.summary });
+              if (state.sim.peekCache.size > 48) {
+                const fk = state.sim.peekCache.keys().next().value;
+                state.sim.peekCache.delete(fk);
+              }
+              if (state.market !== preMkt || state.symbol !== preSym || getSimHorizonForInterval(state.interval) !== preH) return;
               if (!state.sim.showOverlay && !state.simDrawerOpen) {
-                state.sim.raw = data;
-                state.sim.rawKey = `${preH}:${preMkt}:${preSym}`;
-                syncSimTodayWithLiveCandles();
-                computeDailySim();
+                state.sim.peekKey = preKey;
+                state.sim.peekSummary = data.summary;
                 updateSimPeekBar();
               }
             })
             .catch(() => {});
-        }, 450);
+        }, 650);
       }
     }
   }

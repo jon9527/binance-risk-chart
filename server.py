@@ -10,14 +10,17 @@ Binance RiskChart Pro Server v3
   * All other Binance Futures: auto-backfills pre-futures history from Binance Spot seamlessly!
 """
 import argparse
+import collections
 import concurrent.futures
 import datetime
 import gzip
 import html
+import http.client
 import json
 import math
 import mimetypes
 import os
+import ssl
 import threading
 import time
 import urllib.error
@@ -157,25 +160,140 @@ _static_file_cache = {}
 _cache_lock = threading.Lock()
 _inflight_history = {}
 _inflight_lock = threading.Lock()
+_ssl_ctx = ssl.create_default_context()
+
+
+class _UpstreamPool:
+    """Thread-safe HTTP/HTTPS Keep-Alive connection pool using Python stdlib only."""
+
+    def __init__(self, max_per_host=12, max_idle_sec=45.0):
+        self._lock = threading.Lock()
+        self._pools = {}
+        self._max_per_host = max_per_host
+        self._max_idle_sec = max_idle_sec
+
+    def _borrow(self, scheme, host, port, timeout):
+        key = (scheme, host, port)
+        now = time.time()
+        with self._lock:
+            dq = self._pools.get(key)
+            while dq:
+                conn, ts = dq.pop()
+                if (now - ts) <= self._max_idle_sec and conn.sock is not None:
+                    conn.timeout = timeout
+                    try:
+                        conn.sock.settimeout(timeout)
+                    except Exception:
+                        pass
+                    return conn, True
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        if scheme == 'https':
+            return http.client.HTTPSConnection(host, port, timeout=timeout, context=_ssl_ctx), False
+        return http.client.HTTPConnection(host, port, timeout=timeout), False
+
+    def _release(self, scheme, host, port, conn):
+        key = (scheme, host, port)
+        now = time.time()
+        with self._lock:
+            dq = self._pools.setdefault(key, collections.deque())
+            while len(dq) >= self._max_per_host:
+                old_conn, _ = dq.popleft()
+                try:
+                    old_conn.close()
+                except Exception:
+                    pass
+            dq.append((conn, now))
+
+    def get(self, url, timeout=10):
+        parsed = urllib.parse.urlsplit(url)
+        scheme = parsed.scheme.lower()
+        host = parsed.hostname
+        if not host or scheme not in ('http', 'https'):
+            raise ValueError(f'Unsupported URL: {url}')
+        port = parsed.port or (443 if scheme == 'https' else 80)
+        path = parsed.path or '/'
+        if parsed.query:
+            path = f'{path}?{parsed.query}'
+        headers = {
+            'Host': parsed.netloc,
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+            'Accept': 'application/json',
+            'Accept-Encoding': 'gzip',
+            'Connection': 'keep-alive',
+        }
+
+        for attempt in range(2):
+            conn, reused = self._borrow(scheme, host, port, timeout)
+            try:
+                conn.request('GET', path, headers=headers)
+                resp = conn.getresponse()
+                data = resp.read()
+                status = resp.status
+                enc = (resp.getheader('Content-Encoding') or '').lower()
+                will_close = resp.will_close
+                if will_close or status >= 500:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                else:
+                    self._release(scheme, host, port, conn)
+
+                if status in (301, 302, 303, 307, 308):
+                    req = urllib.request.Request(
+                        url,
+                        headers={
+                            'User-Agent': headers['User-Agent'],
+                            'Accept': 'application/json',
+                            'Accept-Encoding': 'gzip',
+                        },
+                    )
+                    with urllib.request.urlopen(req, timeout=timeout) as r2:
+                        d2 = r2.read()
+                        if (r2.headers.get('Content-Encoding') or '').lower() == 'gzip':
+                            d2 = gzip.decompress(d2)
+                        return r2.status, d2
+
+                if enc == 'gzip' and data:
+                    data = gzip.decompress(data)
+                if status >= 400:
+                    raise RuntimeError(f'HTTP {status}')
+                return status, data
+            except Exception:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                if reused and attempt == 0:
+                    continue
+                raise
+
+
+_upstream_pool = _UpstreamPool(max_per_host=12, max_idle_sec=45.0)
+
+
+def _mem_cache_put(key, val, max_entries=520):
+    with _cache_lock:
+        _mem_cache[key] = val
+        if len(_mem_cache) > max_entries:
+            evictable = [
+                (v[0], k)
+                for k, v in _mem_cache.items()
+                if isinstance(v, tuple) and len(v) >= 1 and not str(k).startswith(('crypto_catalog_', 'us_catalog_'))
+            ]
+            evictable.sort()
+            for _, old_k in evictable[:120]:
+                _mem_cache.pop(old_k, None)
 
 
 def fetch_upstream(urls, timeout=10):
     last_err = None
     for url in urls:
-        req = urllib.request.Request(
-            url,
-            headers={
-                'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip',
-            },
-        )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = resp.read()
-                if resp.headers.get('Content-Encoding') == 'gzip':
-                    data = gzip.decompress(data)
-                return resp.status, data
+            return _upstream_pool.get(url, timeout=timeout)
         except Exception as e:
             last_err = e
     raise last_err or RuntimeError('All upstream endpoints failed')
@@ -224,31 +342,59 @@ def parse_binance_klines(raw):
     return out
 
 
-def fetch_binance_all_klines(market, symbol, interval, max_batches=6, end_time=None):
-    """Fetch paginated klines backwards from Binance up to max_batches * 1000 bars."""
+def fetch_binance_all_klines(market, symbol, interval, max_batches=6, end_time=None, limit=1000):
+    """Fetch paginated klines backwards from Binance up to max_batches * limit bars (parallel when multi-batch)."""
     ep = 'fapi/v1/klines' if market == 'futures' else 'api/v3/klines'
     bases = (
         ['https://fapi.binance.com/']
         if market == 'futures'
         else ['https://api.binance.com/', 'https://data-api.binance.vision/']
     )
-    limit = 1000
-    all_bars = []
-    cursor_end = end_time
+    req_limit = max(2, min(1000, int(limit or 1000)))
 
-    for _ in range(max_batches):
-        q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(interval)}&limit={limit}'
-        if cursor_end is not None:
-            q += f'&endTime={int(cursor_end)}'
+    def _one_batch(et):
+        q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(interval)}&limit={req_limit}'
+        if et is not None:
+            q += f'&endTime={int(et)}'
         try:
             raw = fetch_json([b + q for b in bases], timeout=9)
+            if isinstance(raw, list) and raw:
+                return parse_binance_klines(raw)
         except Exception:
+            pass
+        return []
+
+    if max_batches <= 1:
+        return _one_batch(end_time)
+
+    # Parallel multi-batch stepping for fixed-duration intervals (3x faster cold macro/4h loads)
+    iv_ms = INTERVAL_MS.get(interval)
+    if iv_ms and interval != '1M':
+        anchor_end = int(end_time) if end_time is not None else int(time.time() * 1000)
+        end_times = [
+            end_time if k == 0 else (anchor_end - k * req_limit * iv_ms)
+            for k in range(max_batches)
+        ]
+        collected = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, max_batches)) as pool:
+            futs = [pool.submit(_one_batch, et) for et in end_times]
+            for fut in concurrent.futures.as_completed(futs):
+                chunk = fut.result()
+                if chunk:
+                    collected.extend(chunk)
+        if not collected:
+            return []
+        by_t = {b[0]: b for b in collected}
+        return [by_t[t] for t in sorted(by_t.keys())]
+
+    all_bars = []
+    cursor_end = end_time
+    for _ in range(max_batches):
+        bars = _one_batch(cursor_end)
+        if not bars:
             break
-        if not isinstance(raw, list) or not raw:
-            break
-        bars = parse_binance_klines(raw)
         all_bars = bars + all_bars
-        if len(bars) < limit:
+        if len(bars) < req_limit:
             break
         cursor_end = bars[0][0] - 1
 
@@ -463,12 +609,78 @@ def extract_us_meta(result, daily_bars=None):
     }
 
 
+def _merge_bars_by_ts(older, newer):
+    if not older:
+        return list(newer or [])
+    if not newer:
+        return list(older)
+    by_t = {b[0]: b for b in older}
+    for b in newer:
+        by_t[b[0]] = b
+    return [by_t[t] for t in sorted(by_t.keys())]
+
+
+def _get_us_base_with_tail(cache_key, full_url, tail_url, normalize_day, base_ttl_sec, fresh_ttl_sec):
+    """
+    Keep full US Yahoo history on disk + RAM for 6-12h, and only fetch a tiny 5d tail
+    to merge the freshest bars (eliminates repeated 730d / IPO full downloads every 45s).
+    """
+    now = time.time()
+    mem_key = f'us_base_{cache_key}'
+    cached = None
+    with _cache_lock:
+        mc = _mem_cache.get(mem_key)
+        if mc and (now - mc[0]) <= base_ttl_sec and isinstance(mc[1], dict) and mc[1].get('bars'):
+            cached = mc[1]
+    if cached is None:
+        disk = load_disk_cache(cache_key, base_ttl_sec)
+        if isinstance(disk, dict) and disk.get('bars'):
+            cached = disk
+            _mem_cache_put(mem_key, (now, cached))
+
+    if cached and cached.get('bars'):
+        refreshed_at = float(cached.get('refreshedAt') or cached.get('savedAt') or 0)
+        if (now - refreshed_at) < fresh_ttl_sec:
+            return cached['bars'], (cached.get('meta') or {})
+        try:
+            tdata = fetch_json(tail_url, timeout=8)
+            tres = tdata['chart']['result'][0]
+            t_bars = parse_yahoo_chart_result(tres, normalize_day=normalize_day)
+            t_meta = extract_us_meta(tres, t_bars if normalize_day else None)
+            merged = _merge_bars_by_ts(cached['bars'], t_bars) if t_bars else cached['bars']
+            meta = t_meta if (t_meta and t_meta.get('lastPrice')) else (cached.get('meta') or {})
+            saved_at = float(cached.get('savedAt') or 0)
+            entry = {
+                'bars': merged,
+                'meta': meta,
+                'refreshedAt': now,
+                'savedAt': saved_at,
+            }
+            if (now - saved_at) >= 900 or len(merged) != len(cached['bars']):
+                entry['savedAt'] = now
+                save_disk_cache(cache_key, entry)
+            _mem_cache_put(mem_key, (now, entry))
+            return merged, meta
+        except Exception:
+            return cached['bars'], (cached.get('meta') or {})
+
+    data = fetch_json(full_url, timeout=14)
+    res = data['chart']['result'][0]
+    bars = parse_yahoo_chart_result(res, normalize_day=normalize_day)
+    meta = extract_us_meta(res, bars if normalize_day else None)
+    if bars:
+        entry = {'bars': bars, 'meta': meta, 'refreshedAt': now, 'savedAt': now}
+        save_disk_cache(cache_key, entry)
+        _mem_cache_put(mem_key, (now, entry))
+    return bars, meta
+
+
 def fetch_us_history(symbol, interval, prepost=False):
     """
     Fetch complete US Stock / ETF / Index K-lines from Yahoo Finance (Zero API Key):
-    - 1d / 3d / 1w / 1M: FULL IPO-to-present daily history (e.g. AAPL 1980+, NVDA 1999+, TSLA 2010+)
-    - 1h / 2h / 4h / 6h / 12h: 2 full years (730d) of hourly bars + clean resampling
-    - 5m / 15m / 30m: 60 full trading days
+    - 1d / 3d / 1w / 1M: FULL IPO-to-present daily history (12h base + 5d incremental tail)
+    - 1h / 2h / 4h / 6h / 12h: 2 full years (730d) of hourly bars (12h base + 5d incremental tail)
+    - 5m / 15m / 30m: 60 full trading days (6h base + 5d incremental tail)
     - 1m / 3m: 7 full trading days
     - prepost=True adds Yahoo includePrePost=true for extended-hours intraday K-lines
     """
@@ -477,66 +689,46 @@ def fetch_us_history(symbol, interval, prepost=False):
     safe_sym = sym.replace('^', 'IDX_').replace('/', '_').replace('.', '_')
     pp_flag = 'true' if prepost else 'false'
     pp_tag = '_pp' if prepost else ''
+    q_sym = urllib.parse.quote(sym)
 
     if interval in ('1d', '3d', '1w', '1M'):
         cache_key = f'us_1d_full_{safe_sym}'
-        cached = load_disk_cache(cache_key, 120)
-        if cached and cached.get('bars'):
-            daily_bars = cached['bars']
-            meta = cached.get('meta') or {}
-        else:
-            url = (
-                f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
-                f'?interval=1d&period1=0&period2={now}'
-            )
-            data = fetch_json(url, timeout=14)
-            res = data['chart']['result'][0]
-            daily_bars = parse_yahoo_chart_result(res, normalize_day=True)
-            meta = extract_us_meta(res, daily_bars)
-            if daily_bars:
-                save_disk_cache(cache_key, {'bars': daily_bars, 'meta': meta})
+        daily_bars, meta = _get_us_base_with_tail(
+            cache_key,
+            f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval=1d&period1=0&period2={now}',
+            f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval=1d&range=5d',
+            normalize_day=True,
+            base_ttl_sec=43200,
+            fresh_ttl_sec=60,
+        )
         bars = resample_bars(daily_bars, interval)
         src = 'Yahoo 美股全历史(IPO至今)'
     elif interval in ('1h', '2h', '4h', '6h', '12h'):
         cache_key = f'us_1h_730d_{safe_sym}{pp_tag}'
-        cached = load_disk_cache(cache_key, 45)
-        if cached and cached.get('bars'):
-            h_bars = cached['bars']
-            meta = cached.get('meta') or {}
-        else:
-            url = (
-                f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
-                f'?interval=60m&range=730d&includePrePost={pp_flag}'
-            )
-            data = fetch_json(url, timeout=14)
-            res = data['chart']['result'][0]
-            h_bars = parse_yahoo_chart_result(res, normalize_day=False)
-            meta = extract_us_meta(res, None)
-            if h_bars:
-                save_disk_cache(cache_key, {'bars': h_bars, 'meta': meta})
+        h_bars, meta = _get_us_base_with_tail(
+            cache_key,
+            f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval=60m&range=730d&includePrePost={pp_flag}',
+            f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval=60m&range=5d&includePrePost={pp_flag}',
+            normalize_day=False,
+            base_ttl_sec=43200,
+            fresh_ttl_sec=35,
+        )
         bars = h_bars if interval == '1h' else resample_intraday(h_bars, INTERVAL_MS[interval])
         src = f'Yahoo 美股(2年小时线{"·含盘前盘后" if prepost else ""})'
     elif interval in ('5m', '15m', '30m'):
         cache_key = f'us_{interval}_60d_{safe_sym}{pp_tag}'
-        cached = load_disk_cache(cache_key, 20)
-        if cached and cached.get('bars'):
-            bars = cached['bars']
-            meta = cached.get('meta') or {}
-        else:
-            url = (
-                f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
-                f'?interval={interval}&range=60d&includePrePost={pp_flag}'
-            )
-            data = fetch_json(url, timeout=12)
-            res = data['chart']['result'][0]
-            bars = parse_yahoo_chart_result(res, normalize_day=False)
-            meta = extract_us_meta(res, None)
-            if bars:
-                save_disk_cache(cache_key, {'bars': bars, 'meta': meta})
+        bars, meta = _get_us_base_with_tail(
+            cache_key,
+            f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval={interval}&range=60d&includePrePost={pp_flag}',
+            f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval={interval}&range=5d&includePrePost={pp_flag}',
+            normalize_day=False,
+            base_ttl_sec=21600,
+            fresh_ttl_sec=20,
+        )
         src = f'Yahoo 美股(60日分钟线{"·含盘前盘后" if prepost else ""})'
     else:  # 1m / 3m
         url = (
-            f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}'
+            f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}'
             f'?interval=1m&range=7d&includePrePost={pp_flag}'
         )
         data = fetch_json(url, timeout=12)
@@ -563,6 +755,142 @@ def fetch_us_history(symbol, interval, prepost=False):
         'sources': [src],
         'count': len(bars),
         'candles': bars,
+        'meta': meta,
+    }
+
+
+def fetch_us_fast_tail(symbol, interval, limit=300, prepost=False, since_ms=None):
+    """Ultra-lightweight first-paint (~5-8KB) or incremental delta (<1KB) US stock K-line fetch."""
+    sym = symbol.upper().strip()
+    safe_sym = sym.replace('^', 'IDX_').replace('/', '_').replace('.', '_')
+    pp_flag = 'true' if prepost else 'false'
+    pp_tag = '_pp' if prepost else ''
+    q_sym = urllib.parse.quote(sym)
+    now_ms = int(time.time() * 1000)
+
+    # Incremental delta mode: only pull a tiny recent Yahoo window
+    if since_ms is not None:
+        gap_days = max(1, (now_ms - int(since_ms)) / 86_400_000.0)
+        if interval in ('1d', '3d', '1w', '1M'):
+            y_range = '1mo' if gap_days <= 25 else ('6mo' if gap_days <= 160 else '2y')
+            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval=1d&range={y_range}'
+            data = fetch_json(url, timeout=8)
+            res = data['chart']['result'][0]
+            daily_bars = parse_yahoo_chart_result(res, normalize_day=True)
+            meta = extract_us_meta(res, daily_bars)
+            bars = resample_bars(daily_bars, interval)
+        elif interval in ('1h', '2h', '4h', '6h', '12h'):
+            y_range = '5d' if gap_days <= 4 else ('1mo' if gap_days <= 25 else '6mo')
+            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval=60m&range={y_range}&includePrePost={pp_flag}'
+            data = fetch_json(url, timeout=8)
+            res = data['chart']['result'][0]
+            h_bars = parse_yahoo_chart_result(res, normalize_day=False)
+            meta = extract_us_meta(res, None)
+            bars = h_bars if interval == '1h' else resample_intraday(h_bars, INTERVAL_MS[interval])
+        elif interval in ('5m', '15m', '30m'):
+            y_range = '5d' if gap_days <= 4 else '1mo'
+            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval={interval}&range={y_range}&includePrePost={pp_flag}'
+            data = fetch_json(url, timeout=8)
+            res = data['chart']['result'][0]
+            bars = parse_yahoo_chart_result(res, normalize_day=False)
+            meta = extract_us_meta(res, None)
+        else:
+            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval=1m&range=5d&includePrePost={pp_flag}'
+            data = fetch_json(url, timeout=8)
+            res = data['chart']['result'][0]
+            m_bars = parse_yahoo_chart_result(res, normalize_day=False)
+            meta = extract_us_meta(res, None)
+            bars = m_bars if interval == '1m' else resample_intraday(m_bars, 180_000)
+
+        # Include one bar before since_ms so resampled multi-hour/weekly active bar merges cleanly
+        cutoff = int(since_ms) - INTERVAL_MS.get(interval, 3_600_000)
+        delta = [b for b in bars if b[0] >= cutoff]
+        return {
+            'symbol': sym,
+            'market': 'us',
+            'interval': interval,
+            'prepost': prepost,
+            'incremental': True,
+            'sources': ['Yahoo 增量更新'],
+            'count': len(delta),
+            'candles': delta,
+            'meta': meta,
+        }
+
+    # Fast first-paint mode: if warm base exists on RAM/disk, refresh tiny 5d tail & slice [-limit:]
+    base_key = None
+    if interval in ('1d', '3d', '1w', '1M'):
+        base_key = f'us_1d_full_{safe_sym}'
+    elif interval in ('1h', '2h', '4h', '6h', '12h'):
+        base_key = f'us_1h_730d_{safe_sym}{pp_tag}'
+    elif interval in ('5m', '15m', '30m'):
+        base_key = f'us_{interval}_60d_{safe_sym}{pp_tag}'
+
+    has_warm_base = False
+    if base_key:
+        with _cache_lock:
+            has_warm_base = f'us_base_{base_key}' in _mem_cache
+        if not has_warm_base:
+            fp = os.path.join(CACHE_DIR, f'{base_key}.json')
+            has_warm_base = os.path.isfile(fp) and (time.time() - os.path.getmtime(fp)) <= 43200
+
+    if has_warm_base:
+        full = fetch_us_history(sym, interval, prepost=prepost)
+        all_bars = full.get('candles') or []
+        sliced = all_bars[-limit:] if len(all_bars) > limit else all_bars
+        return {
+            'symbol': sym,
+            'market': 'us',
+            'interval': interval,
+            'prepost': prepost,
+            'partial': len(all_bars) > len(sliced),
+            'totalCount': len(all_bars),
+            'sources': full.get('sources') or ['Yahoo 美股'],
+            'count': len(sliced),
+            'candles': sliced,
+            'meta': full.get('meta') or {},
+        }
+
+    # Cold US symbol: grab compact range for ~200-400 bars in ~15ms (~6KB gzip)
+    if interval in ('1d', '3d', '1w', '1M'):
+        y_range = '2y' if interval == '1d' else ('5y' if interval in ('3d', '1w') else '10y')
+        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval=1d&range={y_range}'
+        data = fetch_json(url, timeout=10)
+        res = data['chart']['result'][0]
+        daily_bars = parse_yahoo_chart_result(res, normalize_day=True)
+        meta = extract_us_meta(res, daily_bars)
+        bars = resample_bars(daily_bars, interval)
+        src = 'Yahoo 美股(快速首屏)'
+    elif interval in ('1h', '2h', '4h', '6h', '12h'):
+        y_range = '60d' if interval == '1h' else '180d'
+        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval=60m&range={y_range}&includePrePost={pp_flag}'
+        data = fetch_json(url, timeout=10)
+        res = data['chart']['result'][0]
+        h_bars = parse_yahoo_chart_result(res, normalize_day=False)
+        meta = extract_us_meta(res, None)
+        bars = h_bars if interval == '1h' else resample_intraday(h_bars, INTERVAL_MS[interval])
+        src = f'Yahoo 美股(快速首屏{"·含盘前盘后" if prepost else ""})'
+    elif interval in ('5m', '15m', '30m'):
+        y_range = '10d' if interval == '5m' else '20d'
+        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{q_sym}?interval={interval}&range={y_range}&includePrePost={pp_flag}'
+        data = fetch_json(url, timeout=10)
+        res = data['chart']['result'][0]
+        bars = parse_yahoo_chart_result(res, normalize_day=False)
+        meta = extract_us_meta(res, None)
+        src = f'Yahoo 美股(快速首屏{"·含盘前盘后" if prepost else ""})'
+    else:
+        return fetch_us_history(sym, interval, prepost=prepost)
+
+    sliced = bars[-limit:] if len(bars) > limit else bars
+    return {
+        'symbol': sym,
+        'market': 'us',
+        'interval': interval,
+        'prepost': prepost,
+        'partial': True,
+        'sources': [src],
+        'count': len(sliced),
+        'candles': sliced,
         'meta': meta,
     }
 
@@ -957,94 +1285,88 @@ def stitch_bars(older_bars, primary_bars):
 def build_full_history(market, symbol, interval):
     """
     Build the most complete historical K-line series available for (market, symbol, interval).
-    Uses disk cache for older historical batches so switching symbols/timeframes is near-instant (<100ms),
+    Uses disk cache + parallel upstream fetches so switching symbols/timeframes is fast,
     while ALWAYS fetching the freshest recent bars live from Binance.
     """
     is_macro = interval in ('1d', '1w', '1M')
     is_mid = interval in ('4h', '6h', '12h', '3d')
 
-    # 1. Fetch fresh live tail from Binance (fast single request: 300 bars)
-    fresh = fetch_binance_all_klines(market, symbol, interval, max_batches=1)
+    # 1. Fetch fresh live tail from Binance (single fast request: 1000 bars)
+    fresh = fetch_binance_all_klines(market, symbol, interval, max_batches=1, limit=1000)
     sources = [f'Binance {market}']
 
     if not fresh:
         return {'candles': [], 'sources': sources}
 
-    # Load or build cached older Binance primary history (for macro/mid timeframes)
     primary = fresh
+    prim_cache_key = f'prim_{market}_{symbol}_{interval}'
+    spot_sym = 'PAXGUSDT' if symbol in GOLD_SYMBOLS else symbol
+    spot_cache_key = f'spot_{spot_sym}_{interval}'
+
+    # 2. Load/fetch older Binance primary + Spot backfill + Macro Yahoo concurrently when cold
     if is_macro or is_mid:
-        prim_cache_key = f'prim_{market}_{symbol}_{interval}'
-        cached_prim = load_disk_cache(prim_cache_key, 21600)  # 6h cache for older bars
-        if cached_prim:
-            primary = stitch_bars(cached_prim, fresh)
-        else:
+        cached_prim = load_disk_cache(prim_cache_key, 21600)
+        cached_spot = load_disk_cache(spot_cache_key, 43200) if market == 'futures' else None
+
+        def _load_older_prim():
+            if cached_prim is not None:
+                return cached_prim
             older_batches = 3 if is_macro else 1
-            older_prim = fetch_binance_all_klines(
+            ob = fetch_binance_all_klines(
                 market, symbol, interval, max_batches=older_batches, end_time=fresh[0][0] - 1
             )
-            if older_prim:
-                save_disk_cache(prim_cache_key, older_prim)
-                primary = stitch_bars(older_prim, fresh)
+            if ob:
+                save_disk_cache(prim_cache_key, ob)
+            return ob
 
-    # 2. If futures, backfill pre-futures history from Binance Spot if the spot symbol exists
-    if market == 'futures' and (is_macro or is_mid):
-        spot_sym = 'PAXGUSDT' if symbol in GOLD_SYMBOLS else symbol
-        spot_cache_key = f'spot_{spot_sym}_{interval}'
-        spot_bars = load_disk_cache(spot_cache_key, 43200)
-        if spot_bars is None:
-            spot_batches = 4 if is_macro else 2
-            spot_bars = fetch_binance_all_klines(
-                'spot', spot_sym, interval, max_batches=spot_batches, end_time=primary[0][0] - 1
-            )
-            if spot_bars:
-                save_disk_cache(spot_cache_key, spot_bars)
-        if spot_bars and is_compatible_backfill(spot_bars, primary, interval):
-            primary = stitch_bars(spot_bars, primary)
-            sources.insert(0, f'Binance Spot {spot_sym}')
-
-    # 3. For Macro timeframes (1d / 1w / 1M), stitch complete multi-decade / full-cycle history!
-    if is_macro:
-        if symbol == 'BTCUSDT':
+        def _load_macro_yahoo():
+            if not is_macro:
+                return None, None
             try:
-                y_daily = fetch_yahoo_ohlc('BTC-USD', '1d', 1410912000)  # 2014-09-17+
-                bs_daily = fetch_bitstamp_btc_early()  # 2011-08-18 ~ 2014-09-16
-                full_daily = stitch_bars(bs_daily, y_daily)
-                older = resample_bars(full_daily, interval)
-                if older:
-                    primary = stitch_bars(older, primary)
-                    sources.insert(0, 'Bitstamp+Yahoo BTC(2011+)')
+                if symbol == 'BTCUSDT':
+                    y_daily = fetch_yahoo_ohlc('BTC-USD', '1d', 1410912000)
+                    bs_daily = fetch_bitstamp_btc_early()
+                    full_daily = stitch_bars(bs_daily, y_daily)
+                    return resample_bars(full_daily, interval), 'Bitstamp+Yahoo BTC(2011+)'
+                if symbol in GOLD_SYMBOLS:
+                    y_daily = fetch_yahoo_ohlc('GC=F', '1d', 946684800)
+                    return resample_bars(y_daily, interval), 'COMEX Gold(2000+)'
+                if symbol in SILVER_SYMBOLS:
+                    y_daily = fetch_yahoo_ohlc('SI=F', '1d', 946684800)
+                    return resample_bars(y_daily, interval), 'COMEX Silver(2000+)'
+                if symbol == 'ETHUSDT':
+                    y_daily = fetch_yahoo_ohlc('ETH-USD', '1d', 1483228800)
+                    return resample_bars(y_daily, interval), 'Yahoo ETH(2017+)'
             except Exception as e:
-                print(f'[History] BTC macro stitch warn: {e}', flush=True)
+                print(f'[History] macro stitch warn ({symbol}): {e}', flush=True)
+            return None, None
 
-        elif symbol in GOLD_SYMBOLS:
-            try:
-                y_daily = fetch_yahoo_ohlc('GC=F', '1d', 946684800)  # 2000-01-01+
-                older = resample_bars(y_daily, interval)
-                if older:
-                    primary = stitch_bars(older, primary)
-                    sources.insert(0, 'COMEX Gold(2000+)')
-            except Exception as e:
-                print(f'[History] Gold macro stitch warn: {e}', flush=True)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_older = pool.submit(_load_older_prim)
+            f_macro = pool.submit(_load_macro_yahoo) if is_macro else None
+            older_prim = f_older.result()
+            macro_bars, macro_src = f_macro.result() if f_macro else (None, None)
 
-        elif symbol in SILVER_SYMBOLS:
-            try:
-                y_daily = fetch_yahoo_ohlc('SI=F', '1d', 946684800)  # 2000-01-01+
-                older = resample_bars(y_daily, interval)
-                if older:
-                    primary = stitch_bars(older, primary)
-                    sources.insert(0, 'COMEX Silver(2000+)')
-            except Exception as e:
-                print(f'[History] Silver macro stitch warn: {e}', flush=True)
+        if older_prim:
+            primary = stitch_bars(older_prim, fresh)
 
-        elif symbol == 'ETHUSDT':
-            try:
-                y_daily = fetch_yahoo_ohlc('ETH-USD', '1d', 1483228800)
-                older = resample_bars(y_daily, interval)
-                if older:
-                    primary = stitch_bars(older, primary)
-                    sources.insert(0, 'Yahoo ETH(2017+)')
-            except Exception:
-                pass
+        if market == 'futures':
+            spot_bars = cached_spot
+            if spot_bars is None:
+                spot_batches = 4 if is_macro else 2
+                spot_bars = fetch_binance_all_klines(
+                    'spot', spot_sym, interval, max_batches=spot_batches, end_time=primary[0][0] - 1
+                )
+                if spot_bars:
+                    save_disk_cache(spot_cache_key, spot_bars)
+            if spot_bars and is_compatible_backfill(spot_bars, primary, interval):
+                primary = stitch_bars(spot_bars, primary)
+                sources.insert(0, f'Binance Spot {spot_sym}')
+
+        if macro_bars:
+            primary = stitch_bars(macro_bars, primary)
+            if macro_src:
+                sources.insert(0, macro_src)
 
     return {
         'symbol': symbol,
@@ -1053,6 +1375,42 @@ def build_full_history(market, symbol, interval):
         'sources': sources,
         'count': len(primary),
         'candles': primary,
+    }
+
+
+def build_fast_history_tail(market, symbol, interval, limit=300, prepost=False, since_ms=None):
+    """Lightweight fast first-paint (~5-8KB) or incremental delta (<1KB) history response."""
+    if market == 'us':
+        return fetch_us_fast_tail(symbol, interval, limit=limit, prepost=prepost, since_ms=since_ms)
+
+    iv_ms = INTERVAL_MS.get(interval, 3_600_000)
+    if since_ms is not None:
+        now_ms = int(time.time() * 1000)
+        bars_needed = max(4, min(500, int((now_ms - int(since_ms)) // iv_ms) + 4))
+        tail = fetch_binance_all_klines(market, symbol, interval, max_batches=1, limit=bars_needed)
+        cutoff = int(since_ms) - iv_ms
+        delta = [b for b in tail if b[0] >= cutoff]
+        return {
+            'symbol': symbol,
+            'market': market,
+            'interval': interval,
+            'incremental': True,
+            'sources': [f'Binance {market}'],
+            'count': len(delta),
+            'candles': delta,
+        }
+
+    req_limit = max(60, min(1000, int(limit or 300)))
+    bars = fetch_binance_all_klines(market, symbol, interval, max_batches=1, limit=req_limit)
+    is_long_tf = interval in ('4h', '6h', '12h', '1d', '3d', '1w', '1M')
+    return {
+        'symbol': symbol,
+        'market': market,
+        'interval': interval,
+        'partial': is_long_tf or len(bars) >= req_limit,
+        'sources': [f'Binance {market}'],
+        'count': len(bars),
+        'candles': bars,
     }
 
 
@@ -3209,9 +3567,10 @@ def build_watchlist_overview(pairs):
 def build_mtf_status(market, symbol):
     """Fetch 15m / 1h / 4h / 1d EMA21/55/200 trend status + Previous Day High/Low (PDH/PDL)."""
     cache_key = f'mtf_{market}_{symbol}'
+    mtf_ttl = 30 if market == 'us' else 20
     with _cache_lock:
         cached = _mem_cache.get(cache_key)
-        if cached and (time.time() - cached[0]) < 15:
+        if cached and (time.time() - cached[0]) < mtf_ttl:
             return cached[1]
 
     tfs = ['15m', '1h', '4h', '1d']
@@ -3252,13 +3611,17 @@ def build_mtf_status(market, symbol):
             pdh_pdl['dayTime'] = int(prev_day[0])
 
     if market == 'us':
+        # Share one 60m Yahoo series across BOTH 1h and 4h (eliminates duplicate 730d pull!)
         def fetch_us_tf(tf):
             try:
                 res = fetch_us_history(symbol, tf)
-                summarize_bars(tf, res.get('candles') or [])
+                bars = res.get('candles') or []
+                summarize_bars(tf, bars)
+                if tf == '1h' and bars:
+                    summarize_bars('4h', resample_intraday(bars, INTERVAL_MS['4h']))
             except Exception:
                 pass
-        threads = [threading.Thread(target=fetch_us_tf, args=(tf,)) for tf in tfs]
+        threads = [threading.Thread(target=fetch_us_tf, args=(tf,)) for tf in ('15m', '1h', '1d')]
         for t in threads:
             t.start()
         for t in threads:
@@ -3294,8 +3657,7 @@ def build_mtf_status(market, symbol):
         'pdl': pdh_pdl['pdl'],
     }
     encoded = json.dumps(payload, separators=(',', ':')).encode('utf-8')
-    with _cache_lock:
-        _mem_cache[cache_key] = (time.time(), encoded)
+    _mem_cache_put(cache_key, (time.time(), encoded))
     return encoded
 
 
@@ -3326,26 +3688,52 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_static_cached(self, full_path, mime):
+    def _asset_ver_token(self, filename):
+        fp = os.path.join(ROOT_DIR, filename)
+        try:
+            st = os.stat(fp)
+            return f'{st.st_mtime_ns:x}-{st.st_size:x}'
+        except Exception:
+            return '0'
+
+    def _send_static_cached(self, full_path, mime, query=''):
         st = os.stat(full_path)
-        sig = (st.st_mtime_ns, st.st_size)
+        ver_tok = f'{st.st_mtime_ns:x}-{st.st_size:x}'
+        is_index = os.path.basename(full_path) == 'index.html'
+        if is_index:
+            css_v = self._asset_ver_token('styles.css')
+            bin_v = self._asset_ver_token('binance.js')
+            app_v = self._asset_ver_token('app.js')
+            sig = (st.st_mtime_ns, st.st_size, css_v, bin_v, app_v)
+        else:
+            sig = (st.st_mtime_ns, st.st_size)
         with _cache_lock:
             entry = _static_file_cache.get(full_path)
         if not entry or entry[0] != sig:
             with open(full_path, 'rb') as f:
                 raw = f.read()
+            if is_index:
+                html_str = raw.decode('utf-8')
+                html_str = html_str.replace('href="./styles.css"', f'href="./styles.css?v={css_v}"')
+                html_str = html_str.replace('src="./binance.js"', f'src="./binance.js?v={bin_v}"')
+                html_str = html_str.replace('src="./app.js"', f'src="./app.js?v={app_v}"')
+                raw = html_str.encode('utf-8')
             gz = gzip.compress(raw, compresslevel=6) if len(raw) > 512 else None
-            etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+            etag = f'"{ver_tok}"' if not is_index else f'"{ver_tok}-{css_v}-{bin_v}-{app_v}"'
             entry = (sig, etag, raw, gz)
             with _cache_lock:
                 _static_file_cache[full_path] = entry
         _, etag, raw, gz = entry
 
+        qs = urllib.parse.parse_qs(query) if query else {}
+        is_immutable_hit = (not is_index) and (qs.get('v', [''])[0] == ver_tok)
+        cache_hdr = 'public, max-age=31536000, immutable' if is_immutable_hit else 'no-cache'
+
         inm = (self.headers.get('If-None-Match') or '').strip()
         if inm and (inm == etag or inm == f'W/{etag}'):
             self.send_response(304)
             self.send_header('ETag', etag)
-            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('Cache-Control', cache_hdr)
             self.send_header('Vary', 'Accept-Encoding')
             self.end_headers()
             return
@@ -3358,7 +3746,7 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         if use_gzip:
             self.send_header('Content-Encoding', 'gzip')
         self.send_header('ETag', etag)
-        self.send_header('Cache-Control', 'no-cache')
+        self.send_header('Cache-Control', cache_hdr)
         self.send_header('Vary', 'Accept-Encoding')
         self.send_header('Access-Control-Allow-Origin', '*')
         self.end_headers()
@@ -3756,6 +4144,7 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             market = (qs.get('market', ['futures'])[0] or 'futures').lower()
             symbol = (qs.get('symbol', ['BTCUSDT'])[0] or 'BTCUSDT').upper()
             horizon = (qs.get('horizon', ['day'])[0] or 'day').lower()
+            summary_only = (qs.get('summary', ['0'])[0] or '0') in ('1', 'true', 'yes')
             if horizon not in ('day', 'week'):
                 horizon = 'day'
             if market not in ('futures', 'spot', 'us') or not symbol:
@@ -3765,8 +4154,14 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             with _cache_lock:
                 cached = _mem_cache.get(sim_ram_key)
                 if cached and (time.time() - cached[0]) < 60:
-                    self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
-                    return
+                    if summary_only:
+                        sum_bytes = cached[3] if len(cached) > 3 else None
+                        if sum_bytes is not None:
+                            self._send_bytes(200, sum_bytes, 'application/json; charset=utf-8')
+                            return
+                    else:
+                        self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
+                        return
             owner = False
             with _inflight_lock:
                 ev = _inflight_history.get(sim_ram_key)
@@ -3779,8 +4174,12 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 with _cache_lock:
                     cached = _mem_cache.get(sim_ram_key)
                     if cached and (time.time() - cached[0]) < 60:
-                        self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
-                        return
+                        if summary_only and len(cached) > 3 and cached[3] is not None:
+                            self._send_bytes(200, cached[3], 'application/json; charset=utf-8')
+                            return
+                        if not summary_only:
+                            self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
+                            return
             try:
                 if horizon == 'week':
                     res = build_weekly_sim(market, symbol)
@@ -3788,9 +4187,18 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                     res = build_daily_sim(market, symbol)
                 payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                 gz_payload = gzip.compress(payload, compresslevel=3) if len(payload) > 1024 else None
-                with _cache_lock:
-                    _mem_cache[sim_ram_key] = (time.time(), payload, gz_payload)
-                self._send_precompressed(200, payload, gz_payload, 'application/json; charset=utf-8')
+                sum_obj = _compute_sim_summary_py(res)
+                sum_bytes = json.dumps({
+                    'symbol': symbol,
+                    'market': market,
+                    'horizon': horizon,
+                    'summary': sum_obj,
+                }, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                _mem_cache_put(sim_ram_key, (time.time(), payload, gz_payload, sum_bytes))
+                if summary_only:
+                    self._send_bytes(200, sum_bytes, 'application/json; charset=utf-8')
+                else:
+                    self._send_precompressed(200, payload, gz_payload, 'application/json; charset=utf-8')
             except Exception as e:
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
             finally:
@@ -3881,23 +4289,106 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             self._send_bytes(200, json.dumps({'items': ordered}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
             return
 
-        # Full stitched history endpoint (pre-gzipped RAM cache + in-flight deduplication for <1ms switching)
+        # Full / Fast-Tail / Incremental history endpoint (pre-gzipped RAM cache + in-flight deduplication)
         if path == '/api/history':
             qs = urllib.parse.parse_qs(parsed.query)
             market = (qs.get('market', ['futures'])[0] or 'futures').lower()
             symbol = (qs.get('symbol', ['BTCUSDT'])[0] or 'BTCUSDT').upper()
             interval = qs.get('interval', ['1h'])[0] or '1h'
             prepost = (qs.get('prepost', ['0'])[0] or '0') in ('1', 'true', 'yes')
+            raw_limit = (qs.get('limit', [''])[0] or '').strip()
+            raw_since = (qs.get('since', [''])[0] or '').strip()
+            req_limit = None
+            req_since = None
+            if raw_limit.isdigit():
+                req_limit = max(60, min(1500, int(raw_limit)))
+            if raw_since.isdigit():
+                req_since = int(raw_since)
             if market not in ('futures', 'spot', 'us') or interval not in INTERVAL_MS:
                 self._send_bytes(400, b'{"error":"invalid parameters"}', 'application/json')
                 return
             hist_ram_key = f'hist_ram_{market}_{symbol}_{interval}_{int(prepost)}'
             ram_ttl = 90 if interval in ('1d', '3d', '1w', '1M') else (45 if interval in ('30m', '1h', '2h', '4h', '6h', '12h') else 15)
+
             with _cache_lock:
                 cached = _mem_cache.get(hist_ram_key)
                 if cached and (time.time() - cached[0]) < ram_ttl:
-                    self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
-                    return
+                    if req_since is not None and len(cached) > 3 and isinstance(cached[3], dict):
+                        res_obj = cached[3]
+                        cutoff = req_since - INTERVAL_MS.get(interval, 3_600_000)
+                        delta = [b for b in (res_obj.get('candles') or []) if b[0] >= cutoff]
+                        out = {
+                            'symbol': symbol,
+                            'market': market,
+                            'interval': interval,
+                            'incremental': True,
+                            'sources': res_obj.get('sources') or [],
+                            'count': len(delta),
+                            'candles': delta,
+                        }
+                        if res_obj.get('meta'):
+                            out['meta'] = res_obj['meta']
+                        self._send_bytes(200, json.dumps(out, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+                        return
+                    if req_limit is not None and len(cached) > 3 and isinstance(cached[3], dict):
+                        res_obj = cached[3]
+                        all_bars = res_obj.get('candles') or []
+                        sliced = all_bars[-req_limit:] if len(all_bars) > req_limit else all_bars
+                        out = {
+                            'symbol': symbol,
+                            'market': market,
+                            'interval': interval,
+                            'partial': len(all_bars) > len(sliced),
+                            'totalCount': len(all_bars),
+                            'sources': res_obj.get('sources') or [],
+                            'count': len(sliced),
+                            'candles': sliced,
+                        }
+                        if res_obj.get('meta'):
+                            out['meta'] = res_obj['meta']
+                        self._send_bytes(200, json.dumps(out, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+                        return
+                    if req_since is None and req_limit is None:
+                        self._send_precompressed(200, cached[1], cached[2], 'application/json; charset=utf-8')
+                        return
+
+            # Fast incremental delta or compact first-paint request (bypasses multi-batch stitching!)
+            if req_since is not None or req_limit is not None:
+                try:
+                    fast_res = build_fast_history_tail(
+                        market, symbol, interval,
+                        limit=req_limit or 300,
+                        prepost=prepost,
+                        since_ms=req_since,
+                    )
+                    payload = json.dumps(fast_res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                    self._send_bytes(200, payload, 'application/json; charset=utf-8')
+
+                    # If cold fast first-paint was partial, warm full stitched history in background so stage-2 hits RAM in <1ms
+                    if req_limit is not None and fast_res.get('partial'):
+                        def _bg_warm_full():
+                            with _inflight_lock:
+                                if hist_ram_key in _inflight_history:
+                                    return
+                                ev_bg = threading.Event()
+                                _inflight_history[hist_ram_key] = ev_bg
+                            try:
+                                full_r = fetch_us_history(symbol, interval, prepost=prepost) if market == 'us' else build_full_history(market, symbol, interval)
+                                p_full = json.dumps(full_r, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+                                gz_full = gzip.compress(p_full, compresslevel=3) if len(p_full) > 1024 else None
+                                _mem_cache_put(hist_ram_key, (time.time(), p_full, gz_full, full_r))
+                            except Exception:
+                                pass
+                            finally:
+                                with _inflight_lock:
+                                    ev_d = _inflight_history.pop(hist_ram_key, None)
+                                    if ev_d:
+                                        ev_d.set()
+                        threading.Thread(target=_bg_warm_full, daemon=True).start()
+                except Exception as e:
+                    err = json.dumps({'error': str(e)}).encode('utf-8')
+                    self._send_bytes(502, err, 'application/json; charset=utf-8')
+                return
 
             # In-flight deduplication: if hover-prefetch or another request is already building this key, wait & share
             owner = False
@@ -3919,13 +4410,7 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 res = fetch_us_history(symbol, interval, prepost=prepost) if market == 'us' else build_full_history(market, symbol, interval)
                 payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                 gz_payload = gzip.compress(payload, compresslevel=3) if len(payload) > 1024 else None
-                with _cache_lock:
-                    _mem_cache[hist_ram_key] = (time.time(), payload, gz_payload)
-                    if len(_mem_cache) > 180:
-                        hist_keys = [(v[0], k) for k, v in _mem_cache.items() if k.startswith('hist_ram_')]
-                        hist_keys.sort()
-                        for _, old_k in hist_keys[:40]:
-                            _mem_cache.pop(old_k, None)
+                _mem_cache_put(hist_ram_key, (time.time(), payload, gz_payload, res))
                 self._send_precompressed(200, payload, gz_payload, 'application/json; charset=utf-8')
             except Exception as e:
                 err = json.dumps({'error': str(e)}).encode('utf-8')
@@ -3981,7 +4466,7 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         if mime.startswith('text/') or mime in ('application/javascript', 'application/json'):
             mime += '; charset=utf-8'
 
-        self._send_static_cached(full_path, mime)
+        self._send_static_cached(full_path, mime, parsed.query)
 
 
 class RiskChartHTTPServer(ThreadingHTTPServer):

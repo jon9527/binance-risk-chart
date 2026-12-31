@@ -128,11 +128,139 @@
     return candles;
   }
 
+  const DIRECT_FAST_INTERVALS = new Set(['1m', '3m', '5m', '15m', '30m', '1h', '2h']);
+
+  function mergeCandlesByTime(base, incoming) {
+    if (!Array.isArray(base) || !base.length) return Array.isArray(incoming) ? incoming.map((c) => ({ ...c })) : [];
+    if (!Array.isArray(incoming) || !incoming.length) return base.map((c) => ({ ...c }));
+    const byT = new Map();
+    for (let i = 0; i < base.length; i++) byT.set(base[i].time, { ...base[i] });
+    for (let i = 0; i < incoming.length; i++) byT.set(incoming[i].time, { ...incoming[i] });
+    return Array.from(byT.values()).sort((a, b) => a.time - b.time);
+  }
+
+  /**
+   * Persistent IndexedDB K-line cache (60 most recent charts, compact 2D numeric arrays).
+   * Enables ~2-5ms instant switching across sessions & page reloads, paired with <1KB ?since= delta sync.
+   */
+  const ChartCacheDB = (() => {
+    const DB_NAME = 'riskchart_kline_cache_v1';
+    const STORE = 'charts';
+    const MAX_ENTRIES = 60;
+    const MAX_AGE_MS = 7 * 86400_000;
+    let dbPromise = null;
+    let writeCounter = 0;
+
+    function openDb() {
+      if (dbPromise) return dbPromise;
+      if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+      dbPromise = new Promise((resolve) => {
+        try {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(STORE)) {
+              db.createObjectStore(STORE, { keyPath: 'k' });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch (_) {
+          resolve(null);
+        }
+      });
+      return dbPromise;
+    }
+
+    async function get(key) {
+      const db = await openDb();
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(STORE, 'readonly');
+          const req = tx.objectStore(STORE).get(key);
+          req.onsuccess = () => {
+            const rec = req.result;
+            if (!rec || !Array.isArray(rec.b) || !rec.b.length) {
+              resolve(null);
+              return;
+            }
+            if (Date.now() - (rec.ts || 0) > MAX_AGE_MS) {
+              resolve(null);
+              return;
+            }
+            resolve({
+              ts: Number(rec.ts) || 0,
+              candles: rec.b.map((r) => ({
+                time: r[0],
+                open: r[1],
+                high: r[2],
+                low: r[3],
+                close: r[4],
+                volume: r[5],
+              })),
+              sources: Array.isArray(rec.s) ? rec.s : [],
+              meta: rec.m || null,
+              isFull: Boolean(rec.f),
+            });
+          };
+          req.onerror = () => resolve(null);
+        } catch (_) {
+          resolve(null);
+        }
+      });
+    }
+
+    async function prune(db) {
+      try {
+        const tx = db.transaction(STORE, 'readwrite');
+        const store = tx.objectStore(STORE);
+        const allReq = store.getAll();
+        allReq.onsuccess = () => {
+          const rows = Array.isArray(allReq.result) ? allReq.result : [];
+          if (rows.length <= MAX_ENTRIES) return;
+          rows.sort((a, b) => (a.at || a.ts || 0) - (b.at || b.ts || 0));
+          const toDel = rows.slice(0, rows.length - MAX_ENTRIES);
+          for (const row of toDel) {
+            try { store.delete(row.k); } catch (_) {}
+          }
+        };
+      } catch (_) {}
+    }
+
+    function put(key, entry) {
+      if (!entry || !Array.isArray(entry.candles) || !entry.candles.length) return;
+      openDb().then((db) => {
+        if (!db) return;
+        try {
+          const bars = entry.candles.length > 6000 ? entry.candles.slice(-6000) : entry.candles;
+          const compact = bars.map((c) => [c.time, c.open, c.high, c.low, c.close, c.volume]);
+          const tx = db.transaction(STORE, 'readwrite');
+          tx.objectStore(STORE).put({
+            k: key,
+            ts: entry.ts || Date.now(),
+            at: Date.now(),
+            b: compact,
+            s: Array.isArray(entry.sources) ? entry.sources : [],
+            m: entry.meta || null,
+            f: Boolean(entry.isFull),
+          });
+          writeCounter += 1;
+          if (writeCounter % 10 === 0) prune(db);
+        } catch (_) {}
+      });
+    }
+
+    return { get, put };
+  })();
+
   class BinanceFeed {
     constructor() {
       this.ws = null;
       this.pollTimer = null;
       this.tickerTimer = null;
+      this.wsReconnectTimer = null;
+      this.stage2Timer = null;
       this.currentReqId = 0;
       this.catalogCache = {
         futures: { ts: 0, list: [] },
@@ -449,6 +577,14 @@
     }
 
     disconnect() {
+      if (this.wsReconnectTimer) {
+        clearTimeout(this.wsReconnectTimer);
+        this.wsReconnectTimer = null;
+      }
+      if (this.stage2Timer) {
+        clearTimeout(this.stage2Timer);
+        this.stage2Timer = null;
+      }
       if (this.ws) {
         this.ws.onclose = null;
         this.ws.onerror = null;
@@ -696,12 +832,15 @@
       return [];
     }
 
-    _saveHistoryCache(cacheKey, entry) {
+    _saveHistoryCache(cacheKey, entry, persistIdb = true) {
       this.historyCache.delete(cacheKey);
       this.historyCache.set(cacheKey, entry);
       if (this.historyCache.size > 64) {
         const firstKey = this.historyCache.keys().next().value;
         this.historyCache.delete(firstKey);
+      }
+      if (persistIdb) {
+        ChartCacheDB.put(cacheKey, entry);
       }
     }
 
@@ -709,6 +848,133 @@
       const key = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
       const hit = this.historyCache.get(key);
       if (hit && Date.now() - hit.ts < 600_000) return hit;
+      return null;
+    }
+
+    async _fetchBinanceDirectKlines(market, symbol, interval, limit = 300, timeoutMs = 2600) {
+      const ep = market === 'futures' ? 'fapi/v1/klines' : 'api/v3/klines';
+      const bases = market === 'futures'
+        ? ['https://fapi.binance.com']
+        : ['https://api.binance.com', 'https://data-api.binance.vision'];
+      const q = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${Math.max(4, Math.min(1000, Math.round(limit)))}`;
+      for (const base of bases) {
+        try {
+          const raw = await fetchJsonWithTimeout(`${base}/${q}`, timeoutMs);
+          if (Array.isArray(raw) && raw.length > 0) {
+            return parseKlines(raw);
+          }
+        } catch (_) {}
+      }
+      return null;
+    }
+
+    async fetchHistoryFast(market, symbol, interval, prepost = false, limit = 420) {
+      const cacheKey = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
+      const fastKey = `fast:${cacheKey}:${limit}`;
+      const existing = this.inflightHistory.get(fastKey);
+      if (existing) return existing;
+
+      const promise = (async () => {
+        let candles = null;
+        let historySources = [];
+        let usMeta = null;
+        let partial = false;
+
+        // 1. For crypto short/mid timeframes (no Yahoo 2011+ stitch needed), race direct Binance CORS API first (~220ms via VLESS!)
+        if ((market === 'futures' || market === 'spot') && DIRECT_FAST_INTERVALS.has(interval)) {
+          const directBars = await this._fetchBinanceDirectKlines(market, symbol, interval, limit, 2600);
+          if (directBars && directBars.length) {
+            candles = directBars;
+            historySources = [`Binance ${market}`];
+            partial = directBars.length >= limit;
+          }
+        }
+
+        // 2. Fallback / US / Macro: lightweight server /api/history?limit=300 (~5-8KB gzip)
+        if (!candles && IS_HTTP_ORIGIN) {
+          try {
+            const histUrl = `/api/history?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}${market === 'us' ? `&prepost=${prepost ? '1' : '0'}` : ''}`;
+            const data = await fetchJsonWithTimeout(histUrl, 12000);
+            if (data && Array.isArray(data.candles) && data.candles.length > 0) {
+              candles = parseKlines(data.candles);
+              historySources = data.sources || [];
+              if (data.meta) usMeta = data.meta;
+              partial = Boolean(data.partial);
+            }
+          } catch (err) {
+            console.warn('[BinanceFeed] fast /api/history failed:', err.message);
+          }
+        }
+
+        if (!candles && market !== 'us') {
+          const ep = market === 'futures' ? 'fapi/v1/klines' : 'api/v3/klines';
+          const query = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
+          try {
+            const raw = await fetchMarketEndpoint(market, query, 8000);
+            if (Array.isArray(raw) && raw.length > 0) {
+              candles = parseKlines(raw);
+              historySources = [`Binance ${market}`];
+              partial = candles.length >= limit;
+            }
+          } catch (_) {}
+        }
+
+        if (candles && candles.length > 0) {
+          const prev = this.historyCache.get(cacheKey);
+          const merged = (prev && prev.candles && prev.candles.length > candles.length)
+            ? mergeCandlesByTime(prev.candles, candles)
+            : candles;
+          const isFull = Boolean(prev?.isFull) || !partial;
+          this._saveHistoryCache(cacheKey, {
+            ts: Date.now(),
+            candles: merged.map((c) => ({ ...c })),
+            sources: historySources.length ? historySources : (prev?.sources || []),
+            meta: usMeta || prev?.meta || null,
+            isFull,
+          });
+          return { candles: merged, sources: historySources, meta: usMeta, partial: !isFull };
+        }
+        return null;
+      })();
+
+      this.inflightHistory.set(fastKey, promise);
+      promise.finally(() => {
+        if (this.inflightHistory.get(fastKey) === promise) {
+          this.inflightHistory.delete(fastKey);
+        }
+      });
+      return promise;
+    }
+
+    async fetchHistoryDelta(market, symbol, interval, sinceMs, prepost = false) {
+      if (!Number.isFinite(sinceMs) || sinceMs <= 0) return null;
+      const ivMs = intervalToMs(interval);
+      // For crypto short/mid intervals, fetch just the missing bars directly from Binance (~200B-2KB)
+      if ((market === 'futures' || market === 'spot') && DIRECT_FAST_INTERVALS.has(interval)) {
+        const barsNeeded = Math.max(4, Math.min(400, Math.ceil((Date.now() - sinceMs) / ivMs) + 4));
+        const directBars = await this._fetchBinanceDirectKlines(market, symbol, interval, barsNeeded, 2400);
+        if (directBars && directBars.length) {
+          const cutoff = sinceMs - ivMs;
+          return {
+            candles: directBars.filter((b) => b.time >= cutoff),
+            sources: [`Binance ${market}`],
+            meta: null,
+          };
+        }
+      }
+      if (IS_HTTP_ORIGIN) {
+        try {
+          const url = `/api/history?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&since=${Math.floor(sinceMs)}${market === 'us' ? `&prepost=${prepost ? '1' : '0'}` : ''}`;
+          const data = await fetchJsonWithTimeout(url, 10000);
+          if (data && Array.isArray(data.candles)) {
+            return {
+              candles: parseKlines(data.candles),
+              sources: data.sources || [],
+              meta: data.meta || null,
+            };
+          }
+        } catch (_) {}
+      }
       return null;
     }
 
@@ -722,7 +988,16 @@
         let historySources = [];
         let usMeta = null;
 
-        if (IS_HTTP_ORIGIN) {
+        // For short/mid crypto timeframes, direct 1000-bar Binance fetch avoids Tailscale bottleneck
+        if ((market === 'futures' || market === 'spot') && DIRECT_FAST_INTERVALS.has(interval)) {
+          const directFull = await this._fetchBinanceDirectKlines(market, symbol, interval, 1000, 3500);
+          if (directFull && directFull.length) {
+            candles = directFull;
+            historySources = [`Binance ${market}`];
+          }
+        }
+
+        if (!candles && IS_HTTP_ORIGIN) {
           try {
             const histUrl = `/api/history?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}${market === 'us' ? `&prepost=${prepost ? '1' : '0'}` : ''}`;
             const data = await fetchJsonWithTimeout(histUrl, 18000);
@@ -755,6 +1030,7 @@
             candles: candles.map((c) => ({ ...c })),
             sources: historySources,
             meta: usMeta,
+            isFull: true,
           });
           return { candles, sources: historySources, meta: usMeta };
         }
@@ -772,27 +1048,33 @@
 
     prefetchChart(market, symbol, interval, prepost = false) {
       if (!market || !symbol || !interval) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       const cacheKey = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
       const hit = this.historyCache.get(cacheKey);
       if (hit && Date.now() - hit.ts < 90_000) return;
-      if (this.inflightHistory.has(cacheKey)) return;
-      if (this.prefetchActive >= 2) return;
+      if (this.inflightHistory.has(cacheKey) || this.inflightHistory.has(`fast:${cacheKey}:420`)) return;
+      if (this.prefetchActive >= 1) return;
       this.prefetchActive += 1;
-      this.fetchHistoryOnce(market, symbol, interval, prepost, 500)
+      // Lightweight 420-bar prefetch (~9KB, enough for EMA200 + BOLL 400) instead of 150KB full histories
+      ChartCacheDB.get(cacheKey)
+        .then((idbHit) => {
+          if (idbHit && idbHit.candles && idbHit.candles.length) {
+            this._saveHistoryCache(cacheKey, idbHit, false);
+            return null;
+          }
+          return this.fetchHistoryFast(market, symbol, interval, prepost, 420);
+        })
         .catch(() => {})
         .finally(() => {
           this.prefetchActive = Math.max(0, this.prefetchActive - 1);
         });
     }
 
-    async load({ market, symbol, interval, prepost = false, limit = 500, onStatus, onCandleUpdate, onTradeTick, onTickerMeta, onBackgroundRefresh }) {
+    async load({ market, symbol, interval, prepost = false, limit = 420, onStatus, onCandleUpdate, onTradeTick, onTickerMeta, onBackgroundRefresh }) {
       this.disconnect();
       const reqId = ++this.currentReqId;
       const cacheKey = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
 
-      // Stale-While-Revalidate: serve cached chart immediately (<3ms) & start live stream right away!
-      const freshHit = this.historyCache.get(cacheKey);
-      const ageMs = freshHit ? Date.now() - freshHit.ts : Infinity;
       const freshTtl = market === 'us' ? 90_000 : (interval === '1d' || interval === '1w' || interval === '1M' ? 90_000 : 45_000);
       const warmTtl = 600_000;
 
@@ -800,22 +1082,43 @@
       let historySources = [];
       let usMeta = null;
       let fromCache = false;
-      let needsBgRefresh = false;
+      let needsDeltaRefresh = false;
+      let needsFullUpgrade = false;
 
+      // Layer 0: Synchronous RAM LRU cache (<1ms)
+      const freshHit = this.historyCache.get(cacheKey);
+      const ageMs = freshHit ? Date.now() - freshHit.ts : Infinity;
       if (freshHit && ageMs < warmTtl && freshHit.candles && freshHit.candles.length) {
         candles = freshHit.candles.map((c) => ({ ...c }));
         historySources = freshHit.sources || [];
         usMeta = freshHit.meta || null;
         fromCache = true;
-        needsBgRefresh = ageMs >= freshTtl;
+        needsDeltaRefresh = ageMs >= freshTtl;
+        needsFullUpgrade = !freshHit.isFull;
       } else {
-        if (onStatus) onStatus('connecting', '加载K线...');
-        const fetched = await this.fetchHistoryOnce(market, symbol, interval, prepost, limit);
+        // Layer 1: Persistent IndexedDB cache (~2-5ms instant paint across sessions!)
+        const idbHit = await ChartCacheDB.get(cacheKey);
         if (reqId !== this.currentReqId) return null;
-        if (fetched && fetched.candles && fetched.candles.length) {
-          candles = fetched.candles.map((c) => ({ ...c }));
-          historySources = fetched.sources || [];
-          usMeta = fetched.meta || null;
+        if (idbHit && idbHit.candles && idbHit.candles.length) {
+          candles = idbHit.candles.map((c) => ({ ...c }));
+          historySources = idbHit.sources || [];
+          usMeta = idbHit.meta || null;
+          this._saveHistoryCache(cacheKey, idbHit, false);
+          // fromCache stays false so app.js renders the IndexedDB hit immediately if memory missed
+          fromCache = false;
+          needsDeltaRefresh = true;
+          needsFullUpgrade = !idbHit.isFull;
+        } else {
+          // Layer 2 (Stage 1): Cold symbol -> ultra-fast 420-bar first paint (~9KB, covers EMA200 & BOLL 400)
+          if (onStatus) onStatus('connecting', '加载K线...');
+          const fast = await this.fetchHistoryFast(market, symbol, interval, prepost, limit || 420);
+          if (reqId !== this.currentReqId) return null;
+          if (fast && fast.candles && fast.candles.length) {
+            candles = fast.candles.map((c) => ({ ...c }));
+            historySources = fast.sources || [];
+            usMeta = fast.meta || null;
+            needsFullUpgrade = Boolean(fast.partial);
+          }
         }
       }
 
@@ -828,21 +1131,54 @@
         return { candles, isLive: false, sources: ['Demo'], fromCache: false };
       }
 
-      // Silent background refresh for warm cache hits (merges missed bars without resetting zoom/pan)
-      if (needsBgRefresh) {
-        this.fetchHistoryOnce(market, symbol, interval, prepost, limit)
-          .then((fresh) => {
-            if (reqId !== this.currentReqId || !fresh || !fresh.candles || !fresh.candles.length) return;
-            if (fresh.meta && onTickerMeta) onTickerMeta(fresh.meta);
+      // Stage 2A: Tiny incremental delta sync (<1KB) to fill any bars elapsed since local cache
+      if (needsDeltaRefresh && candles.length) {
+        const lastTs = candles[candles.length - 1].time;
+        this.fetchHistoryDelta(market, symbol, interval, lastTs, prepost)
+          .then((delta) => {
+            if (reqId !== this.currentReqId || !delta) return;
+            if (delta.meta && onTickerMeta) onTickerMeta(delta.meta);
+            if (!delta.candles || !delta.candles.length) return;
+            const curEntry = this.historyCache.get(cacheKey);
+            const baseList = curEntry?.candles || candles;
+            const merged = mergeCandlesByTime(baseList, delta.candles);
+            this._saveHistoryCache(cacheKey, {
+              ts: Date.now(),
+              candles: merged.map((c) => ({ ...c })),
+              sources: curEntry?.sources || historySources,
+              meta: delta.meta || curEntry?.meta || usMeta,
+              isFull: Boolean(curEntry?.isFull),
+            });
             if (onBackgroundRefresh) {
               onBackgroundRefresh({
-                candles: fresh.candles.map((c) => ({ ...c })),
-                sources: fresh.sources || [],
-                meta: fresh.meta || null,
+                candles: merged,
+                sources: curEntry?.sources || historySources,
+                meta: delta.meta || curEntry?.meta || usMeta,
               });
             }
           })
           .catch(() => {});
+      }
+
+      // Stage 2B: Silent background full-history upgrade (stitched multi-year / 1000+ bars) after first paint settles
+      if (needsFullUpgrade) {
+        this.stage2Timer = setTimeout(() => {
+          this.stage2Timer = null;
+          if (reqId !== this.currentReqId) return;
+          this.fetchHistoryOnce(market, symbol, interval, prepost, 1000)
+            .then((full) => {
+              if (reqId !== this.currentReqId || !full || !full.candles || !full.candles.length) return;
+              if (full.meta && onTickerMeta) onTickerMeta(full.meta);
+              if (onBackgroundRefresh) {
+                onBackgroundRefresh({
+                  candles: full.candles.map((c) => ({ ...c })),
+                  sources: full.sources || [],
+                  meta: full.meta || null,
+                });
+              }
+            })
+            .catch(() => {});
+        }, 420);
       }
 
       if (market === 'us') {
@@ -956,6 +1292,22 @@
           if (!this.pollTimer) {
             this.startRestPoller(market, symbol, interval, onCandleUpdate, onStatus, reqId);
           }
+          if (!this.wsReconnectTimer) {
+            this.wsReconnectTimer = setTimeout(() => {
+              this.wsReconnectTimer = null;
+              if (reqId !== this.currentReqId) return;
+              if (typeof document !== 'undefined' && document.hidden) {
+                this.wsReconnectTimer = setTimeout(() => {
+                  this.wsReconnectTimer = null;
+                  if (reqId === this.currentReqId) {
+                    this.connectWsOrPoll(market, symbol, interval, onCandleUpdate, onTradeTick, onStatus, reqId);
+                  }
+                }, 15_000);
+                return;
+              }
+              this.connectWsOrPoll(market, symbol, interval, onCandleUpdate, onTradeTick, onStatus, reqId);
+            }, 15_000);
+          }
         };
       } catch (_) {
         this.startRestPoller(market, symbol, interval, onCandleUpdate, onStatus, reqId);
@@ -969,7 +1321,7 @@
       if (onStatus) onStatus('live', market === 'futures' ? '代理高速实时' : '现货代理实时');
       let inFlight = false;
       this.pollTimer = setInterval(async () => {
-        if (reqId !== this.currentReqId || inFlight) return;
+        if (reqId !== this.currentReqId || inFlight || (typeof document !== 'undefined' && document.hidden)) return;
         inFlight = true;
         try {
           const raw = await fetchMarketEndpoint(market, query, 3500);
@@ -981,7 +1333,7 @@
         } finally {
           inFlight = false;
         }
-      }, 800);
+      }, 1000);
     }
 
     startDemoTicker(candles, onCandleUpdate, reqId) {
