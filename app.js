@@ -5812,10 +5812,10 @@
         const nextCls = `ticker-last ${lastCandle.close >= lastCandle.open ? 'up' : 'down'}`;
         if (el.tickerLastPrice.className !== nextCls) el.tickerLastPrice.className = nextCls;
       }
-      // Throttle browser tab title updates to <= 1Hz so macOS WindowServer stays idle
+      // Throttle browser tab title updates to 500ms so macOS WindowServer stays quiet without feeling laggy
       const nowTs = Date.now();
       const nextTitle = `${pTxt} · ${state.symbol} · RiskChart Pro`;
-      if (nextTitle !== lastDocTitle && (forceTitle || nowTs - lastDocTitleTs >= 1000)) {
+      if (nextTitle !== lastDocTitle && (forceTitle || nowTs - lastDocTitleTs >= 500)) {
         document.title = nextTitle;
         lastDocTitle = nextTitle;
         lastDocTitleTs = nowTs;
@@ -11763,9 +11763,11 @@
     });
   }
 
-  // Throttle passive WS aggTrade ticks to 4 FPS (250ms) so GPU/CPU stay cool while keeping 60 FPS user interaction
+  // Dual-tier live tick throttle: fast 100ms text price updates + smooth 150ms (~7 FPS) Canvas redraws
+  // Keeps Intel MacBook fans quiet while feeling snappy and responsive (user interaction stays 60 FPS)
   let liveTickTimer = null;
   let lastLiveTickFlushTs = 0;
+  let lastLiveDomTs = 0;
   let pendingTickPrice = null;
   function flushLiveTickNow(price, isNewBar = false) {
     if (liveTickTimer) {
@@ -11773,7 +11775,9 @@
       liveTickTimer = null;
     }
     pendingTickPrice = null;
-    lastLiveTickFlushTs = Date.now();
+    const now = Date.now();
+    lastLiveTickFlushTs = now;
+    lastLiveDomTs = now;
     if (!state.candles.length || document.hidden) return;
     if (!isNewBar) updateLastBarIndicators();
     updateTickerStrip();
@@ -11784,16 +11788,22 @@
   }
   function scheduleLiveTickFlush(price, isNewBar = false) {
     pendingTickPrice = price;
-    const elapsed = Date.now() - lastLiveTickFlushTs;
-    if (elapsed >= 250) {
+    const now = Date.now();
+    const elapsed = now - lastLiveTickFlushTs;
+    if (elapsed >= 150) {
       flushLiveTickNow(price, isNewBar);
       return;
+    }
+    // Keep top price ticker snappy (~100ms) with virtually zero GPU cost
+    if (now - lastLiveDomTs >= 100) {
+      lastLiveDomTs = now;
+      updateTickerStrip();
     }
     if (!liveTickTimer) {
       liveTickTimer = setTimeout(() => {
         liveTickTimer = null;
         if (pendingTickPrice !== null) flushLiveTickNow(pendingTickPrice, false);
-      }, 250 - elapsed);
+      }, 150 - elapsed);
     }
   }
 
