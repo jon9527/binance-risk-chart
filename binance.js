@@ -857,9 +857,9 @@
                 ? '美股盘后'
                 : '美股 Yahoo 行情';
         if (onStatus) onStatus('live', stateText);
-        // Poll live US quote every 6s
+        // Poll live US quote every 6s (paused when tab is hidden)
         this.pollTimer = setInterval(async () => {
-          if (reqId !== this.currentReqId) return;
+          if (reqId !== this.currentReqId || (typeof document !== 'undefined' && document.hidden)) return;
           try {
             const m = await this.fetchTickerMeta('us', symbol, prepost);
             if (reqId !== this.currentReqId || !m || !m.lastPrice) return;
@@ -871,7 +871,7 @@
       }
 
       const refreshMeta = async () => {
-        if (reqId !== this.currentReqId) return;
+        if (reqId !== this.currentReqId || (typeof document !== 'undefined' && document.hidden)) return;
         try {
           const meta = await this.fetchTickerMeta(market, symbol);
           if (reqId === this.currentReqId && onTickerMeta) onTickerMeta(meta);

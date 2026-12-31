@@ -1842,11 +1842,11 @@
 
   let rafPending = false;
   function scheduleRender() {
-    if (rafPending) return;
+    if (document.hidden || rafPending) return;
     rafPending = true;
     requestAnimationFrame(() => {
       rafPending = false;
-      render();
+      if (!document.hidden) render();
     });
   }
 
@@ -2612,17 +2612,9 @@
       const border = isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(148, 163, 184, 0.42)';
       const fg = '#f8fafc';
 
-      c.shadowColor = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(0, 0, 0, 0.36)';
-      c.shadowBlur = 5;
-      c.shadowOffsetX = 0;
-      c.shadowOffsetY = 1;
-
       c.fillStyle = bg;
       drawRoundRect(c, pillX, pillY, pillW, pillH, 5);
       c.fill();
-
-      c.shadowColor = 'transparent';
-      c.shadowBlur = 0;
 
       c.strokeStyle = border;
       c.lineWidth = 1;
@@ -2746,18 +2738,10 @@
     c.fillStyle = isLight ? '#ffffff' : '#0d1118';
     c.fillRect(plotW + 1, py - 2, AXIS_RIGHT_W - 2, totalH + 4);
 
-    // OpenMarket-style full rounded capsule for Live Price
-    c.shadowColor = isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(0, 0, 0, 0.42)';
-    c.shadowBlur = 6;
-    c.shadowOffsetX = 0;
-    c.shadowOffsetY = 1.5;
-
+    // OpenMarket-style full rounded capsule for Live Price (no shadowBlur to save GPU on Retina displays)
     c.fillStyle = fill;
     drawRoundRect(c, rx, py, rw, pillH, pillH / 2);
     c.fill();
-
-    c.shadowColor = 'transparent';
-    c.shadowBlur = 0;
 
     // Bold live price centered inside the capsule
     const fontPx = label.length >= 10 ? 10.5 : 11.5;
@@ -3088,17 +3072,9 @@
         const tx = Math.round(Math.max(4, Math.min(plotW - tw - 4, state.mouseX - tw / 2)));
         const ty = Math.round(totalPlotH + (AXIS_BOTTOM_H - pillH) / 2);
 
-        ctx.shadowColor = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(0, 0, 0, 0.36)';
-        ctx.shadowBlur = 5;
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 1;
-
         ctx.fillStyle = isLight ? '#334155' : '#263142';
         drawRoundRect(ctx, tx, ty, tw, pillH, 5);
         ctx.fill();
-
-        ctx.shadowColor = 'transparent';
-        ctx.shadowBlur = 0;
 
         ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(148, 163, 184, 0.42)';
         ctx.lineWidth = 1;
@@ -5822,17 +5798,28 @@
   });
 
   // ---------------- Ticker & OHLC Bar ----------------
-  function updateTickerStrip() {
+  let lastDocTitle = '';
+  let lastDocTitleTs = 0;
+  function updateTickerStrip(forceTitle = false) {
     const meta = state.tickerMeta;
     const lastCandle = state.candles.length ? state.candles[state.candles.length - 1] : null;
     const price = lastCandle ? lastCandle.close : meta?.lastPrice;
 
     if (price) {
-      el.tickerLastPrice.textContent = fmtPrice(price);
+      const pTxt = fmtPrice(price);
+      if (el.tickerLastPrice.textContent !== pTxt) el.tickerLastPrice.textContent = pTxt;
       if (lastCandle) {
-        el.tickerLastPrice.className = `ticker-last ${lastCandle.close >= lastCandle.open ? 'up' : 'down'}`;
+        const nextCls = `ticker-last ${lastCandle.close >= lastCandle.open ? 'up' : 'down'}`;
+        if (el.tickerLastPrice.className !== nextCls) el.tickerLastPrice.className = nextCls;
       }
-      document.title = `${fmtPrice(price)} · ${state.symbol} · RiskChart Pro`;
+      // Throttle browser tab title updates to <= 1Hz so macOS WindowServer stays idle
+      const nowTs = Date.now();
+      const nextTitle = `${pTxt} · ${state.symbol} · RiskChart Pro`;
+      if (nextTitle !== lastDocTitle && (forceTitle || nowTs - lastDocTitleTs >= 1000)) {
+        document.title = nextTitle;
+        lastDocTitle = nextTitle;
+        lastDocTitleTs = nowTs;
+      }
     }
 
     if (meta) {
@@ -9052,6 +9039,15 @@
 
   document.addEventListener('visibilitychange', () => {
     syncWatchlistLiveStream();
+    if (!document.hidden && state.candles.length) {
+      updateLiveClock();
+      updateLastBarIndicators();
+      updateTickerStrip(true);
+      if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
+      if (state.inspectedBarIdx >= 0) updateCandleDetailCard(false);
+      updateSimLiveTick(state.candles[state.candles.length - 1].close, false);
+      scheduleRender();
+    }
   });
 
   if (el.modalMarketGroup) {
@@ -10331,12 +10327,8 @@
         last.close = price;
         if (price > last.high) last.high = price;
         if (price < last.low) last.low = price;
-        updateLastBarIndicators();
-        updateTickerStrip();
-        if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
-        if (state.inspectedBarIdx >= 0) updateCandleDetailCard(false);
-        updateSimLiveTick(price);
-        scheduleRender();
+        if (document.hidden) return;
+        scheduleLiveTickFlush(price, false);
       },
       onCandleUpdate: (bar) => {
         if (!state.candles.length) return;
@@ -10345,16 +10337,16 @@
         const isNewBar = bar.time > last.time;
         if (bar.time === last.time) {
           state.candles[state.candles.length - 1] = bar;
-          updateLastBarIndicators();
         } else if (isNewBar) {
           state.candles.push(bar);
           recalcIndicators();
         }
-        updateTickerStrip();
-        if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
-        if (state.inspectedBarIdx >= 0) updateCandleDetailCard(false);
-        updateSimLiveTick(bar.close, isNewBar);
-        scheduleRender();
+        if (document.hidden) return;
+        if (isNewBar) {
+          flushLiveTickNow(bar.close, true);
+        } else {
+          scheduleLiveTickFlush(bar.close, false);
+        }
       },
     });
 
@@ -11771,9 +11763,44 @@
     });
   }
 
-  // Tick countdown timer every second (footer clock + crypto live bar countdown only)
+  // Throttle passive WS aggTrade ticks to 4 FPS (250ms) so GPU/CPU stay cool while keeping 60 FPS user interaction
+  let liveTickTimer = null;
+  let lastLiveTickFlushTs = 0;
+  let pendingTickPrice = null;
+  function flushLiveTickNow(price, isNewBar = false) {
+    if (liveTickTimer) {
+      clearTimeout(liveTickTimer);
+      liveTickTimer = null;
+    }
+    pendingTickPrice = null;
+    lastLiveTickFlushTs = Date.now();
+    if (!state.candles.length || document.hidden) return;
+    if (!isNewBar) updateLastBarIndicators();
+    updateTickerStrip();
+    if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
+    if (state.inspectedBarIdx >= 0) updateCandleDetailCard(false);
+    updateSimLiveTick(price, isNewBar);
+    scheduleRender();
+  }
+  function scheduleLiveTickFlush(price, isNewBar = false) {
+    pendingTickPrice = price;
+    const elapsed = Date.now() - lastLiveTickFlushTs;
+    if (elapsed >= 250) {
+      flushLiveTickNow(price, isNewBar);
+      return;
+    }
+    if (!liveTickTimer) {
+      liveTickTimer = setTimeout(() => {
+        liveTickTimer = null;
+        if (pendingTickPrice !== null) flushLiveTickNow(pendingTickPrice, false);
+      }, 250 - elapsed);
+    }
+  }
+
+  // Tick countdown timer every second (paused when tab is hidden to save CPU/battery)
   updateLiveClock();
   setInterval(() => {
+    if (document.hidden) return;
     updateLiveClock();
     if (state.isLive && state.candles.length && state.market !== 'us') {
       updateTickerStrip();
@@ -11781,9 +11808,9 @@
     }
   }, 1000);
 
-  // Refresh MTF trend chips every 30s, Futures OI every 25s, and Simulator every 3m
+  // Refresh MTF trend chips every 30s, Futures OI every 25s, and Simulator every 3m (all paused when tab is hidden)
   setInterval(() => {
-    if (state.isLive) loadMtfStatus();
+    if (!document.hidden && state.isLive) loadMtfStatus();
   }, 30_000);
   setInterval(() => {
     if (!document.hidden && state.market === 'futures' && state.showOi) {
@@ -11822,7 +11849,9 @@
   syncInputsFromState();
   loadMarket();
   setTimeout(() => probeNetworkLatency(false), 1600);
-  setInterval(() => probeNetworkLatency(false), 8000);
+  setInterval(() => {
+    if (!document.hidden) probeNetworkLatency(false);
+  }, 8000);
   document.body.classList.remove('app-booting');
   requestAnimationFrame(() => document.body.classList.add('app-ready'));
   pullProfilesFromVps();
