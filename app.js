@@ -2601,14 +2601,39 @@
 
     c.save();
     if (solid) {
-      // Used only for crosshair hover tag
-      c.fillStyle = accentDark;
-      c.fillRect(rx, py, rw, h);
-      c.fillStyle = accentLight || '#ffffff';
-      c.font = '600 10px "SF Mono", Menlo, monospace';
-      c.textAlign = 'left';
+      // Crosshair hover price pill — harmonized with Live Price & High/Low axis badges
+      const pillH = 20;
+      const clampedY = Math.max(pillH / 2 + 2, Math.min(y, y));
+      const pillY = Math.round(clampedY - pillH / 2);
+      const pillX = plotW + 3;
+      const pillW = AXIS_RIGHT_W - 6;
+      const bg = isLight ? '#334155' : '#263142';
+      const border = isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(148, 163, 184, 0.42)';
+      const fg = '#f8fafc';
+
+      c.shadowColor = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(0, 0, 0, 0.36)';
+      c.shadowBlur = 5;
+      c.shadowOffsetX = 0;
+      c.shadowOffsetY = 1;
+
+      c.fillStyle = bg;
+      drawRoundRect(c, pillX, pillY, pillW, pillH, 5);
+      c.fill();
+
+      c.shadowColor = 'transparent';
+      c.shadowBlur = 0;
+
+      c.strokeStyle = border;
+      c.lineWidth = 1;
+      drawRoundRect(c, pillX + 0.5, pillY + 0.5, pillW - 1, pillH - 1, 5);
+      c.stroke();
+
+      const fontPx = label.length >= 10 ? 10 : 11;
+      c.fillStyle = fg;
+      c.font = `600 ${fontPx}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Mono", sans-serif`;
+      c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.fillText(label, rx + 5, py + h / 2 + 0.5);
+      c.fillText(label, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
       c.restore();
       return;
     }
@@ -3049,20 +3074,41 @@
       const barIdx = Math.round(xToIdx(state.mouseX, plotW));
       const tMs = state.candles.length ? barIdxToAxisTimeMs(barIdx) : null;
       if (tMs !== null) {
+        const isLight = state.chartTheme === 'light';
         const dt = new Date(tMs);
         const tStr =
           state.interval === '1d' || state.interval === '3d' || state.interval === '1w' || state.interval === '1M'
             ? `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
             : `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-        ctx.font = '600 10.5px "SF Mono", Menlo, monospace';
-        const tw = ctx.measureText(tStr).width + 14;
-        const tx = Math.max(2, Math.min(plotW - tw - 2, state.mouseX - tw / 2));
-        ctx.fillStyle = '#2a3444';
-        ctx.fillRect(tx, totalPlotH + 2, tw, AXIS_BOTTOM_H - 4);
+        ctx.save();
+        ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Mono", sans-serif';
+        const pillH = 20;
+        const tw = Math.ceil(ctx.measureText(tStr).width) + 20;
+        const tx = Math.round(Math.max(4, Math.min(plotW - tw - 4, state.mouseX - tw / 2)));
+        const ty = Math.round(totalPlotH + (AXIS_BOTTOM_H - pillH) / 2);
+
+        ctx.shadowColor = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(0, 0, 0, 0.36)';
+        ctx.shadowBlur = 5;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 1;
+
+        ctx.fillStyle = isLight ? '#334155' : '#263142';
+        drawRoundRect(ctx, tx, ty, tw, pillH, 5);
+        ctx.fill();
+
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+
+        ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(148, 163, 184, 0.42)';
+        ctx.lineWidth = 1;
+        drawRoundRect(ctx, tx + 0.5, ty + 0.5, tw - 1, pillH - 1, 5);
+        ctx.stroke();
+
         ctx.fillStyle = '#f8fafc';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(tStr, tx + tw / 2, totalPlotH + AXIS_BOTTOM_H / 2);
+        ctx.fillText(tStr, tx + tw / 2, ty + pillH / 2 + 0.5);
+        ctx.restore();
       }
     }
 
@@ -3080,15 +3126,20 @@
   }
 
   function drawSubAxisTag(plotW, y, label, bg, fg) {
-    const th = 16;
+    const th = 18;
     const py = Math.round(y - th / 2);
+    const px = plotW + 3;
+    const pw = AXIS_RIGHT_W - 6;
+    ctx.save();
     ctx.fillStyle = bg;
-    ctx.fillRect(plotW + 1, py, AXIS_RIGHT_W - 2, th);
+    drawRoundRect(ctx, px, py, pw, th, 4);
+    ctx.fill();
     ctx.fillStyle = fg;
-    ctx.font = '600 10px "SF Mono", Menlo, monospace';
-    ctx.textAlign = 'left';
+    ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Mono", sans-serif';
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, plotW + 6, y);
+    ctx.fillText(label, px + pw / 2, py + th / 2 + 0.5);
+    ctx.restore();
   }
 
   function drawObvPane(pane, plotW, w, pal) {
