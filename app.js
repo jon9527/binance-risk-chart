@@ -9,7 +9,7 @@
  */
 (function () {
   const canvas = document.getElementById('chartCanvas');
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { alpha: false });
   const chartStage = document.getElementById('chartStage');
   const feed = new window.BinanceFeed();
 
@@ -5800,6 +5800,7 @@
   // ---------------- Ticker & OHLC Bar ----------------
   let lastDocTitle = '';
   let lastDocTitleTs = 0;
+  let lastActiveWlSyncTs = 0;
   function updateTickerStrip(forceTitle = false) {
     const meta = state.tickerMeta;
     const lastCandle = state.candles.length ? state.candles[state.candles.length - 1] : null;
@@ -5842,7 +5843,11 @@
     }
 
     if (price) {
-      updateActiveWatchlistRowQuote(price, meta ? meta.priceChangePct : null);
+      const nowTs2 = Date.now();
+      if (forceTitle || nowTs2 - lastActiveWlSyncTs >= 450) {
+        lastActiveWlSyncTs = nowTs2;
+        updateActiveWatchlistRowQuote(price, meta ? meta.priceChangePct : null);
+      }
     }
   }
 
@@ -6387,36 +6392,61 @@
     if (!domRef) return;
 
     if (nextPrice > 0) {
-      domRef.priceEl.textContent = formatWlPrice(nextPrice, market);
+      const pText = formatWlPrice(nextPrice, market);
+      if (domRef.priceEl.textContent !== pText) {
+        domRef.priceEl.textContent = pText;
+      }
       if (!tick.isSnapshot && prevPrice > 0 && nextPrice !== prevPrice) {
-        const cls = nextPrice > prevPrice ? 'tick-up' : 'tick-down';
-        domRef.priceEl.classList.remove('tick-up', 'tick-down');
-        domRef.priceEl.classList.add(cls);
-        clearTimeout(domRef.flashTimer);
-        domRef.flashTimer = setTimeout(() => {
+        const nowF = Date.now();
+        if (!domRef.lastFlashTs || nowF - domRef.lastFlashTs >= 600) {
+          domRef.lastFlashTs = nowF;
+          const cls = nextPrice > prevPrice ? 'tick-up' : 'tick-down';
           domRef.priceEl.classList.remove('tick-up', 'tick-down');
-        }, 420);
+          domRef.priceEl.classList.add(cls);
+          clearTimeout(domRef.flashTimer);
+          domRef.flashTimer = setTimeout(() => {
+            domRef.priceEl.classList.remove('tick-up', 'tick-down');
+          }, 260);
+        }
       }
     }
 
     if (Number.isFinite(nextPct) && nextPrice > 0) {
-      domRef.chgEl.textContent = `${nextPct >= 0 ? '+' : ''}${nextPct.toFixed(2)}%`;
-      domRef.chgEl.className = `wl-chg-pill ${nextPct >= 0 ? 'up' : 'down'}`;
+      const pctText = `${nextPct >= 0 ? '+' : ''}${nextPct.toFixed(2)}%`;
+      const pctCls = `wl-chg-pill ${nextPct >= 0 ? 'up' : 'down'}`;
+      if (domRef.chgEl.textContent !== pctText) domRef.chgEl.textContent = pctText;
+      if (domRef.chgEl.className !== pctCls) domRef.chgEl.className = pctCls;
     }
 
-    if (domRef.hiEl && nextHigh > 0) domRef.hiEl.textContent = formatWlPrice(nextHigh, market);
-    if (domRef.loEl && nextLow > 0) domRef.loEl.textContent = formatWlPrice(nextLow, market);
-    if (domRef.volEl && nextVol > 0) domRef.volEl.textContent = `$${fmtCompact(nextVol)}`;
-    if (domRef.cnEl && nextCn) domRef.cnEl.textContent = nextCn;
+    if (domRef.hiEl && nextHigh > 0) {
+      const s = formatWlPrice(nextHigh, market);
+      if (domRef.hiEl.textContent !== s) domRef.hiEl.textContent = s;
+    }
+    if (domRef.loEl && nextLow > 0) {
+      const s = formatWlPrice(nextLow, market);
+      if (domRef.loEl.textContent !== s) domRef.loEl.textContent = s;
+    }
+    if (domRef.volEl && nextVol > 0) {
+      const s = `$${fmtCompact(nextVol)}`;
+      if (domRef.volEl.textContent !== s) domRef.volEl.textContent = s;
+    }
+    if (domRef.cnEl && nextCn && domRef.cnEl.textContent !== nextCn) {
+      domRef.cnEl.textContent = nextCn;
+    }
 
     const sig = computeWatchlistSignal(market, symbol);
+    const sigKey = sig ? `${sig.kind}:${sig.title}` : '';
     applyWatchlistSignalDom(domRef.sigEl, sig);
-    if (domRef.riskFsEl) domRef.riskFsEl.innerHTML = formatWlRiskFsHtml(sig);
+    if (domRef.riskFsEl && domRef.riskFsEl.dataset.sigKey !== sigKey) {
+      domRef.riskFsEl.dataset.sigKey = sigKey;
+      domRef.riskFsEl.innerHTML = formatWlRiskFsHtml(sig);
+    }
 
     if (nextVol || nextCn) {
       const volTip = nextVol ? ` · 24h额 $${fmtCompact(nextVol)}` : '';
       const cnTip = nextCn ? ` ${nextCn}` : '';
-      domRef.row.title = `${symbol}${cnTip} (${getMarketDisplayLabel(market)})${volTip}`;
+      const nextTitle = `${symbol}${cnTip} (${getMarketDisplayLabel(market)})${volTip}`;
+      if (domRef.row.title !== nextTitle) domRef.row.title = nextTitle;
     }
   }
 
@@ -11253,7 +11283,7 @@
     if (ret < lastSlot[1]) { lastSlot[1] = ret; changed = true; }
     if (Math.abs(ret - lastSlot[2]) > 0.0002) { lastSlot[2] = ret; changed = true; }
     const isExpanded = Boolean(state.sim.showOverlay || state.simDrawerOpen);
-    const minInterval = isExpanded ? 2500 : 15_000;
+    const minInterval = isExpanded ? 2500 : 60_000;
     if (changed && (now - state.sim.lastLiveSyncTs) > minInterval) {
       state.sim.lastLiveSyncTs = now;
       computeDailySim();
@@ -11763,10 +11793,14 @@
     });
   }
 
-  // Dual-tier live tick throttle: fast 100ms text price updates + smooth 150ms (~7 FPS) Canvas redraws
-  // Keeps Intel MacBook fans quiet while feeling snappy and responsive (user interaction stays 60 FPS)
+  // Smart live tick throttling:
+  // - Text price ticker updates every ~150ms (virtually 0 GPU cost)
+  // - Heavy 4.4M-pixel Retina Canvas only redraws on new candle, >=0.8px visible price move (>=200ms), or 500ms floor
+  // - User mouse/scroll/drag interactions still run at full 60 FPS via direct scheduleRender()
   let liveTickTimer = null;
   let lastLiveTickFlushTs = 0;
+  let lastLiveCanvasTs = 0;
+  let lastLiveCanvasPrice = null;
   let lastLiveDomTs = 0;
   let pendingTickPrice = null;
   function flushLiveTickNow(price, isNewBar = false) {
@@ -11784,18 +11818,28 @@
     if (state.hoverBarIdx < 0) updateOhlcBar(state.candles.length - 1);
     if (state.inspectedBarIdx >= 0) updateCandleDetailCard(false);
     updateSimLiveTick(price, isNewBar);
-    scheduleRender();
+
+    const canvasElapsed = now - lastLiveCanvasTs;
+    let movedPx = 999;
+    if (!isNewBar && lastLiveCanvasPrice !== null && Number.isFinite(price)) {
+      const { plotH } = getChartDims();
+      movedPx = Math.abs(priceToY(price, plotH) - priceToY(lastLiveCanvasPrice, plotH));
+    }
+    if (isNewBar || canvasElapsed >= 500 || (canvasElapsed >= 200 && movedPx >= 0.8)) {
+      lastLiveCanvasTs = now;
+      lastLiveCanvasPrice = price;
+      scheduleRender();
+    }
   }
   function scheduleLiveTickFlush(price, isNewBar = false) {
     pendingTickPrice = price;
     const now = Date.now();
     const elapsed = now - lastLiveTickFlushTs;
-    if (elapsed >= 150) {
+    if (elapsed >= 200) {
       flushLiveTickNow(price, isNewBar);
       return;
     }
-    // Keep top price ticker snappy (~100ms) with virtually zero GPU cost
-    if (now - lastLiveDomTs >= 100) {
+    if (now - lastLiveDomTs >= 150) {
       lastLiveDomTs = now;
       updateTickerStrip();
     }
@@ -11803,7 +11847,7 @@
       liveTickTimer = setTimeout(() => {
         liveTickTimer = null;
         if (pendingTickPrice !== null) flushLiveTickNow(pendingTickPrice, false);
-      }, 150 - elapsed);
+      }, 200 - elapsed);
     }
   }
 

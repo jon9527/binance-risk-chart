@@ -2784,7 +2784,6 @@ body[data-theme="light"] .wl-pos-mark {
   white-space: nowrap;
   border-radius: 4px;
   padding: 2px 5px;
-  transition: color 0.18s ease, background-color 0.22s ease;
 }
 
 .wl-price.tick-up {
