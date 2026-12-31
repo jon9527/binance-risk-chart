@@ -3,7 +3,7 @@ FROM python:3.12-alpine
 WORKDIR /app
 
 # Zero external dependencies — pure Python 3 stdlib + static frontend
-COPY server.py index.html styles.css binance.js app.js /app/
+COPY server.py index.html styles.css binance.js indicators.js sim-math.js app.js /app/
 
 RUN mkdir -p /data/cache && chmod +x /app/server.py
 

@@ -2397,26 +2397,79 @@ def _get_monitored_watchlist():
     return out[:60]
 
 
+def _summarize_mtf_bars(tf, bars):
+    if not bars or len(bars) < 25:
+        return None, None, None
+    closes = [float(k[4]) for k in bars]
+    last_c = closes[-1]
+    e21 = calc_ema_last(closes, 21)
+    e55 = calc_ema_last(closes, 55)
+    e200 = calc_ema_last(closes, 200)
+    if e200 is not None:
+        if last_c > e200 and (e21 is None or e21 > e200):
+            trend = 'up'
+        elif last_c < e200 and (e21 is None or e21 < e200):
+            trend = 'down'
+        else:
+            trend = 'neutral'
+    elif e55 is not None:
+        trend = 'up' if last_c > e55 else 'down'
+    else:
+        trend = 'neutral'
+    entry = {
+        'tf': tf,
+        'close': last_c,
+        'ema21': e21,
+        'ema55': e55,
+        'ema200': e200,
+        'trend': trend,
+    }
+    pdh = None
+    pdl = None
+    if tf == '1d' and len(bars) >= 2:
+        prev_day = bars[-2]
+        pdh = float(prev_day[2])
+        pdl = float(prev_day[3])
+    return entry, pdh, pdl
+
+
+def _warm_web_caches_from_bars(market, symbol, tf, bars):
+    """Zero-overhead bridge: reuse bars fetched by the 24/7 Telegram monitor to warm Web RAM caches."""
+    if not bars:
+        return
+    now = time.time()
+    entry, pdh, pdl = _summarize_mtf_bars(tf, bars)
+    if entry:
+        _mem_cache_put(f'mtf_tf_{market}_{symbol}_{tf}', (now, entry, pdh, pdl))
+
+    # For 15m/1h crypto, the 1000-bar series IS the complete /api/history response -> warm hist_ram directly!
+    if market in ('futures', 'spot') and tf in ('15m', '1h') and len(bars) >= 200:
+        hist_ram_key = f'hist_ram_{market}_{symbol}_{tf}_0'
+        res = {
+            'symbol': symbol,
+            'market': market,
+            'interval': tf,
+            'sources': [f'Binance {market}'],
+            'count': len(bars),
+            'candles': bars,
+        }
+        payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        gz_payload = gzip.compress(payload, compresslevel=3) if len(payload) > 1024 else None
+        _mem_cache_put(hist_ram_key, (now, payload, gz_payload, res))
+
+
 def _fetch_bars_for_ema(market, symbol, tf):
     if market == 'us':
-        if tf == '1d':
-            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=5y'
-            data = fetch_json(url, timeout=10)
-            res = data['chart']['result'][0]
-            return parse_yahoo_chart_result(res, normalize_day=True)
-        if tf == '15m':
-            url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=15m&range=60d'
-            data = fetch_json(url, timeout=10)
-            res = data['chart']['result'][0]
-            return parse_yahoo_chart_result(res, normalize_day=False)
-        # 1h or 4h US bars — long warmup so EMA200 fully converges to match chart
-        rng = '730d' if tf == '4h' else '180d'
-        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=60m&range={rng}'
-        data = fetch_json(url, timeout=10)
-        res = data['chart']['result'][0]
-        bars = parse_yahoo_chart_result(res, normalize_day=False)
-        if tf == '4h':
-            return resample_intraday(bars, 4 * 3600_000)
+        # Reuse fetch_us_history (6-12h disk base + 5d incremental tail) so Telegram & Web share one cache!
+        res = fetch_us_history(symbol, tf, prepost=False)
+        bars = res.get('candles') or []
+        if bars:
+            _warm_web_caches_from_bars(market, symbol, tf, bars)
+            # Also warm full hist_ram for Web US views
+            hist_ram_key = f'hist_ram_us_{symbol}_{tf}_0'
+            payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            gz_payload = gzip.compress(payload, compresslevel=3) if len(payload) > 1024 else None
+            _mem_cache_put(hist_ram_key, (time.time(), payload, gz_payload, res))
         return bars
 
     if market == 'futures':
@@ -2428,7 +2481,10 @@ def _fetch_bars_for_ema(market, symbol, tf):
             f'https://data-api.binance.vision/api/v3/klines?symbol={urllib.parse.quote(symbol)}&interval={urllib.parse.quote(tf)}&limit=1000',
         ]
         raw = fetch_json(urls, timeout=8)
-    return parse_binance_klines(raw) if isinstance(raw, list) else []
+    bars = parse_binance_klines(raw) if isinstance(raw, list) else []
+    if bars:
+        _warm_web_caches_from_bars(market, symbol, tf, bars)
+    return bars
 
 
 def _build_signal_context(mkt, sym, tf, is_bull_sig):
@@ -3568,86 +3624,89 @@ def build_mtf_status(market, symbol):
     """Fetch 15m / 1h / 4h / 1d EMA21/55/200 trend status + Previous Day High/Low (PDH/PDL)."""
     cache_key = f'mtf_{market}_{symbol}'
     mtf_ttl = 30 if market == 'us' else 20
+    now = time.time()
     with _cache_lock:
         cached = _mem_cache.get(cache_key)
-        if cached and (time.time() - cached[0]) < mtf_ttl:
+        if cached and (now - cached[0]) < mtf_ttl:
             return cached[1]
 
     tfs = ['15m', '1h', '4h', '1d']
     results = {}
     pdh_pdl = {'pdh': None, 'pdl': None, 'dayTime': None}
+    missing_tfs = []
+
+    # First reuse per-timeframe EMA summaries already warmed by the 24/7 Telegram monitor (0 extra upstream calls!)
+    with _cache_lock:
+        for tf in tfs:
+            tf_ttl = 35 if tf == '15m' else 65
+            hit = _mem_cache.get(f'mtf_tf_{market}_{symbol}_{tf}')
+            if hit and (now - hit[0]) < tf_ttl and isinstance(hit[1], dict):
+                results[tf] = hit[1]
+                if tf == '1d':
+                    pdh_pdl['pdh'] = hit[2]
+                    pdh_pdl['pdl'] = hit[3]
+            else:
+                missing_tfs.append(tf)
 
     def summarize_bars(tf, bars):
-        if not bars or len(bars) < 25:
+        entry, pdh, pdl = _summarize_mtf_bars(tf, bars)
+        if not entry:
             return
-        closes = [float(k[4]) for k in bars]
-        last_c = closes[-1]
-        e21 = calc_ema_last(closes, 21)
-        e55 = calc_ema_last(closes, 55)
-        e200 = calc_ema_last(closes, 200)
-        if e200 is not None:
-            if last_c > e200 and (e21 is None or e21 > e200):
-                trend = 'up'
-            elif last_c < e200 and (e21 is None or e21 < e200):
-                trend = 'down'
-            else:
-                trend = 'neutral'
-        elif e55 is not None:
-            trend = 'up' if last_c > e55 else 'down'
+        results[tf] = entry
+        if tf == '1d':
+            pdh_pdl['pdh'] = pdh
+            pdh_pdl['pdl'] = pdl
+        _mem_cache_put(f'mtf_tf_{market}_{symbol}_{tf}', (time.time(), entry, pdh, pdl))
+
+    if missing_tfs:
+        if market == 'us':
+            # Share one 60m Yahoo series across BOTH 1h and 4h (eliminates duplicate 730d pull!)
+            need_us = []
+            if '15m' in missing_tfs:
+                need_us.append('15m')
+            if '1h' in missing_tfs or '4h' in missing_tfs:
+                need_us.append('1h')
+            if '1d' in missing_tfs:
+                need_us.append('1d')
+
+            def fetch_us_tf(tf):
+                try:
+                    res = fetch_us_history(symbol, tf)
+                    bars = res.get('candles') or []
+                    if tf in missing_tfs:
+                        summarize_bars(tf, bars)
+                    if tf == '1h' and '4h' in missing_tfs and bars:
+                        summarize_bars('4h', resample_intraday(bars, INTERVAL_MS['4h']))
+                except Exception:
+                    pass
+            threads = [threading.Thread(target=fetch_us_tf, args=(tf,)) for tf in need_us]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
         else:
-            trend = 'neutral'
-        results[tf] = {
-            'tf': tf,
-            'close': last_c,
-            'ema21': e21,
-            'ema55': e55,
-            'ema200': e200,
-            'trend': trend,
-        }
-        if tf == '1d' and len(bars) >= 2:
-            prev_day = bars[-2]
-            pdh_pdl['pdh'] = float(prev_day[2])
-            pdh_pdl['pdl'] = float(prev_day[3])
-            pdh_pdl['dayTime'] = int(prev_day[0])
+            ep = 'fapi/v1/klines' if market == 'futures' else 'api/v3/klines'
+            bases = (
+                ['https://fapi.binance.com/']
+                if market == 'futures'
+                else ['https://api.binance.com/', 'https://data-api.binance.vision/']
+            )
 
-    if market == 'us':
-        # Share one 60m Yahoo series across BOTH 1h and 4h (eliminates duplicate 730d pull!)
-        def fetch_us_tf(tf):
-            try:
-                res = fetch_us_history(symbol, tf)
-                bars = res.get('candles') or []
-                summarize_bars(tf, bars)
-                if tf == '1h' and bars:
-                    summarize_bars('4h', resample_intraday(bars, INTERVAL_MS['4h']))
-            except Exception:
-                pass
-        threads = [threading.Thread(target=fetch_us_tf, args=(tf,)) for tf in ('15m', '1h', '1d')]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=10)
-    else:
-        ep = 'fapi/v1/klines' if market == 'futures' else 'api/v3/klines'
-        bases = (
-            ['https://fapi.binance.com/']
-            if market == 'futures'
-            else ['https://api.binance.com/', 'https://data-api.binance.vision/']
-        )
+            def fetch_one(tf):
+                q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval={tf}&limit=1000'
+                try:
+                    raw = fetch_json([b + q for b in bases], timeout=7)
+                    if isinstance(raw, list):
+                        bars = parse_binance_klines(raw)
+                        summarize_bars(tf, bars)
+                except Exception:
+                    pass
 
-        def fetch_one(tf):
-            q = f'{ep}?symbol={urllib.parse.quote(symbol)}&interval={tf}&limit=1000'
-            try:
-                raw = fetch_json([b + q for b in bases], timeout=7)
-                if isinstance(raw, list):
-                    summarize_bars(tf, raw)
-            except Exception:
-                pass
-
-        threads = [threading.Thread(target=fetch_one, args=(tf,)) for tf in tfs]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=8)
+            threads = [threading.Thread(target=fetch_one, args=(tf,)) for tf in missing_tfs]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=8)
 
     payload = {
         'symbol': symbol,
@@ -3688,6 +3747,8 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    VERSIONED_ASSETS = ('styles.css', 'binance.js', 'indicators.js', 'sim-math.js', 'app.js')
+
     def _asset_ver_token(self, filename):
         fp = os.path.join(ROOT_DIR, filename)
         try:
@@ -3701,11 +3762,10 @@ class RiskChartHandler(BaseHTTPRequestHandler):
         ver_tok = f'{st.st_mtime_ns:x}-{st.st_size:x}'
         is_index = os.path.basename(full_path) == 'index.html'
         if is_index:
-            css_v = self._asset_ver_token('styles.css')
-            bin_v = self._asset_ver_token('binance.js')
-            app_v = self._asset_ver_token('app.js')
-            sig = (st.st_mtime_ns, st.st_size, css_v, bin_v, app_v)
+            asset_vers = tuple(self._asset_ver_token(name) for name in self.VERSIONED_ASSETS)
+            sig = (st.st_mtime_ns, st.st_size) + asset_vers
         else:
+            asset_vers = ()
             sig = (st.st_mtime_ns, st.st_size)
         with _cache_lock:
             entry = _static_file_cache.get(full_path)
@@ -3714,12 +3774,12 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 raw = f.read()
             if is_index:
                 html_str = raw.decode('utf-8')
-                html_str = html_str.replace('href="./styles.css"', f'href="./styles.css?v={css_v}"')
-                html_str = html_str.replace('src="./binance.js"', f'src="./binance.js?v={bin_v}"')
-                html_str = html_str.replace('src="./app.js"', f'src="./app.js?v={app_v}"')
+                for name, tok in zip(self.VERSIONED_ASSETS, asset_vers):
+                    attr = 'href' if name.endswith('.css') else 'src'
+                    html_str = html_str.replace(f'{attr}="./{name}"', f'{attr}="./{name}?v={tok}"')
                 raw = html_str.encode('utf-8')
             gz = gzip.compress(raw, compresslevel=6) if len(raw) > 512 else None
-            etag = f'"{ver_tok}"' if not is_index else f'"{ver_tok}-{css_v}-{bin_v}-{app_v}"'
+            etag = f'"{ver_tok}"' if not is_index else f'"{ver_tok}-{"-".join(asset_vers)}"'
             entry = (sig, etag, raw, gz)
             with _cache_lock:
                 _static_file_cache[full_path] = entry
