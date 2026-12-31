@@ -2073,34 +2073,115 @@ def _fetch_bars_for_ema(market, symbol, tf):
     return parse_binance_klines(raw) if isinstance(raw, list) else []
 
 
-def _format_ema_signal_message(mkt, sym, tf, sig_type, close_p, ema21_v, ema200_v, bar_close_ts):
-    """Ultra-clean, airy 3-line Telegram templates differentiated by timeframe color & direction."""
+def _build_signal_context(mkt, sym, tf, is_bull_sig):
+    """Build MTF resonance summary + probability simulator snapshot for Telegram alerts."""
+    ctx = {'mtf_line': '', 'sim_line': ''}
+    want_dir = 'up' if is_bull_sig else 'down'
+
+    # 1. Multi-timeframe EMA200 trend & resonance judgment
+    try:
+        raw_mtf = build_mtf_status(mkt, sym)
+        mtf_obj = json.loads(raw_mtf.decode('utf-8')) if isinstance(raw_mtf, (bytes, bytearray)) else {}
+        trends = {}
+        for entry in (mtf_obj.get('timeframes') or []):
+            if isinstance(entry, dict) and entry.get('tf') and entry.get('trend'):
+                trends[entry['tf']] = entry['trend']
+        # Ensure the just-confirmed timeframe reflects the fresh signal direction
+        trends[tf] = want_dir
+        tfs_order = ['15m', '1h', '4h', '1d']
+        arr_map = {'up': '↑', 'down': '↓', 'neutral': '↔'}
+        chips = [f'{k} {arr_map.get(trends.get(k), "·")}' for k in tfs_order]
+
+        higher_map = {
+            '15m': ['1h', '4h'],
+            '1h': ['4h', '1d'],
+            '4h': ['1d'],
+            '1d': ['4h', '1d'],
+        }
+        higher = [trends.get(k) for k in higher_map.get(tf, ['4h', '1d']) if trends.get(k)]
+        all_vals = [trends.get(k) for k in tfs_order if trends.get(k)]
+        if len(all_vals) == 4 and all(v == want_dir for v in all_vals):
+            verdict = '✅ 全周期共振'
+        elif higher and all(v == want_dir for v in higher):
+            verdict = '✅ 顺大势'
+        elif higher and any(v == ('down' if is_bull_sig else 'up') for v in higher):
+            verdict = '⚠️ 逆大势谨防回抽'
+        else:
+            verdict = '➖ 大周期震荡'
+        ctx['mtf_line'] = f'趋势  <code>{" · ".join(chips)}</code>\n结论  <b>{verdict}</b>'
+    except Exception:
+        pass
+
+    # 2. Probability simulator snapshot (15m/1h -> Today 24h, 4h/1d -> This Week 7d)
+    try:
+        use_week = tf in ('4h', '1d')
+        sim_raw = build_weekly_sim(mkt, sym) if use_week else build_daily_sim(mkt, sym)
+        sim = _compute_sim_summary_py(sim_raw)
+        if sim and sim.get('matched', 0) >= 16:
+            scope_lbl = '本周' if use_week else '今日'
+            up_p = sim['pctUp']
+            dn_p = sim['pctDn']
+            if up_p >= 56:
+                bias = f'{scope_lbl}偏多 {up_p}%'
+            elif dn_p >= 56:
+                bias = f'{scope_lbl}偏空 {dn_p}%'
+            else:
+                bias = f'{scope_lbl}均衡 {up_p}/{dn_p}'
+
+            kh = sim.get('keptHighPct', 50)
+            kl = sim.get('keptLowPct', 50)
+            bh = 100 - kh
+            bl = 100 - kl
+            if is_bull_sig:
+                edge = f'高点易破 {bh}%' if bh >= 58 else (f'高点难破 {kh}%' if kh >= 58 else f'破高 {bh}%')
+            else:
+                edge = f'低点易破 {bl}%' if bl >= 58 else (f'低点难破 {kl}%' if kl >= 58 else f'破低 {bl}%')
+
+            rem = sim.get('remClosePct', 0.0)
+            rem_s = f'{rem:+.2f}%'
+            ctx['sim_line'] = f'模拟  {bias} · {edge} · 预期收 <code>{rem_s}</code>'
+    except Exception:
+        pass
+
+    return ctx
+
+
+def _format_ema_signal_message(mkt, sym, tf, sig_type, close_p, ema21_v, ema200_v, bar_close_ts, ctx=None):
+    """Clean, colorblind-safe Telegram alert with MTF resonance & simulator context."""
     sym_e = html.escape(sym)
     mkt_s = _mkt_cn(mkt)
     c_str = _fmt_price_str(close_p)
 
+    # Colorblind-safe timeframe markers (no purple vs blue confusion)
     tf_headers = {
-        '15m': '⚪️ <b>15M</b>',
-        '1h':  '🩵 <b>1H</b>',
-        '4h':  '🟣 <b>4H 波段</b>',
-        '1d':  '🟨 <b>1D 日线</b>',
+        '15m': '▫ <b>15M</b>',
+        '1h':  '▪ <b>1H</b>',
+        '4h':  '⚡ <b>4H 波段</b>',
+        '1d':  '🔥 <b>1D 日线</b>',
     }
-    tf_tag = tf_headers.get(tf, f'⚪️ <b>{html.escape(tf.upper())}</b>')
+    tf_tag = tf_headers.get(tf, f'▫ <b>{html.escape(tf.upper())}</b>')
 
     if sig_type == 'golden':
-        dir_line = '🔵 <b>做多 ▲</b>  ·  EMA金叉'
+        dir_line = '🔵 <b>做多 ▲</b>  ·  EMA21 上穿 EMA200'
     elif sig_type == 'dead':
-        dir_line = '🟠 <b>做空 ▼</b>  ·  EMA死叉'
+        dir_line = '🟠 <b>做空 ▼</b>  ·  EMA21 下穿 EMA200'
     elif sig_type == 'dot_up':
-        dir_line = '🔵 <b>多头预警 ●</b>  ·  站稳EMA200'
+        dir_line = '🔵 <b>多头预警 ●</b>  ·  站稳 EMA200'
     else:
-        dir_line = '🟠 <b>空头预警 ●</b>  ·  跌破EMA200'
+        dir_line = '🟠 <b>空头预警 ●</b>  ·  跌破 EMA200'
 
-    return (
-        f'{tf_tag}  ·  <b>{sym_e}</b> {mkt_s}\n\n'
-        f'{dir_line}\n'
-        f'现价  <code>{c_str}</code>'
-    )
+    lines = [
+        f'{tf_tag}  ·  <b>{sym_e}</b> {mkt_s}',
+        '',
+        dir_line,
+        f'现价  <code>{c_str}</code>',
+    ]
+    if isinstance(ctx, dict):
+        if ctx.get('mtf_line'):
+            lines.append(ctx['mtf_line'])
+        if ctx.get('sim_line'):
+            lines.append(ctx['sim_line'])
+    return '\n'.join(lines)
 
 
 def _fetch_live_prices_for_pairs(pairs):
@@ -2391,7 +2472,8 @@ def _scan_ema_cross_once(cfg, target_tfs=None):
                 if sig_key in seen:
                     continue
 
-                msg = _format_ema_signal_message(mkt, sym, tf, sig_type, closes[i], e21[i], e200[i], bar_close_ts)
+                sig_ctx = _build_signal_context(mkt, sym, tf, sig_type in ('golden', 'dot_up'))
+                msg = _format_ema_signal_message(mkt, sym, tf, sig_type, closes[i], e21[i], e200[i], bar_close_ts, ctx=sig_ctx)
                 send_telegram_text(cfg['botToken'], cfg['chatId'], msg)
                 seen[sig_key] = now_ms
                 seen_changed = True
@@ -2491,8 +2573,25 @@ def _compute_sim_summary_py(raw):
         dlo_s = min(range(cut_slot), key=lambda s: h[s][1])
         dc = h[cut_slot - 1][2] * sc
         shift = t_close - dc
-        post_h = max(h[s][0] * sc for s in range(cut_slot, slots))
-        post_l = min(h[s][1] * sc for s in range(cut_slot, slots))
+        full_hi_r = dh
+        full_lo_r = dl
+        full_hi_s = dhi_s
+        full_lo_s = dlo_s
+        post_h = -1e9
+        post_l = 1e9
+        for s in range(cut_slot, slots):
+            hv = h[s][0] * sc
+            lv = h[s][1] * sc
+            if hv > post_h:
+                post_h = hv
+            if lv < post_l:
+                post_l = lv
+            if hv > full_hi_r:
+                full_hi_r = hv
+                full_hi_s = s
+            if lv < full_lo_r:
+                full_lo_r = lv
+                full_lo_s = s
         anch_c = h[slots - 1][2] * sc + shift
         anch_hi = max(t_close, post_h + shift)
         anch_lo = min(t_close, post_l + shift)
@@ -2507,7 +2606,7 @@ def _compute_sim_summary_py(raw):
             + ord_p
             + tr_p
         )
-        scored.append((dist, anch_c, anch_hi, anch_lo))
+        scored.append((dist, anch_c, anch_hi, anch_lo, full_hi_s < cut_slot, full_lo_s < cut_slot))
 
     if len(scored) < 10:
         return None
@@ -2520,15 +2619,24 @@ def _compute_sim_summary_py(raw):
     tw = max(1e-9, sum(ws))
     pct_up = int(round(sum(w for x, w in zip(matched, ws) if x[1] >= 0) / tw * 100))
     pct_dn = 100 - pct_up
+    kept_hi_pct = int(round(sum(w for x, w in zip(matched, ws) if x[4]) / tw * 100))
+    kept_lo_pct = int(round(sum(w for x, w in zip(matched, ws) if x[5]) / tw * 100))
     highs = sorted([(x[2], w) for x, w in zip(matched, ws)], key=lambda kv: kv[0])
     lows = sorted([(x[3], w) for x, w in zip(matched, ws)], key=lambda kv: kv[0])
+    closes_w = sorted([(x[1], w) for x, w in zip(matched, ws)], key=lambda kv: kv[0])
     hi50 = _py_weighted_quantile(highs, 0.50)
     lo50 = _py_weighted_quantile(lows, 0.50)
+    close_med = _py_weighted_quantile(closes_w, 0.50)
     cur_price = t_open * (1.0 + t_close)
+    close_med_price = t_open * (1.0 + close_med)
+    rem_close_pct = ((close_med_price - cur_price) / cur_price) * 100.0 if cur_price > 0 else 0.0
     return {
         'curPrice': cur_price,
         'pctUp': pct_up,
         'pctDn': pct_dn,
+        'keptHighPct': kept_hi_pct,
+        'keptLowPct': kept_lo_pct,
+        'remClosePct': rem_close_pct,
         'hi50Price': t_open * (1.0 + hi50),
         'lo50Price': t_open * (1.0 + lo50),
         'matched': len(matched),

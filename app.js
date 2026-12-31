@@ -1118,6 +1118,7 @@
     wlAddBtn: document.getElementById('wlAddBtn'),
     wlFilterGroup: document.getElementById('wlFilterGroup'),
     wlPushTabCnt: document.getElementById('wlPushTabCnt'),
+    wlResTabCnt: document.getElementById('wlResTabCnt'),
     wlSortChgBtn: document.getElementById('wlSortChgBtn'),
     wlSort7dBtn: document.getElementById('wlSort7dBtn'),
     wlSort30dBtn: document.getElementById('wlSort30dBtn'),
@@ -6185,15 +6186,44 @@
   const wlOverviewMap = new Map(); // `${market}:${symbol}` -> { pct7d, mtf, spark, ts }
   let wlOverviewInflight = false;
 
+  function getWlMtfResonance(mtf) {
+    if (!mtf) return null;
+    if (mtf['1h'] === 'up' && mtf['4h'] === 'up' && mtf['1d'] === 'up') return 'up';
+    if (mtf['1h'] === 'down' && mtf['4h'] === 'down' && mtf['1d'] === 'down') return 'down';
+    return null;
+  }
+
+  function updateWlResonanceTabCount() {
+    if (!el.wlResTabCnt) return;
+    let cnt = 0;
+    for (const it of state.watchlist) {
+      const ov = wlOverviewMap.get(`${it.market}:${it.symbol}`);
+      if (ov && getWlMtfResonance(ov.mtf)) cnt += 1;
+    }
+    el.wlResTabCnt.textContent = cnt > 0 ? String(cnt) : '';
+  }
+
   function renderWlMtfHtml(mtf) {
     if (!mtf) return '<span class="wl-fs-risk-badge is-none">--</span>';
+    const res = getWlMtfResonance(mtf);
     const parts = ['1h', '4h', '1d'].map((tf) => {
       const t = mtf[tf];
       const cls = t === 'up' ? 'up' : t === 'down' ? 'down' : '';
       const arrow = t === 'up' ? '↑' : t === 'down' ? '↓' : '–';
       return `<span class="wl-mtf-pill ${cls}">${tf}${arrow}</span>`;
     });
-    return `<span class="wl-mtf-chips" title="EMA200 多周期趋势共振 (1h / 4h / 1d)">${parts.join('')}</span>`;
+    const resBadge = res === 'up'
+      ? '<span class="wl-mtf-res-tag up">多共振</span>'
+      : res === 'down'
+        ? '<span class="wl-mtf-res-tag down">空共振</span>'
+        : '';
+    const wrapCls = res === 'up' ? 'wl-mtf-chips is-res-up' : res === 'down' ? 'wl-mtf-chips is-res-down' : 'wl-mtf-chips';
+    const title = res === 'up'
+      ? '1h / 4h / 1d 三周期多头共振（均站上 EMA200）'
+      : res === 'down'
+        ? '1h / 4h / 1d 三周期空头共振（均处于 EMA200 下方）'
+        : 'EMA200 多周期趋势 (1h / 4h / 1d)';
+    return `<span class="${wrapCls}" title="${title}">${parts.join('')}${resBadge}</span>`;
   }
 
   function renderWlSparkSvg(points, pct7d, keyId) {
@@ -6291,6 +6321,11 @@
     setPct(domRef.pct30dEl, ov.pct30d);
     if (domRef.mtfEl) domRef.mtfEl.innerHTML = renderWlMtfHtml(ov.mtf);
     if (domRef.sparkEl) domRef.sparkEl.innerHTML = renderWlSparkSvg(ov.spark, ov.pct7d, key);
+    const res = getWlMtfResonance(ov.mtf);
+    if (domRef.row) {
+      domRef.row.classList.toggle('is-res-up', res === 'up');
+      domRef.row.classList.toggle('is-res-down', res === 'down');
+    }
   }
 
   async function fetchWatchlistOverview(force = false) {
@@ -6319,7 +6354,8 @@
         wlOverviewMap.set(k, entry);
         applyWatchlistOverviewToDom(k, entry);
       });
-      if (['7d_desc', '7d_asc', '30d_desc', '30d_asc'].includes(state.watchlistSort)) {
+      updateWlResonanceTabCount();
+      if (state.watchlistFilter === 'resonance' || ['7d_desc', '7d_asc', '30d_desc', '30d_asc'].includes(state.watchlistSort)) {
         renderWatchlistPanel();
       }
     } catch (_) {
@@ -6412,7 +6448,9 @@
     const isCurrent = item.market === state.market && item.symbol === state.symbol;
 
     const row = document.createElement('div');
-    row.className = `wl-row${isCurrent ? ' active' : ''}`;
+    const ovInit = wlOverviewMap.get(key);
+    const resInit = ovInit ? getWlMtfResonance(ovInit.mtf) : null;
+    row.className = `wl-row${isCurrent ? ' active' : ''}${resInit === 'up' ? ' is-res-up' : resInit === 'down' ? ' is-res-down' : ''}`;
     row.dataset.wlKey = key;
     row.dataset.wlMarket = item.market;
     row.dataset.wlSymbol = item.symbol;
@@ -6596,6 +6634,10 @@
     if (!el.wlList) return;
     if (el.wlCountBadge) el.wlCountBadge.textContent = String(state.watchlist.length);
     if (el.wlPushTabCnt) el.wlPushTabCnt.textContent = state.pushList.length ? String(state.pushList.length) : '';
+    if (!state.wlFullscreen && state.watchlistFilter === 'resonance') {
+      state.watchlistFilter = 'all';
+    }
+    updateWlResonanceTabCount();
     if (el.wlFilterGroup) {
       el.wlFilterGroup.querySelectorAll('button').forEach((b) => {
         b.classList.toggle('active', b.dataset.wlFilter === state.watchlistFilter);
@@ -6633,32 +6675,63 @@
     const filter = state.watchlistFilter;
     const filtered = filter === 'push'
       ? state.pushList
-      : filter === 'all'
-        ? state.watchlist
-        : state.watchlist.filter((x) => x.market === filter);
+      : filter === 'resonance'
+        ? state.watchlist.filter((x) => {
+            const ov = wlOverviewMap.get(`${x.market}:${x.symbol}`);
+            return Boolean(ov && getWlMtfResonance(ov.mtf));
+          })
+        : filter === 'all'
+          ? state.watchlist
+          : state.watchlist.filter((x) => x.market === filter);
 
     el.wlList.innerHTML = '';
     if (!filtered.length) {
       const mktLabel = filter === 'push'
         ? '推送品种'
-        : filter === 'all'
-          ? '交易对'
-          : `${getMarketDisplayLabel(filter)}品种`;
+        : filter === 'resonance'
+          ? '三周期共振标的'
+          : filter === 'all'
+            ? '交易对'
+            : `${getMarketDisplayLabel(filter)}品种`;
       const empty = document.createElement('div');
       empty.className = 'wl-empty';
-      empty.innerHTML = filter === 'push'
-        ? `<span>推送列表为空（点自选行左侧 🔔 即可加入 TG 推送）</span><button type="button" class="wl-empty-btn">＋ 添加品种到推送列表</button>`
-        : `<span>暂无收藏的${mktLabel}</span><button type="button" class="wl-empty-btn">＋ 添加${mktLabel}</button>`;
-      empty.querySelector('.wl-empty-btn').addEventListener('click', () => {
-        const preset = (filter === 'all' || filter === 'push') ? state.market : filter;
-        openSymbolModal(false, true, preset, filter === 'push');
-      });
+      if (filter === 'resonance') {
+        empty.innerHTML = `<span>当前自选暂无 1h / 4h / 1d 三周期同向共振标的</span>`;
+      } else {
+        empty.innerHTML = filter === 'push'
+          ? `<span>推送列表为空（点自选行左侧 🔔 即可加入 TG 推送）</span><button type="button" class="wl-empty-btn">＋ 添加品种到推送列表</button>`
+          : `<span>暂无收藏的${mktLabel}</span><button type="button" class="wl-empty-btn">＋ 添加${mktLabel}</button>`;
+        empty.querySelector('.wl-empty-btn').addEventListener('click', () => {
+          const preset = (filter === 'all' || filter === 'push') ? state.market : filter;
+          openSymbolModal(false, true, preset, filter === 'push');
+        });
+      }
       el.wlList.appendChild(empty);
       return;
     }
 
     const frag = document.createDocumentFragment();
-    if (filter === 'all' || filter === 'push') {
+    if (filter === 'resonance') {
+      const upItems = sortWatchlistSlice(filtered.filter((x) => getWlMtfResonance(wlOverviewMap.get(`${x.market}:${x.symbol}`)?.mtf) === 'up'));
+      const dnItems = sortWatchlistSlice(filtered.filter((x) => getWlMtfResonance(wlOverviewMap.get(`${x.market}:${x.symbol}`)?.mtf) === 'down'));
+      [
+        { items: upItems, dotCls: 'spot', title: '三周期多头共振 (1h / 4h / 1d ↑)' },
+        { items: dnItems, dotCls: 'futures', title: '三周期空头共振 (1h / 4h / 1d ↓)' },
+      ].forEach((g) => {
+        if (!g.items.length) return;
+        const hdr = document.createElement('div');
+        hdr.className = 'wl-group-hdr';
+        hdr.innerHTML = `
+          <span class="wl-group-hdr-left">
+            <span class="wl-group-dot ${g.dotCls}"></span>
+            <span>${g.title}</span>
+          </span>
+          <span class="wl-group-cnt">${g.items.length}</span>
+        `;
+        frag.appendChild(hdr);
+        g.items.forEach((it) => frag.appendChild(createWatchlistRowEl(it)));
+      });
+    } else if (filter === 'all' || filter === 'push') {
       const groups = [
         { market: 'futures', title: '永续合约' },
         { market: 'spot', title: '币安现货' },
