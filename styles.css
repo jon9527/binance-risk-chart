@@ -1010,10 +1010,9 @@ body[data-theme="light"] .vwap-text { color: #db2777; }
   font-weight: 700;
   line-height: 1;
   border: 1px solid rgba(148, 163, 184, 0.32);
-  background: rgba(15, 21, 32, 0.88);
+  background: rgba(15, 21, 32, 0.92);
   color: #cbd5e1;
   cursor: pointer;
-  backdrop-filter: blur(4px);
   transition: transform 0.1s, border-color 0.14s, background 0.14s;
 }
 
@@ -1229,11 +1228,9 @@ body[data-theme="light"] .toast-undo-btn {
   min-width: 204px;
   padding: 11px 14px;
   border-radius: 10px;
-  background: rgba(20, 26, 36, 0.95);
+  background: rgba(20, 26, 36, 0.97);
   border: 1px solid rgba(148, 163, 184, 0.22);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3740,8 +3737,7 @@ body[data-theme="light"] .net-popover {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(6, 9, 15, 0.56);
-  backdrop-filter: blur(4px);
+  background: rgba(6, 9, 15, 0.64);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -4796,10 +4792,9 @@ body[data-theme="light"] .tool-del-btn:hover {
   min-width: 196px;
   padding: 5px;
   border-radius: 10px;
-  background: rgba(15, 22, 34, 0.96);
+  background: rgba(15, 22, 34, 0.98);
   border: 1px solid var(--border-light);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(10px);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -4936,14 +4931,13 @@ body[data-theme="light"] .tool-ctx-item.danger {
   padding: 0;
   border-radius: 6px;
   border: 1px solid var(--border);
-  background: rgba(15, 21, 32, 0.86);
+  background: rgba(15, 21, 32, 0.92);
   color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   z-index: 8;
-  backdrop-filter: blur(4px);
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
