@@ -1193,15 +1193,25 @@
                 ? '美股盘后'
                 : '美股 Yahoo 行情';
         if (onStatus) onStatus('live', stateText);
-        // Poll live US quote every 6s (paused when tab is hidden)
+        // Poll live US quote every 6s when visible, or gently every ~12s when hidden (keeps tab title & price alerts live)
+        let usPollInFlight = false;
+        let lastUsPollTs = Date.now();
         this.pollTimer = setInterval(async () => {
-          if (reqId !== this.currentReqId || (typeof document !== 'undefined' && document.hidden)) return;
+          if (reqId !== this.currentReqId || usPollInFlight) return;
+          const hidden = typeof document !== 'undefined' && document.hidden;
+          const now = Date.now();
+          if (hidden && now - lastUsPollTs < 11_500) return;
+          usPollInFlight = true;
+          lastUsPollTs = now;
           try {
             const m = await this.fetchTickerMeta('us', symbol, prepost);
             if (reqId !== this.currentReqId || !m || !m.lastPrice) return;
             if (onTickerMeta) onTickerMeta(m);
             if (onTradeTick) onTradeTick(m.lastPrice, 0, Date.now());
-          } catch (_) {}
+          } catch (_) {
+          } finally {
+            usPollInFlight = false;
+          }
         }, 6000);
         return { candles, isLive: true, sources: historySources, meta: usMeta, fromCache };
       }
@@ -1320,9 +1330,14 @@
       const query = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=2`;
       if (onStatus) onStatus('live', market === 'futures' ? '代理高速实时' : '现货代理实时');
       let inFlight = false;
+      let lastPollTs = 0;
       this.pollTimer = setInterval(async () => {
-        if (reqId !== this.currentReqId || inFlight || (typeof document !== 'undefined' && document.hidden)) return;
+        if (reqId !== this.currentReqId || inFlight) return;
+        const hidden = typeof document !== 'undefined' && document.hidden;
+        const now = Date.now();
+        if (hidden && now - lastPollTs < 2800) return;
         inFlight = true;
+        lastPollTs = now;
         try {
           const raw = await fetchMarketEndpoint(market, query, 3500);
           if (reqId !== this.currentReqId || !Array.isArray(raw)) return;

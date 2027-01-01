@@ -5484,8 +5484,49 @@
 
   // ---------------- Ticker & OHLC Bar ----------------
   let lastDocTitle = '';
+  let lastDocTitleSymbol = '';
   let lastDocTitleTs = 0;
+  let pendingDocTitlePrice = null;
+  let pendingDocTitleSymbol = '';
+  let docTitleTimer = null;
   let lastActiveWlSyncTs = 0;
+  function syncLiveDocTitle(price, force = false) {
+    if (!Number.isFinite(price) || price <= 0) return;
+    const sym = state.symbol;
+    const nextTitle = `${fmtPrice(price)} · ${sym} · RiskChart Pro`;
+    if (nextTitle === lastDocTitle) {
+      pendingDocTitlePrice = null;
+      return;
+    }
+    const nowTs = Date.now();
+    // Keep WindowServer quiet: <=2Hz while visible, <=1Hz while backgrounded for tab-bar price watching
+    const minInterval = document.hidden ? 1000 : 500;
+    const elapsed = nowTs - lastDocTitleTs;
+    if (force || sym !== lastDocTitleSymbol || elapsed >= minInterval) {
+      if (docTitleTimer) {
+        clearTimeout(docTitleTimer);
+        docTitleTimer = null;
+      }
+      pendingDocTitlePrice = null;
+      document.title = nextTitle;
+      lastDocTitle = nextTitle;
+      lastDocTitleSymbol = sym;
+      lastDocTitleTs = nowTs;
+      return;
+    }
+    pendingDocTitlePrice = price;
+    pendingDocTitleSymbol = sym;
+    if (!docTitleTimer) {
+      docTitleTimer = setTimeout(() => {
+        docTitleTimer = null;
+        if (pendingDocTitlePrice !== null && pendingDocTitleSymbol === state.symbol) {
+          const p = pendingDocTitlePrice;
+          pendingDocTitlePrice = null;
+          syncLiveDocTitle(p, true);
+        }
+      }, Math.max(16, minInterval - elapsed));
+    }
+  }
   function updateTickerStrip(forceTitle = false) {
     const meta = state.tickerMeta;
     const lastCandle = state.candles.length ? state.candles[state.candles.length - 1] : null;
@@ -5498,14 +5539,7 @@
         const nextCls = `ticker-last ${lastCandle.close >= lastCandle.open ? 'up' : 'down'}`;
         if (el.tickerLastPrice.className !== nextCls) el.tickerLastPrice.className = nextCls;
       }
-      // Throttle browser tab title updates to 500ms so macOS WindowServer stays quiet without feeling laggy
-      const nowTs = Date.now();
-      const nextTitle = `${pTxt} · ${state.symbol} · RiskChart Pro`;
-      if (nextTitle !== lastDocTitle && (forceTitle || nowTs - lastDocTitleTs >= 500)) {
-        document.title = nextTitle;
-        lastDocTitle = nextTitle;
-        lastDocTitleTs = nowTs;
-      }
+      syncLiveDocTitle(price, forceTitle);
     }
 
     if (meta) {
@@ -10007,6 +10041,10 @@
       onStatus: setConnectionStatus,
       onTickerMeta: (meta) => {
         state.tickerMeta = meta;
+        if (document.hidden) {
+          if (meta && meta.lastPrice) syncLiveDocTitle(meta.lastPrice, false);
+          return;
+        }
         updateTickerStrip();
       },
       onBackgroundRefresh: (fresh) => {
@@ -10061,7 +10099,11 @@
         last.close = price;
         if (price > last.high) last.high = price;
         if (price < last.low) last.low = price;
-        if (document.hidden) return;
+        if (document.hidden) {
+          // Keep tab title ticking at <=1Hz while Canvas/DOM stay asleep
+          syncLiveDocTitle(price, false);
+          return;
+        }
         scheduleLiveTickFlush(price, false);
       },
       onCandleUpdate: (bar) => {
@@ -10075,7 +10117,11 @@
           state.candles.push(bar);
           recalcIndicators();
         }
-        if (document.hidden) return;
+        if (document.hidden) {
+          // Keep tab title ticking at <=1Hz while Canvas/DOM stay asleep
+          syncLiveDocTitle(bar.close, isNewBar);
+          return;
+        }
         if (isNewBar) {
           flushLiveTickNow(bar.close, true);
         } else {
