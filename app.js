@@ -256,7 +256,6 @@
     showLiq: saved.showLiq !== undefined ? saved.showLiq : true,
     showRiskLine: saved.showRiskLine !== undefined ? saved.showRiskLine : true,
     showRRuler: saved.showRRuler !== undefined ? saved.showRRuler : true,
-    showProfitBraces: saved.showProfitBraces !== undefined ? saved.showProfitBraces : true,
     pyrRatio: saved.pyrRatio || '5:3:2', // e.g. '5:3:2' -> Base 1000U, +2R add 600U, +3R add 400U
     toolLayer: saved.toolLayer === 'behind' ? 'behind' : 'front', // 'front' (置于K线上层) | 'behind' (置于K线下层)
     toolHidden: Boolean(saved.toolHidden), // Quick temporary hide without deleting plan
@@ -860,7 +859,6 @@
           showLiq: state.showLiq,
           showRiskLine: state.showRiskLine,
           showRRuler: state.showRRuler,
-          showProfitBraces: state.showProfitBraces,
           toolLayer: state.toolLayer,
           toolHidden: state.toolHidden,
         })
@@ -1062,7 +1060,6 @@
     showLiqToggle: document.getElementById('showLiqToggle'),
     showRiskLineToggle: document.getElementById('showRiskLineToggle'),
     showRRulerToggle: document.getElementById('showRRulerToggle'),
-    showProfitBracesToggle: document.getElementById('showProfitBracesToggle'),
     exportBackupBtn: document.getElementById('exportBackupBtn'),
     importBackupBtn: document.getElementById('importBackupBtn'),
     importBackupInput: document.getElementById('importBackupInput'),
@@ -1937,10 +1934,12 @@
     const totalN3 = n1 + n2 + n3;
     const avg3 = q1 + q2 + q3 > 0 ? totalN3 / (q1 + q2 + q3) : entry;
 
-    // Real unrealized profit when price reaches +2R (Shot 1 open) and +3R (Shot 1 alone & Shot 1 + Shot 2!)
+    // Real unrealized profit when price reaches +2R (Shot 1 open) and +3R (Shot 1 + Shot 2 open!)
     const pnlAt2R = q1 * d * (p2 - entry) - q1 * (entry + p2) * f;
-    const pnlBaseAt3R = q1 * d * (p3 - entry) - q1 * (entry + p3) * f;
-    const pnlAt3R = pnlBaseAt3R + (q2 * d * (p3 - p2) - q2 * (p2 + p3) * f);
+    const pnlAt3R =
+      q1 * d * (p3 - entry) -
+      q1 * (entry + p3) * f +
+      (q2 * d * (p3 - p2) - q2 * (p2 + p3) * f);
     const movePct2R = ((d * (p2 - entry)) / entry) * 100;
     const movePct3R = ((d * (p3 - entry)) / entry) * 100;
 
@@ -1955,19 +1954,15 @@
       }
     }
 
-    // Combined Profit if riding pyramid all the way to TP (plus each tier's individual segment profit to TP)
+    // Combined Profit if riding pyramid all the way to TP
     let combinedTpPnl = tpNet;
     let activeTiersAtTp = 1;
-    let s2PnlToTp = null;
-    let s3PnlToTp = null;
     if (d * (tp - p2) > 0) {
-      s2PnlToTp = q2 * d * (tp - p2) - q2 * (p2 + tp) * f;
-      combinedTpPnl += s2PnlToTp;
+      combinedTpPnl += q2 * d * (tp - p2) - q2 * (p2 + tp) * f;
       activeTiersAtTp = 2;
     }
     if (d * (tp - p3) > 0) {
-      s3PnlToTp = q3 * d * (tp - p3) - q3 * (p3 + tp) * f;
-      combinedTpPnl += s3PnlToTp;
+      combinedTpPnl += q3 * d * (tp - p3) - q3 * (p3 + tp) * f;
       activeTiersAtTp = 3;
     }
     const combinedTpR = combinedTpPnl / unitR;
@@ -1976,7 +1971,7 @@
       ratioText: `${w1}:${w2}:${w3}`,
       k2,
       k3,
-      s1: { share: w1, price: entry, addUsdt: n1, totalUsdt: n1, avgPrice: entry, pnlToTp: tpNet },
+      s1: { share: w1, price: entry, addUsdt: n1, totalUsdt: n1, avgPrice: entry },
       s2: {
         share: w2,
         k: k2,
@@ -1985,7 +1980,6 @@
         totalUsdt: totalN2,
         avgPrice: avg2,
         pnlAtTrigger: pnlAt2R,
-        pnlToTp: s2PnlToTp,
         movePct: movePct2R,
         unlocked: s2Unlocked,
       },
@@ -1996,9 +1990,7 @@
         addUsdt: n3,
         totalUsdt: totalN3,
         avgPrice: avg3,
-        pnlBaseAtTrigger: pnlBaseAt3R,
         pnlAtTrigger: pnlAt3R,
-        pnlToTp: s3PnlToTp,
         movePct: movePct3R,
         unlocked: s3Unlocked,
       },
@@ -4673,242 +4665,7 @@
         isLight ? '#7c3aed' : 'rgba(168, 85, 247, 0.68)'
       );
 
-      // 2. Exterior Dual-Dimension Curly Braces (Left exterior: Base/2R/3R -> TP; Right exterior: Entry -> 2R/3R)
-      if (state.showProfitBraces) {
-        const y2R = priceToY(pyr.s2.price, plotH);
-        const y3R = priceToY(pyr.s3.price, plotH);
-
-        const drawVerticalCurlyBrace = (xBase, xTip, yA, yB, tipY, strokeColor) => {
-          const topY = Math.min(yA, yB);
-          const botY = Math.max(yA, yB);
-          if (botY - topY < 22) return;
-          const tY = Math.max(topY + 9, Math.min(botY - 9, tipY));
-          const xMid = xBase + (xTip - xBase) * 0.48;
-          const rT = Math.min(8, (tY - topY) * 0.36);
-          const rB = Math.min(8, (botY - tY) * 0.36);
-
-          ctx.save();
-          ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = 1.45;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.beginPath();
-          ctx.moveTo(xBase, topY);
-          ctx.quadraticCurveTo(xMid, topY, xMid, topY + rT);
-          ctx.lineTo(xMid, tY - rT);
-          ctx.quadraticCurveTo(xMid, tY, xTip, tY);
-          ctx.quadraticCurveTo(xMid, tY, xMid, tY + rB);
-          ctx.lineTo(xMid, botY - rB);
-          ctx.quadraticCurveTo(xMid, botY, xBase, botY);
-          ctx.stroke();
-
-          ctx.fillStyle = strokeColor;
-          ctx.beginPath();
-          ctx.arc(xBase, topY, 1.9, 0, Math.PI * 2);
-          ctx.arc(xBase, botY, 1.9, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        };
-
-        const drawBraceLeader = (xFrom, xTo, y, strokeColor) => {
-          if (Math.abs(xTo - xFrom) < 3) return;
-          ctx.save();
-          ctx.strokeStyle = strokeColor;
-          ctx.globalAlpha = 0.65;
-          ctx.lineWidth = 1.1;
-          ctx.setLineDash([2, 2]);
-          ctx.beginPath();
-          ctx.moveTo(xFrom, y);
-          ctx.lineTo(xTo, y);
-          ctx.stroke();
-          ctx.restore();
-        };
-
-        const drawBracePill = (xAnchor, yCenter, text, align, bg, fg, border) => {
-          ctx.save();
-          ctx.font = '600 10px "SF Mono", Menlo, Consolas, monospace';
-          const tw = Math.ceil(ctx.measureText(text).width);
-          const padX = 5.5;
-          const pw = tw + padX * 2;
-          const ph = 18;
-          let px = align === 'right' ? xAnchor - pw : xAnchor;
-          // Keep pills cleanly inside chart plot area even when box sits near left/right edge
-          px = Math.max(4, Math.min(plotW - pw - 4, px));
-          const py = yCenter - ph / 2;
-
-          ctx.fillStyle = bg;
-          ctx.strokeStyle = border;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.roundRect(px, py, pw, ph, 4);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = fg;
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(text, px + padX, yCenter + 0.5);
-          ctx.restore();
-          return { px, pw };
-        };
-
-        const pickClearTipY = (yA, yB, prefY, obstacles) => {
-          const topY = Math.min(yA, yB);
-          const botY = Math.max(yA, yB);
-          const lo = Math.max(18, topY + 12);
-          const hi = Math.min(plotH - 18, botY - 12);
-          if (hi < lo) return null;
-          const clampY = (v) => Math.max(lo, Math.min(hi, v));
-          const minDistToObs = (y) => {
-            let best = Infinity;
-            for (let i = 0; i < obstacles.length; i++) {
-              const dObs = Math.abs(y - obstacles[i]);
-              if (dObs < best) best = dObs;
-            }
-            return best;
-          };
-          const p0 = clampY(prefY);
-          if (minDistToObs(p0) >= 22) return p0;
-          let bestY = p0;
-          let bestDist = minDistToObs(p0);
-          for (let step = 4; step <= hi - lo; step += 4) {
-            for (const cand of [p0 + step, p0 - step]) {
-              if (cand < lo || cand > hi) continue;
-              const dist = minDistToObs(cand);
-              if (dist >= 22) return cand;
-              if (dist > bestDist) {
-                bestDist = dist;
-                bestY = cand;
-              }
-            }
-          }
-          return bestDist >= 14 ? bestY : null;
-        };
-
-        const blueBrace = isLight ? 'rgba(2, 132, 199, 0.78)' : 'rgba(56, 189, 248, 0.78)';
-        const amberBrace = isLight ? 'rgba(217, 119, 6, 0.84)' : 'rgba(245, 158, 11, 0.84)';
-        const violetBrace = isLight ? 'rgba(124, 58, 237, 0.82)' : 'rgba(168, 85, 247, 0.84)';
-
-        const blueBg = isLight ? 'rgba(240, 249, 255, 0.95)' : 'rgba(10, 32, 52, 0.92)';
-        const blueFg = isLight ? '#0369a1' : '#bae6fd';
-        const amberBg = isLight ? 'rgba(255, 251, 235, 0.95)' : 'rgba(52, 27, 6, 0.92)';
-        const amberFg = isLight ? '#b45309' : '#fde68a';
-        const violetBg = isLight ? 'rgba(245, 243, 255, 0.95)' : 'rgba(38, 16, 78, 0.92)';
-        const violetFg = isLight ? '#6d28d9' : '#e9d5ff';
-
-        // --- LEFT EXTERIOR (框外左侧 `{`, 文字全部在括号左侧): 3R->TP, 2R->TP, Base->TP ---
-        const leftSpecs = [];
-        if (pyr.s3.pnlToTp !== null && Math.abs(yTp - y3R) >= 24) {
-          leftSpecs.push({
-            yA: y3R,
-            yB: yTp,
-            prefY: (y3R + yTp) / 2,
-            text: `3R→TP ${fmtUsdt(pyr.s3.pnlToTp, true)}U`,
-            color: violetBrace,
-            bg: violetBg,
-            fg: violetFg,
-          });
-        }
-        if (pyr.s2.pnlToTp !== null && Math.abs(yTp - y2R) >= 26) {
-          leftSpecs.push({
-            yA: y2R,
-            yB: yTp,
-            prefY: pyr.s3.pnlToTp !== null && Math.abs(y3R - y2R) >= 22 ? (y2R + y3R) / 2 : (y2R + yTp) / 2,
-            text: `2R→TP ${fmtUsdt(pyr.s2.pnlToTp, true)}U`,
-            color: amberBrace,
-            bg: amberBg,
-            fg: amberFg,
-          });
-        }
-        if (Math.abs(yTp - yEntry) >= 36) {
-          leftSpecs.push({
-            yA: yEntry,
-            yB: yTp,
-            prefY: pyr.s2.pnlToTp !== null && Math.abs(y2R - yEntry) >= 24 ? (yEntry + y2R) / 2 : (yEntry + yTp) / 2,
-            text: `底→TP ${fmtUsdt(pyr.s1.pnlToTp, true)}U`,
-            color: blueBrace,
-            bg: blueBg,
-            fg: blueFg,
-          });
-        }
-
-        if (leftSpecs.length && leftX > 24) {
-          const stepX = 11;
-          const depthX = 8;
-          const outerLeftTip = leftX - 8 - (leftSpecs.length - 1) * stepX - depthX;
-          const leftLabelX = outerLeftTip - 5;
-          const leftObs = [];
-          for (let i = 0; i < leftSpecs.length; i++) {
-            const sp = leftSpecs[i];
-            const xBase = leftX - 8 - i * stepX;
-            const xTip = xBase - depthX;
-            const tipY = pickClearTipY(sp.yA, sp.yB, sp.prefY, leftObs);
-            const drawTipY = tipY !== null ? tipY : sp.prefY;
-            drawVerticalCurlyBrace(xBase, xTip, sp.yA, sp.yB, drawTipY, sp.color);
-            if (tipY !== null) {
-              if (xTip > leftLabelX + 4) {
-                drawBraceLeader(xTip, leftLabelX + 2, tipY, sp.color);
-              }
-              drawBracePill(leftLabelX, tipY, sp.text, 'right', sp.bg, sp.fg, sp.color);
-              leftObs.push(tipY);
-            }
-          }
-        }
-
-        // --- RIGHT EXTERIOR (框外右侧 `}`, 文字全部在括号右侧): Entry->2R, Entry->3R ---
-        const rightSpecs = [];
-        if (Math.abs(y2R - yEntry) >= 26 && y2R >= -20 && y2R <= plotH + 20) {
-          rightSpecs.push({
-            yA: yEntry,
-            yB: y2R,
-            prefY: (yEntry + y2R) / 2,
-            text: `开→2R ${fmtUsdt(pyr.s2.pnlAtTrigger, true)}U`,
-            textCompact: `开→2R ${fmtUsdt(pyr.s2.pnlAtTrigger, true)}U`,
-            color: amberBrace,
-            bg: amberBg,
-            fg: amberFg,
-          });
-        }
-        if (Math.abs(y3R - yEntry) >= 40 && y3R >= -20 && y3R <= plotH + 20) {
-          rightSpecs.push({
-            yA: yEntry,
-            yB: y3R,
-            prefY: Math.abs(y3R - y2R) >= 22 ? (y2R + y3R) / 2 : (yEntry + y3R) / 2,
-            text: `开→3R ${fmtUsdt(pyr.s3.pnlBaseAtTrigger, true)}U (滚${fmtUsdt(pyr.s3.pnlAtTrigger, true)}U)`,
-            textCompact: `开→3R ${fmtUsdt(pyr.s3.pnlBaseAtTrigger, true)}U`,
-            color: violetBrace,
-            bg: violetBg,
-            fg: violetFg,
-          });
-        }
-
-        if (rightSpecs.length && rightX < plotW - 24) {
-          const stepX = 11;
-          const depthX = 8;
-          const outerRightTip = rightX + 8 + (rightSpecs.length - 1) * stepX + depthX;
-          const rightLabelX = outerRightTip + 5;
-          const availRightW = plotW - rightLabelX - 6;
-          const rightObs = [];
-          for (let i = 0; i < rightSpecs.length; i++) {
-            const sp = rightSpecs[i];
-            const xBase = rightX + 8 + i * stepX;
-            const xTip = xBase + depthX;
-            const tipY = pickClearTipY(sp.yA, sp.yB, sp.prefY, rightObs);
-            const drawTipY = tipY !== null ? tipY : sp.prefY;
-            drawVerticalCurlyBrace(xBase, xTip, sp.yA, sp.yB, drawTipY, sp.color);
-            if (tipY !== null) {
-              const labelTxt = availRightW >= 158 ? sp.text : sp.textCompact;
-              if (xTip < rightLabelX - 4) {
-                drawBraceLeader(xTip, rightLabelX - 2, tipY, sp.color);
-              }
-              drawBracePill(rightLabelX, tipY, labelTxt, 'left', sp.bg, sp.fg, sp.color);
-              rightObs.push(tipY);
-            }
-          }
-        }
-      }
-
-      // 3. Draw the +2R and +3R Add-Position Lines (Amber Gold & Royal Violet — distinct from Blue TP & Orange SL)
+      // 2. Draw the +2R and +3R Add-Position Lines (Amber Gold & Royal Violet — distinct from Blue TP & Orange SL)
       const drawPyrTier = (tier, tag, lineColor, tagBg, mainBg, mainFg, border) => {
         const y = priceToY(tier.price, plotH);
         if (y < 10 || y > plotH - 10) return;
@@ -7221,7 +6978,6 @@
     el.showLiqToggle.checked = state.showLiq;
     el.showRiskLineToggle.checked = state.showRiskLine;
     el.showRRulerToggle.checked = state.showRRuler;
-    if (el.showProfitBracesToggle) el.showProfitBracesToggle.checked = state.showProfitBraces;
     el.pyrRatioPills.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.ratio === state.pyrRatio));
     el.ema21Toggle.checked = state.showEma[21];
     el.ema55Toggle.checked = state.showEma[55];
@@ -10041,14 +9797,6 @@
     persistPrefs();
     render();
   });
-
-  if (el.showProfitBracesToggle) {
-    el.showProfitBracesToggle.addEventListener('change', () => {
-      state.showProfitBraces = el.showProfitBracesToggle.checked;
-      persistPrefs();
-      render();
-    });
-  }
 
   if (el.exportBackupBtn) {
     el.exportBackupBtn.addEventListener('click', exportConfigBackup);
