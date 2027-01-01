@@ -6209,7 +6209,7 @@
       <span class="wl-fs-col wl-fs-hl wl-lo">${loStr}</span>
       <span class="wl-fs-col center wl-mtf-col">${renderWlMtfHtml(ov ? ov.mtf : null)}</span>
       <span class="wl-fs-col wl-vol">${volStr}</span>
-      <span class="wl-fs-col wl-risk-col">${formatWlRiskFsHtml(sig)}</span>
+      <span class="wl-fs-col center wl-risk-col">${formatWlRiskFsHtml(sig)}</span>
       <span class="wl-fs-col wl-spark-cell">${renderWlSparkSvg(ov ? ov.spark : null, ov ? ov.pct7d : null, key)}</span>
     `;
 
