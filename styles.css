@@ -1811,6 +1811,7 @@ body[data-theme="light"] .hero-roll-pill.tier-3r {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .price-field span {
@@ -1824,6 +1825,7 @@ body[data-theme="light"] .hero-roll-pill.tier-3r {
 
 .price-field input {
   width: 100%;
+  min-width: 0;
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1833,11 +1835,25 @@ body[data-theme="light"] .hero-roll-pill.tier-3r {
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   outline: none;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.price-field input::-webkit-outer-spin-button,
+.price-field input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .tp-field input:focus { border-color: var(--green); }
 .entry-field input:focus { border-color: var(--blue); }
 .sl-field input:focus { border-color: var(--red); }
+
+.price-field input.is-invalid,
+.price-field input.is-invalid:focus {
+  border-color: var(--red);
+  background: rgba(246, 70, 93, 0.12);
+}
 
 /* Dual-View Paired-Card Rail Drawer (Strict 50/50 Equal Width & Height Cards Across Both Views) */
 .panel-body.rail-deck {

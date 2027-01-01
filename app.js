@@ -415,11 +415,23 @@
       endIdx = timeMsToIdx(savedTool.endTime);
       if (endIdx - startIdx < 6) endIdx = startIdx + 36;
     }
+    const side = savedTool.side === 'short' ? 'short' : 'long';
+    const entry = savedTool.entry;
+    const d = side === 'long' ? 1 : -1;
+    let tp = savedTool.tp;
+    let sl = savedTool.sl;
+    // Self-heal any previously inverted TP/SL saved before manual Entry bounds protection
+    if (d * (tp - entry) <= 0) {
+      tp = side === 'long' ? entry * 1.04 : Math.max(MIN_LOG_PRICE, entry * 0.96);
+    }
+    if (d * (entry - sl) <= 0) {
+      sl = side === 'long' ? Math.max(MIN_LOG_PRICE, entry * 0.98) : entry * 1.02;
+    }
     const hydrated = {
-      side: savedTool.side === 'short' ? 'short' : 'long',
-      entry: savedTool.entry,
-      tp: savedTool.tp,
-      sl: savedTool.sl,
+      side,
+      entry,
+      tp,
+      sl,
       locked: Boolean(savedTool.locked),
       hidden: Boolean(savedTool.hidden),
       isOpen: Boolean(savedTool.isOpen),
@@ -7058,6 +7070,9 @@
       el.tpPriceInput.value = '';
       el.entryPriceInput.value = '';
       el.slPriceInput.value = '';
+      el.tpPriceInput.classList.remove('is-invalid');
+      el.entryPriceInput.classList.remove('is-invalid');
+      el.slPriceInput.classList.remove('is-invalid');
       el.metricSideRR.textContent = '--';
       el.metricQty.textContent = '--';
       if (el.metricLev) el.metricLev.textContent = '--';
@@ -7107,9 +7122,18 @@
       el.posNotionalPreview.textContent = `保证金 ≈ ${fmtUsdtCompact(m.requiredMargin)} U (${m.effLeverage.toFixed(0)}x)`;
     }
 
-    if (document.activeElement !== el.tpPriceInput) el.tpPriceInput.value = fmtPriceRaw(m.tp);
-    if (document.activeElement !== el.entryPriceInput) el.entryPriceInput.value = fmtPriceRaw(m.entry);
-    if (document.activeElement !== el.slPriceInput) el.slPriceInput.value = fmtPriceRaw(m.sl);
+    if (document.activeElement !== el.tpPriceInput) {
+      el.tpPriceInput.value = fmtPriceRaw(m.tp);
+      el.tpPriceInput.classList.remove('is-invalid');
+    }
+    if (document.activeElement !== el.entryPriceInput) {
+      el.entryPriceInput.value = fmtPriceRaw(m.entry);
+      el.entryPriceInput.classList.remove('is-invalid');
+    }
+    if (document.activeElement !== el.slPriceInput) {
+      el.slPriceInput.value = fmtPriceRaw(m.sl);
+      el.slPriceInput.classList.remove('is-invalid');
+    }
 
     // Risk Gauge vs Account Max Risk Limit (threshold sits at 50% = riskLimitPct)
     const gaugeMaxPct = Math.max(riskPct * 2, 1);
@@ -9725,37 +9749,211 @@
     render();
   });
 
+  function parseUserPrice(raw) {
+    const cleaned = String(raw || '').trim().replace(/[\s,$￥_]/g, '');
+    if (!cleaned) return NaN;
+    if (!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(cleaned)) return NaN;
+    const val = Number(cleaned);
+    return Number.isFinite(val) && val > 0 ? val : NaN;
+  }
+
+  function validatePriceBoxValue(field, val, tool) {
+    if (!Number.isFinite(val) || val <= 0) {
+      return { ok: false, reason: '' };
+    }
+    if (!tool) return { ok: false, reason: '' };
+    const isLong = tool.side === 'long';
+    if (field === 'tp') {
+      if (isLong && val <= tool.entry) {
+        return { ok: false, reason: `做多止盈 TP 需高于开仓价 ${fmtPrice(tool.entry)}` };
+      }
+      if (!isLong && val >= tool.entry) {
+        return { ok: false, reason: `做空止盈 TP 需低于开仓价 ${fmtPrice(tool.entry)}` };
+      }
+    } else if (field === 'sl') {
+      if (isLong && val >= tool.entry) {
+        return { ok: false, reason: `做多止损 SL 需低于开仓价 ${fmtPrice(tool.entry)}` };
+      }
+      if (!isLong && val <= tool.entry) {
+        return { ok: false, reason: `做空止损 SL 需高于开仓价 ${fmtPrice(tool.entry)}` };
+      }
+    }
+    return { ok: true, reason: '' };
+  }
+
+  function syncPriceInputsNow(tool) {
+    if (!tool) return;
+    if (el.tpPriceInput) {
+      el.tpPriceInput.value = fmtPriceRaw(tool.tp);
+      el.tpPriceInput.classList.remove('is-invalid');
+      el.tpPriceInput.title = '';
+    }
+    if (el.entryPriceInput) {
+      el.entryPriceInput.value = fmtPriceRaw(tool.entry);
+      el.entryPriceInput.classList.remove('is-invalid');
+      el.entryPriceInput.title = '';
+    }
+    if (el.slPriceInput) {
+      el.slPriceInput.value = fmtPriceRaw(tool.sl);
+      el.slPriceInput.classList.remove('is-invalid');
+      el.slPriceInput.title = '';
+    }
+  }
+
   function onPriceBoxChange(inputEl, field) {
-    inputEl.addEventListener('change', () => {
-      if (!state.tool) return;
+    if (!inputEl) return;
+    let skipNextBlur = false;
+    let selectOnMouseUp = false;
+
+    const commit = () => {
+      inputEl.classList.remove('is-invalid');
+      inputEl.title = '';
+      if (!state.tool) {
+        inputEl.value = '';
+        return;
+      }
+      const t = state.tool;
       if (!isToolVisibleInCurrentInterval()) {
+        inputEl.value = fmtPriceRaw(t[field]);
         updatePanelUI();
         showToast('👁 风控框已隐藏，请先恢复显示后再修改价格');
         return;
       }
-      if (state.tool.locked) {
+      if (t.locked) {
+        inputEl.value = fmtPriceRaw(t[field]);
         updatePanelUI();
         showToast('🔒 风控框已锁定，请先解锁再修改价格');
         return;
       }
-      const val = parseFloat(inputEl.value);
-      if (!Number.isFinite(val) || val <= 0) return;
-      const t = state.tool;
+
+      const val = parseUserPrice(inputEl.value);
+      const check = validatePriceBoxValue(field, val, t);
+      if (!check.ok) {
+        inputEl.value = fmtPriceRaw(t[field]);
+        if (check.reason) showToast(check.reason, true);
+        return;
+      }
+
+      if (Math.abs(val - t[field]) <= 1e-12) {
+        inputEl.value = fmtPriceRaw(t[field]);
+        return;
+      }
+
       if (field === 'tp') {
-        if ((t.side === 'long' && val > t.entry) || (t.side === 'short' && val < t.entry)) t.tp = val;
+        t.tp = val;
+        if (!t.shot2 || !t.shot2.enabled) t.shot2 = defaultShot2ForTool(t);
       } else if (field === 'sl') {
-        if ((t.side === 'long' && val < t.entry) || (t.side === 'short' && val > t.entry)) {
-          t.sl =
-            state.calcMode === 'fixed_position' && state.exceedMode === 'clamp'
-              ? clampSlToRiskLimit(t.side, t.entry, val)
-              : val;
+        let nextSl = val;
+        let clamped = false;
+        if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
+          const lim = clampSlToRiskLimit(t.side, t.entry, val);
+          if (Math.abs(lim - val) > 1e-9) {
+            nextSl = lim;
+            clamped = true;
+          }
+        }
+        t.sl = nextSl;
+        if (!t.shot2 || !t.shot2.enabled) t.shot2 = defaultShot2ForTool(t);
+        if (clamped) {
+          showToast(`🛑 已硬卡在 ${state.riskLimitPct}% 风控红线，止损自动限制在 ${fmtPrice(nextSl)}`, true);
         }
       } else if (field === 'entry') {
-        t.entry = val;
+        const insideBounds =
+          t.side === 'long'
+            ? val > t.sl && val < t.tp
+            : val < t.sl && val > t.tp;
+        let shifted = false;
+        if (insideBounds) {
+          t.entry = val;
+        } else {
+          const tpDist = Math.max(val * 0.005, Math.abs(t.tp - t.entry));
+          const slDist = Math.max(val * 0.002, Math.abs(t.entry - t.sl));
+          t.entry = val;
+          if (t.side === 'long') {
+            t.tp = val + tpDist;
+            t.sl = Math.max(MIN_LOG_PRICE, val - slDist);
+          } else {
+            t.tp = Math.max(MIN_LOG_PRICE, val - tpDist);
+            t.sl = val + slDist;
+          }
+          shifted = true;
+        }
+        let clamped = false;
+        if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
+          const lim = clampSlToRiskLimit(t.side, t.entry, t.sl);
+          if (Math.abs(lim - t.sl) > 1e-9) {
+            t.sl = lim;
+            clamped = true;
+          }
+        }
+        t.shot2 = defaultShot2ForTool(t);
+        if (shifted && clamped) {
+          showToast(`开仓价超出原区间，已同步平移止盈/止损并卡齐 ${state.riskLimitPct}% 风控红线`);
+        } else if (shifted) {
+          showToast('开仓价超出原区间，已同步平移止盈/止损（保持原间距）');
+        } else if (clamped) {
+          showToast(`🛑 调整开仓价后，止损已同步卡齐 ${state.riskLimitPct}% 风控红线`);
+        }
       }
+
+      syncPriceInputsNow(t);
       saveCurrentSymbolProfile(true);
       updatePanelUI();
       render();
+    };
+
+    inputEl.addEventListener('mousedown', () => {
+      if (document.activeElement !== inputEl) selectOnMouseUp = true;
+    });
+    inputEl.addEventListener('focus', () => {
+      inputEl.select();
+    });
+    inputEl.addEventListener('mouseup', (e) => {
+      if (selectOnMouseUp) {
+        e.preventDefault();
+        selectOnMouseUp = false;
+      }
+    });
+    inputEl.addEventListener('input', () => {
+      if (!state.tool) {
+        inputEl.classList.remove('is-invalid');
+        inputEl.title = '';
+        return;
+      }
+      const raw = inputEl.value.trim();
+      if (!raw) {
+        inputEl.classList.remove('is-invalid');
+        inputEl.title = '';
+        return;
+      }
+      const val = parseUserPrice(raw);
+      const check = validatePriceBoxValue(field, val, state.tool);
+      inputEl.classList.toggle('is-invalid', !check.ok);
+      inputEl.title = check.ok ? '' : (check.reason || '请输入大于 0 的有效价格');
+    });
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        skipNextBlur = true;
+        commit();
+        inputEl.blur();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        skipNextBlur = true;
+        inputEl.classList.remove('is-invalid');
+        inputEl.title = '';
+        if (state.tool) inputEl.value = fmtPriceRaw(state.tool[field]);
+        inputEl.blur();
+      }
+    });
+    inputEl.addEventListener('blur', () => {
+      selectOnMouseUp = false;
+      if (skipNextBlur) {
+        skipNextBlur = false;
+        return;
+      }
+      commit();
     });
   }
 
