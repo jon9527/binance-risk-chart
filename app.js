@@ -4469,11 +4469,9 @@
       return Math.ceil(maxW) + 14;
     });
 
-    const showBraces = Boolean(state.showRRuler && state.showProfitBraces);
     const totalBarW = tagW + colWidths.reduce((a, b) => a + b, 0) + 4;
-    const rightPad = showBraces ? 34 : 16;
-    // Dynamic minimum width: 36px left clearance + bars + right clearance (extra 18px when dual curly braces are enabled)
-    const minBoxW = totalBarW + 36 + rightPad;
+    // Dynamic minimum width: 36px left clearance (handles/EMA tags) + bars + 16px right clearance before right drag handle
+    const minBoxW = totalBarW + 52;
     state._lastToolMinBoxW = minBoxW;
 
     const x1 = idxToX(tool.startIdx, plotW);
@@ -4481,7 +4479,7 @@
     const leftX = Math.min(x1, x2);
     const boxW = Math.max(Math.max(x1, x2) - leftX, minBoxW);
     const rightX = leftX + boxW;
-    const barX = rightX - rightPad - totalBarW;
+    const barX = rightX - 16 - totalBarW;
     const barRightX = barX + totalBarW;
 
     const yEntry = priceToY(tool.entry, plotH);
@@ -4675,7 +4673,7 @@
         isLight ? '#7c3aed' : 'rgba(168, 85, 247, 0.68)'
       );
 
-      // 2. Dual-Dimension Curly Braces inside Risk Box (Left: Entry->2R/3R; Right: Base/2R/3R->TP)
+      // 2. Exterior Dual-Dimension Curly Braces (Left exterior: Base/2R/3R -> TP; Right exterior: Entry -> 2R/3R)
       if (state.showProfitBraces) {
         const y2R = priceToY(pyr.s2.price, plotH);
         const y3R = priceToY(pyr.s3.price, plotH);
@@ -4686,12 +4684,12 @@
           if (botY - topY < 22) return;
           const tY = Math.max(topY + 9, Math.min(botY - 9, tipY));
           const xMid = xBase + (xTip - xBase) * 0.48;
-          const rT = Math.min(7, (tY - topY) * 0.38);
-          const rB = Math.min(7, (botY - tY) * 0.38);
+          const rT = Math.min(8, (tY - topY) * 0.36);
+          const rB = Math.min(8, (botY - tY) * 0.36);
 
           ctx.save();
           ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = 1.35;
+          ctx.lineWidth = 1.45;
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
           ctx.beginPath();
@@ -4704,12 +4702,25 @@
           ctx.quadraticCurveTo(xMid, botY, xBase, botY);
           ctx.stroke();
 
-          // Tiny crisp anchor dots at top & bottom endpoints
           ctx.fillStyle = strokeColor;
           ctx.beginPath();
-          ctx.arc(xBase, topY, 1.8, 0, Math.PI * 2);
-          ctx.arc(xBase, botY, 1.8, 0, Math.PI * 2);
+          ctx.arc(xBase, topY, 1.9, 0, Math.PI * 2);
+          ctx.arc(xBase, botY, 1.9, 0, Math.PI * 2);
           ctx.fill();
+          ctx.restore();
+        };
+
+        const drawBraceLeader = (xFrom, xTo, y, strokeColor) => {
+          if (Math.abs(xTo - xFrom) < 3) return;
+          ctx.save();
+          ctx.strokeStyle = strokeColor;
+          ctx.globalAlpha = 0.65;
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([2, 2]);
+          ctx.beginPath();
+          ctx.moveTo(xFrom, y);
+          ctx.lineTo(xTo, y);
+          ctx.stroke();
           ctx.restore();
         };
 
@@ -4717,10 +4728,12 @@
           ctx.save();
           ctx.font = '600 10px "SF Mono", Menlo, Consolas, monospace';
           const tw = Math.ceil(ctx.measureText(text).width);
-          const padX = 5;
+          const padX = 5.5;
           const pw = tw + padX * 2;
-          const ph = 17;
-          const px = align === 'right' ? xAnchor - pw : xAnchor;
+          const ph = 18;
+          let px = align === 'right' ? xAnchor - pw : xAnchor;
+          // Keep pills cleanly inside chart plot area even when box sits near left/right edge
+          px = Math.max(4, Math.min(plotW - pw - 4, px));
           const py = yCenter - ph / 2;
 
           ctx.fillStyle = bg;
@@ -4736,6 +4749,7 @@
           ctx.textBaseline = 'middle';
           ctx.fillText(text, px + padX, yCenter + 0.5);
           ctx.restore();
+          return { px, pw };
         };
 
         const pickClearTipY = (yA, yB, prefY, obstacles) => {
@@ -4754,132 +4768,142 @@
             return best;
           };
           const p0 = clampY(prefY);
-          if (minDistToObs(p0) >= 19) return p0;
+          if (minDistToObs(p0) >= 22) return p0;
           let bestY = p0;
           let bestDist = minDistToObs(p0);
           for (let step = 4; step <= hi - lo; step += 4) {
             for (const cand of [p0 + step, p0 - step]) {
               if (cand < lo || cand > hi) continue;
               const dist = minDistToObs(cand);
-              if (dist >= 19) return cand;
+              if (dist >= 22) return cand;
               if (dist > bestDist) {
                 bestDist = dist;
                 bestY = cand;
               }
             }
           }
-          return bestDist >= 12 ? bestY : null;
+          return bestDist >= 14 ? bestY : null;
         };
 
-        const blueBrace = isLight ? 'rgba(2, 132, 199, 0.72)' : 'rgba(56, 189, 248, 0.72)';
-        const amberBrace = isLight ? 'rgba(217, 119, 6, 0.78)' : 'rgba(245, 158, 11, 0.78)';
-        const violetBrace = isLight ? 'rgba(124, 58, 237, 0.76)' : 'rgba(168, 85, 247, 0.78)';
+        const blueBrace = isLight ? 'rgba(2, 132, 199, 0.78)' : 'rgba(56, 189, 248, 0.78)';
+        const amberBrace = isLight ? 'rgba(217, 119, 6, 0.84)' : 'rgba(245, 158, 11, 0.84)';
+        const violetBrace = isLight ? 'rgba(124, 58, 237, 0.82)' : 'rgba(168, 85, 247, 0.84)';
 
-        const blueBg = isLight ? 'rgba(240, 249, 255, 0.94)' : 'rgba(10, 32, 52, 0.90)';
+        const blueBg = isLight ? 'rgba(240, 249, 255, 0.95)' : 'rgba(10, 32, 52, 0.92)';
         const blueFg = isLight ? '#0369a1' : '#bae6fd';
-        const amberBg = isLight ? 'rgba(255, 251, 235, 0.94)' : 'rgba(52, 27, 6, 0.90)';
+        const amberBg = isLight ? 'rgba(255, 251, 235, 0.95)' : 'rgba(52, 27, 6, 0.92)';
         const amberFg = isLight ? '#b45309' : '#fde68a';
-        const violetBg = isLight ? 'rgba(245, 243, 255, 0.94)' : 'rgba(38, 16, 78, 0.90)';
+        const violetBg = isLight ? 'rgba(245, 243, 255, 0.95)' : 'rgba(38, 16, 78, 0.92)';
         const violetFg = isLight ? '#6d28d9' : '#e9d5ff';
 
-        const baseBarYs = [yEntry, yTp, ySl, y2R, y3R];
-        const leftObs = [...baseBarYs];
-        const rightObs = [...baseBarYs, be2LabelY, be3LabelY];
-
-        // --- LEFT DIMENSION: Entry -> +2R & Entry -> +3R (accumulated profit from entry) ---
-        // Inner brace (Entry -> 2R): sits at leftX+17 -> leftX+25, beak at 1.0R (clean open void!)
-        if (Math.abs(y2R - yEntry) >= 28 && y2R >= -20 && y2R <= plotH + 20) {
-          const tip2 = pickClearTipY(yEntry, y2R, (yEntry + y2R) / 2, leftObs);
-          const drawTip2 = tip2 !== null ? tip2 : (yEntry + y2R) / 2;
-          drawVerticalCurlyBrace(leftX + 17, leftX + 25, yEntry, y2R, drawTip2, amberBrace);
-          if (tip2 !== null) {
-            drawBracePill(
-              leftX + 28,
-              tip2,
-              `开→2R ${fmtUsdt(pyr.s2.pnlAtTrigger, true)}U`,
-              'left',
-              amberBg,
-              amberFg,
-              amberBrace
-            );
-            leftObs.push(tip2);
-          }
+        // --- LEFT EXTERIOR (框外左侧 `{`, 文字全部在括号左侧): 3R->TP, 2R->TP, Base->TP ---
+        const leftSpecs = [];
+        if (pyr.s3.pnlToTp !== null && Math.abs(yTp - y3R) >= 24) {
+          leftSpecs.push({
+            yA: y3R,
+            yB: yTp,
+            prefY: (y3R + yTp) / 2,
+            text: `3R→TP ${fmtUsdt(pyr.s3.pnlToTp, true)}U`,
+            color: violetBrace,
+            bg: violetBg,
+            fg: violetFg,
+          });
         }
-        // Outer brace (Entry -> 3R): sits at leftX+7 -> leftX+15, beak at 2.5R (below 2R so zero line crossings!)
-        if (Math.abs(y3R - yEntry) >= 42 && y3R >= -20 && y3R <= plotH + 20) {
-          const pref3 = Math.abs(y3R - y2R) >= 24 ? (y2R + y3R) / 2 : (yEntry + y3R) / 2;
-          const tip3 = pickClearTipY(yEntry, y3R, pref3, leftObs);
-          const drawTip3 = tip3 !== null ? tip3 : pref3;
-          drawVerticalCurlyBrace(leftX + 7, leftX + 15, yEntry, y3R, drawTip3, violetBrace);
-          if (tip3 !== null) {
-            const label3 =
-              boxW >= 415
-                ? `开→3R ${fmtUsdt(pyr.s3.pnlBaseAtTrigger, true)}U (滚${fmtUsdt(pyr.s3.pnlAtTrigger, true)}U)`
-                : `开→3R ${fmtUsdt(pyr.s3.pnlBaseAtTrigger, true)}U`;
-            drawBracePill(leftX + 18, tip3, label3, 'left', violetBg, violetFg, violetBrace);
-            leftObs.push(tip3);
-          }
+        if (pyr.s2.pnlToTp !== null && Math.abs(yTp - y2R) >= 26) {
+          leftSpecs.push({
+            yA: y2R,
+            yB: yTp,
+            prefY: pyr.s3.pnlToTp !== null && Math.abs(y3R - y2R) >= 22 ? (y2R + y3R) / 2 : (y2R + yTp) / 2,
+            text: `2R→TP ${fmtUsdt(pyr.s2.pnlToTp, true)}U`,
+            color: amberBrace,
+            bg: amberBg,
+            fg: amberFg,
+          });
+        }
+        if (Math.abs(yTp - yEntry) >= 36) {
+          leftSpecs.push({
+            yA: yEntry,
+            yB: yTp,
+            prefY: pyr.s2.pnlToTp !== null && Math.abs(y2R - yEntry) >= 24 ? (yEntry + y2R) / 2 : (yEntry + yTp) / 2,
+            text: `底→TP ${fmtUsdt(pyr.s1.pnlToTp, true)}U`,
+            color: blueBrace,
+            bg: blueBg,
+            fg: blueFg,
+          });
         }
 
-        // --- RIGHT DIMENSION: Base -> TP, +2R -> TP, +3R -> TP (remaining gain to TP per shot) ---
-        // Innermost (3R -> TP): rightX-24 -> rightX-31, beak midway between 3R and TP
-        if (pyr.s3.pnlToTp !== null && Math.abs(yTp - y3R) >= 26) {
-          const pref3Tp = (y3R + yTp) / 2;
-          const tip3Tp = pickClearTipY(y3R, yTp, pref3Tp, rightObs);
-          const drawTip3Tp = tip3Tp !== null ? tip3Tp : pref3Tp;
-          drawVerticalCurlyBrace(rightX - 24, rightX - 31, y3R, yTp, drawTip3Tp, violetBrace);
-          if (tip3Tp !== null) {
-            drawBracePill(
-              rightX - 34,
-              tip3Tp,
-              `3R→TP ${fmtUsdt(pyr.s3.pnlToTp, true)}U`,
-              'right',
-              violetBg,
-              violetFg,
-              violetBrace
-            );
-            rightObs.push(tip3Tp);
+        if (leftSpecs.length && leftX > 24) {
+          const stepX = 11;
+          const depthX = 8;
+          const outerLeftTip = leftX - 8 - (leftSpecs.length - 1) * stepX - depthX;
+          const leftLabelX = outerLeftTip - 5;
+          const leftObs = [];
+          for (let i = 0; i < leftSpecs.length; i++) {
+            const sp = leftSpecs[i];
+            const xBase = leftX - 8 - i * stepX;
+            const xTip = xBase - depthX;
+            const tipY = pickClearTipY(sp.yA, sp.yB, sp.prefY, leftObs);
+            const drawTipY = tipY !== null ? tipY : sp.prefY;
+            drawVerticalCurlyBrace(xBase, xTip, sp.yA, sp.yB, drawTipY, sp.color);
+            if (tipY !== null) {
+              if (xTip > leftLabelX + 4) {
+                drawBraceLeader(xTip, leftLabelX + 2, tipY, sp.color);
+              }
+              drawBracePill(leftLabelX, tipY, sp.text, 'right', sp.bg, sp.fg, sp.color);
+              leftObs.push(tipY);
+            }
           }
         }
-        // Middle (2R -> TP): rightX-15 -> rightX-22, beak midway between 2R and 3R (zero line crossings!)
-        if (pyr.s2.pnlToTp !== null && Math.abs(yTp - y2R) >= 28) {
-          const pref2Tp = pyr.s3.pnlToTp !== null && Math.abs(y3R - y2R) >= 24 ? (y2R + y3R) / 2 : (y2R + yTp) / 2;
-          const tip2Tp = pickClearTipY(y2R, yTp, pref2Tp, rightObs);
-          const drawTip2Tp = tip2Tp !== null ? tip2Tp : pref2Tp;
-          drawVerticalCurlyBrace(rightX - 15, rightX - 22, y2R, yTp, drawTip2Tp, amberBrace);
-          if (tip2Tp !== null) {
-            drawBracePill(
-              rightX - 25,
-              tip2Tp,
-              `2R→TP ${fmtUsdt(pyr.s2.pnlToTp, true)}U`,
-              'right',
-              amberBg,
-              amberFg,
-              amberBrace
-            );
-            rightObs.push(tip2Tp);
-          }
+
+        // --- RIGHT EXTERIOR (框外右侧 `}`, 文字全部在括号右侧): Entry->2R, Entry->3R ---
+        const rightSpecs = [];
+        if (Math.abs(y2R - yEntry) >= 26 && y2R >= -20 && y2R <= plotH + 20) {
+          rightSpecs.push({
+            yA: yEntry,
+            yB: y2R,
+            prefY: (yEntry + y2R) / 2,
+            text: `开→2R ${fmtUsdt(pyr.s2.pnlAtTrigger, true)}U`,
+            textCompact: `开→2R ${fmtUsdt(pyr.s2.pnlAtTrigger, true)}U`,
+            color: amberBrace,
+            bg: amberBg,
+            fg: amberFg,
+          });
         }
-        // Outermost (Base Entry -> TP): rightX-6 -> rightX-13, beak between 3R保本 and 2R (zero crossings!)
-        if (Math.abs(yTp - yEntry) >= 40) {
-          const prefBaseTp =
-            pyr.s2.pnlToTp !== null && Math.abs(y2R - be3LabelY) >= 26
-              ? (be3LabelY + y2R) / 2
-              : (yEntry + yTp) / 2;
-          const tipBaseTp = pickClearTipY(yEntry, yTp, prefBaseTp, rightObs);
-          const drawTipBaseTp = tipBaseTp !== null ? tipBaseTp : prefBaseTp;
-          drawVerticalCurlyBrace(rightX - 6, rightX - 13, yEntry, yTp, drawTipBaseTp, blueBrace);
-          if (tipBaseTp !== null) {
-            drawBracePill(
-              rightX - 16,
-              tipBaseTp,
-              `底→TP ${fmtUsdt(pyr.s1.pnlToTp, true)}U`,
-              'right',
-              blueBg,
-              blueFg,
-              blueBrace
-            );
-            rightObs.push(tipBaseTp);
+        if (Math.abs(y3R - yEntry) >= 40 && y3R >= -20 && y3R <= plotH + 20) {
+          rightSpecs.push({
+            yA: yEntry,
+            yB: y3R,
+            prefY: Math.abs(y3R - y2R) >= 22 ? (y2R + y3R) / 2 : (yEntry + y3R) / 2,
+            text: `开→3R ${fmtUsdt(pyr.s3.pnlBaseAtTrigger, true)}U (滚${fmtUsdt(pyr.s3.pnlAtTrigger, true)}U)`,
+            textCompact: `开→3R ${fmtUsdt(pyr.s3.pnlBaseAtTrigger, true)}U`,
+            color: violetBrace,
+            bg: violetBg,
+            fg: violetFg,
+          });
+        }
+
+        if (rightSpecs.length && rightX < plotW - 24) {
+          const stepX = 11;
+          const depthX = 8;
+          const outerRightTip = rightX + 8 + (rightSpecs.length - 1) * stepX + depthX;
+          const rightLabelX = outerRightTip + 5;
+          const availRightW = plotW - rightLabelX - 6;
+          const rightObs = [];
+          for (let i = 0; i < rightSpecs.length; i++) {
+            const sp = rightSpecs[i];
+            const xBase = rightX + 8 + i * stepX;
+            const xTip = xBase + depthX;
+            const tipY = pickClearTipY(sp.yA, sp.yB, sp.prefY, rightObs);
+            const drawTipY = tipY !== null ? tipY : sp.prefY;
+            drawVerticalCurlyBrace(xBase, xTip, sp.yA, sp.yB, drawTipY, sp.color);
+            if (tipY !== null) {
+              const labelTxt = availRightW >= 158 ? sp.text : sp.textCompact;
+              if (xTip < rightLabelX - 4) {
+                drawBraceLeader(xTip, rightLabelX - 2, tipY, sp.color);
+              }
+              drawBracePill(rightLabelX, tipY, labelTxt, 'left', sp.bg, sp.fg, sp.color);
+              rightObs.push(tipY);
+            }
           }
         }
       }
