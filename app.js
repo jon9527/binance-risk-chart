@@ -1934,12 +1934,10 @@
     const totalN3 = n1 + n2 + n3;
     const avg3 = q1 + q2 + q3 > 0 ? totalN3 / (q1 + q2 + q3) : entry;
 
-    // Real unrealized profit when price reaches +2R (Shot 1 open) and +3R (Shot 1 + Shot 2 open!)
+    // Real unrealized profit when price reaches +2R (Shot 1) and +3R (pure Shot 1 & Shot 1 + Shot 2)
     const pnlAt2R = q1 * d * (p2 - entry) - q1 * (entry + p2) * f;
-    const pnlAt3R =
-      q1 * d * (p3 - entry) -
-      q1 * (entry + p3) * f +
-      (q2 * d * (p3 - p2) - q2 * (p2 + p3) * f);
+    const pnlBaseAt3R = q1 * d * (p3 - entry) - q1 * (entry + p3) * f;
+    const pnlAt3R = pnlBaseAt3R + (q2 * d * (p3 - p2) - q2 * (p2 + p3) * f);
     const movePct2R = ((d * (p2 - entry)) / entry) * 100;
     const movePct3R = ((d * (p3 - entry)) / entry) * 100;
 
@@ -1954,15 +1952,19 @@
       }
     }
 
-    // Combined Profit if riding pyramid all the way to TP
+    // Combined Profit if riding pyramid all the way to TP (plus each tier's individual gain to TP)
     let combinedTpPnl = tpNet;
     let activeTiersAtTp = 1;
+    let s2PnlToTp = null;
+    let s3PnlToTp = null;
     if (d * (tp - p2) > 0) {
-      combinedTpPnl += q2 * d * (tp - p2) - q2 * (p2 + tp) * f;
+      s2PnlToTp = q2 * d * (tp - p2) - q2 * (p2 + tp) * f;
+      combinedTpPnl += s2PnlToTp;
       activeTiersAtTp = 2;
     }
     if (d * (tp - p3) > 0) {
-      combinedTpPnl += q3 * d * (tp - p3) - q3 * (p3 + tp) * f;
+      s3PnlToTp = q3 * d * (tp - p3) - q3 * (p3 + tp) * f;
+      combinedTpPnl += s3PnlToTp;
       activeTiersAtTp = 3;
     }
     const combinedTpR = combinedTpPnl / unitR;
@@ -1971,7 +1973,7 @@
       ratioText: `${w1}:${w2}:${w3}`,
       k2,
       k3,
-      s1: { share: w1, price: entry, addUsdt: n1, totalUsdt: n1, avgPrice: entry },
+      s1: { share: w1, price: entry, addUsdt: n1, totalUsdt: n1, avgPrice: entry, pnlToTp: tpNet },
       s2: {
         share: w2,
         k: k2,
@@ -1980,6 +1982,7 @@
         totalUsdt: totalN2,
         avgPrice: avg2,
         pnlAtTrigger: pnlAt2R,
+        pnlToTp: s2PnlToTp,
         movePct: movePct2R,
         unlocked: s2Unlocked,
       },
@@ -1990,7 +1993,9 @@
         addUsdt: n3,
         totalUsdt: totalN3,
         avgPrice: avg3,
+        pnlBaseAtTrigger: pnlBaseAt3R,
         pnlAtTrigger: pnlAt3R,
+        pnlToTp: s3PnlToTp,
         movePct: movePct3R,
         unlocked: s3Unlocked,
       },
@@ -2268,20 +2273,48 @@
     c.textBaseline = 'middle';
     c.fillText(tagText, x + tagW / 2, y + 0.5);
 
-    // 4 aligned columns separated by crisp "|"
+    // Aligned columns separated by crisp "|" (supports dual sub-aligned cell { left, rightTag, rightVal, leftW })
     c.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
+    const divColor = state.chartTheme === 'light' ? 'rgba(15, 23, 42, 0.24)' : 'rgba(255, 255, 255, 0.28)';
+    const subDivColor = state.chartTheme === 'light' ? 'rgba(15, 23, 42, 0.22)' : 'rgba(255, 255, 255, 0.22)';
     let curX = x + tagW + 2;
     for (let i = 0; i < colWidths.length; i++) {
       const cw = colWidths[i];
       if (i > 0) {
-        // Draw crisp vertical "|" divider at exact column boundary (adapts to light/dark theme)
-        c.fillStyle = state.chartTheme === 'light' ? 'rgba(15, 23, 42, 0.24)' : 'rgba(255, 255, 255, 0.28)';
+        c.fillStyle = divColor;
         c.textAlign = 'center';
         c.fillText('|', curX, y + 0.5);
       }
-      c.fillStyle = mainColor;
-      c.textAlign = 'center';
-      c.fillText(cells[i] || '', curX + cw / 2, y + 0.5);
+      const cell = cells[i];
+      if (cell && typeof cell === 'object' && cell.dual) {
+        const splitX = curX + cell.leftW;
+        // Left sub-column: right-aligned to exact splitX - 7 so all U's & decimals align vertically!
+        c.fillStyle = mainColor;
+        c.textAlign = 'right';
+        c.fillText(cell.left || '', splitX - 7, y + 0.5);
+        if (cell.rightVal) {
+          c.fillStyle = subDivColor;
+          c.textAlign = 'center';
+          c.fillText('/', splitX, y + 0.5);
+          if (cell.rightTag) {
+            c.save();
+            c.globalAlpha = 0.72;
+            c.font = '600 10px -apple-system, BlinkMacSystemFont, sans-serif';
+            c.fillStyle = mainColor;
+            c.textAlign = 'left';
+            c.fillText(cell.rightTag, splitX + 7, y + 0.5);
+            c.restore();
+          }
+          c.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
+          c.fillStyle = mainColor;
+          c.textAlign = 'right';
+          c.fillText(cell.rightVal, curX + cw - 7, y + 0.5);
+        }
+      } else {
+        c.fillStyle = mainColor;
+        c.textAlign = 'center';
+        c.fillText(cell || '', curX + cw / 2, y + 0.5);
+      }
       curX += cw;
     }
   }
@@ -4374,15 +4407,43 @@
     const isLight = state.chartTheme === 'light';
 
     // Pre-measure the 5-column aligned bars so the box always guarantees a clean minimum width:
-    // Col 0: 价格 | Col 1: 仓位/加仓 | Col 2: 盈利/亏损 | Col 3: R/盈亏比 | Col 4: 百分比/杠杆
+    // Col 0: 价格 | Col 1: 仓位/加仓 | Col 2: 底仓盈利 / 加仓到TP盈利 | Col 3: R/盈亏比 | Col 4: 百分比/杠杆
     const sideLabel = tool.side === 'long' ? 'Long' : 'Short';
     const pyr = m.pyramid;
     const basePosStr = `${fmtUsdtCompact(m.notional)}U`;
+    const hasDualPnl = Boolean(state.showRRuler && pyr.s2.pnlToTp !== null);
+
+    const tpLeftTxt = `${fmtUsdt(m.tpNet, true)}U`;
+    const slLeftTxt = `-${fmtUsdt(m.slLossNet)}U`;
+    const livePnlTxt = Math.abs(m.livePnlNet) < 0.005 ? '0.00U' : `${fmtUsdt(m.livePnlNet, true)}U`;
+    const s2LeftTxt = `${fmtUsdt(pyr.s2.pnlAtTrigger, true)}U`;
+    const s3LeftTxt = `${fmtUsdt(pyr.s3.pnlBaseAtTrigger, true)}U`;
+
+    const s2RightVal = hasDualPnl && pyr.s2.pnlToTp !== null ? `${fmtUsdt(pyr.s2.pnlToTp, true)}U` : '';
+    const s3RightVal = hasDualPnl && pyr.s3.pnlToTp !== null ? `${fmtUsdt(pyr.s3.pnlToTp, true)}U` : '';
+    const tpRightVal = hasDualPnl && pyr.activeTiersAtTp > 1 ? `${fmtUsdt(pyr.combinedTpPnl, true)}U` : '';
+
+    ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
+    const pnlLeftCandidates = [tpLeftTxt, slLeftTxt, livePnlTxt, s2LeftTxt, s3LeftTxt];
+    const pnlLeftW = Math.ceil(Math.max(...pnlLeftCandidates.map((s) => ctx.measureText(s).width))) + 14;
+    let pnlRightW = 0;
+    if (hasDualPnl) {
+      const rightValCandidates = [s2RightVal, s3RightVal, tpRightVal].filter(Boolean);
+      const maxRightValW = rightValCandidates.length
+        ? Math.ceil(Math.max(...rightValCandidates.map((s) => ctx.measureText(s).width)))
+        : 0;
+      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, sans-serif';
+      const maxRightTagW = Math.ceil(Math.max(ctx.measureText('到TP').width, ctx.measureText('满仓').width));
+      pnlRightW = maxRightTagW + 6 + maxRightValW + 14;
+      ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
+    }
+    const makePnlCell = (left, rightTag = '', rightVal = '') =>
+      hasDualPnl ? { dual: true, left, rightTag, rightVal, leftW: pnlLeftW } : left;
 
     const tpCells = [
       fmtPrice(m.tp),
       basePosStr,
-      `${fmtUsdt(m.tpNet, true)} U`,
+      makePnlCell(tpLeftTxt, tpRightVal ? '满仓' : '', tpRightVal),
       `${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R`,
       `+${Math.abs(m.tpMovePct).toFixed(2)}%`,
     ];
@@ -4397,18 +4458,17 @@
     const openPrefix = tool.isOpen ? '🔔 ' : '';
     const lockPrefix = tool.locked ? '🔒 ' : '';
     const entryStatus = `${lockPrefix}${openPrefix}${baseEntryTag}`;
-    const livePnlTxt = Math.abs(m.livePnlNet) < 0.005 ? '0.00 U' : `${fmtUsdt(m.livePnlNet, true)} U`;
     const entryCells = [
       fmtPrice(m.entry),
       basePosStr,
-      livePnlTxt,
+      makePnlCell(livePnlTxt),
       `R/R ${m.rr.toFixed(2)}`,
       entryStatus,
     ];
     const slCells = [
       fmtPrice(m.sl),
       basePosStr,
-      `-${fmtUsdt(m.slLossNet)} U`,
+      makePnlCell(slLeftTxt),
       `-${m.slInR.toFixed(2)}R`,
       `-${Math.abs(m.slMovePct).toFixed(2)}%`,
     ];
@@ -4418,14 +4478,14 @@
     const s2Cells = [
       fmtPrice(pyr.s2.price),
       `+${fmtUsdtCompact(pyr.s2.addUsdt)}U`,
-      `${fmtUsdt(pyr.s2.pnlAtTrigger, true)} U`,
+      makePnlCell(s2LeftTxt, s2RightVal ? '到TP' : '', s2RightVal),
       '+2.00R',
       `+${Math.abs(pyr.s2.movePct).toFixed(2)}%`,
     ];
     const s3Cells = [
       fmtPrice(pyr.s3.price),
       `+${fmtUsdtCompact(pyr.s3.addUsdt)}U`,
-      `${fmtUsdt(pyr.s3.pnlAtTrigger, true)} U`,
+      makePnlCell(s3LeftTxt, s3RightVal ? '到TP' : '', s3RightVal),
       '+3.00R',
       `+${Math.abs(pyr.s3.movePct).toFixed(2)}%`,
     ];
@@ -4453,9 +4513,14 @@
     ];
     const allRows = [tpCells, measureEntryCells, slCells, s2Cells, s3Cells];
     const colWidths = [0, 1, 2, 3, 4].map((colIdx) => {
+      if (colIdx === 2 && hasDualPnl) {
+        return pnlLeftW + pnlRightW;
+      }
       let maxW = 0;
       for (const row of allRows) {
-        const w = ctx.measureText(row[colIdx]).width;
+        const cVal = row[colIdx];
+        const txt = cVal && typeof cVal === 'object' ? (cVal.left || '') : (cVal || '');
+        const w = ctx.measureText(txt).width;
         if (w > maxW) maxW = w;
       }
       return Math.ceil(maxW) + 14;
