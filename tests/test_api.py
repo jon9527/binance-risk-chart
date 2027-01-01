@@ -167,6 +167,37 @@ class TestBackendCoreAndCaches(unittest.TestCase):
             self.assertGreater(s['hi50Price'], 0)
             self.assertGreater(s['lo50Price'], 0)
 
+    def test_telegram_idempotent_prevents_duplicate_on_timeout_and_allows_presend_retry(self):
+        cfg = {'botToken': 'dummy:token', 'chatId': '12345'}
+
+        # Case 1: Post-send read TimeoutError (reproduces 09:15/09:16 duplicate push) MUST keep dedup lock
+        key_timeout = 'futures:ETHUSDT:15m:9999999999000:dot_down'
+        with mock.patch.object(server, 'send_telegram_text', side_effect=TimeoutError('read timed out')) as m_send:
+            ok1 = server._send_tg_idempotent(cfg, key_timeout, 'msg', 'ETH 15m', 'ETH 15m')
+            ok2 = server._send_tg_idempotent(cfg, key_timeout, 'msg', 'ETH 15m', 'ETH 15m')
+            self.assertFalse(ok1)
+            self.assertFalse(ok2)
+            self.assertEqual(m_send.call_count, 1, 'Timed-out push must NOT be resent!')
+            self.assertIn(key_timeout, server.load_tg_seen())
+
+        # Case 2: Explicit pre-send failure (ConnectionRefusedError / HTTP 429) safely releases claim for retry
+        key_retry = 'futures:BTCUSDT:15m:9999999999000:golden'
+        with mock.patch.object(
+            server,
+            'send_telegram_text',
+            side_effect=[ConnectionRefusedError('refused'), {'ok': True}],
+        ) as m_send2:
+            ok1 = server._send_tg_idempotent(cfg, key_retry, 'msg', 'BTC 15m', 'BTC 15m')
+            self.assertFalse(ok1)
+            self.assertNotIn(key_retry, server.load_tg_seen())
+            ok2 = server._send_tg_idempotent(cfg, key_retry, 'msg', 'BTC 15m', 'BTC 15m')
+            self.assertTrue(ok2)
+            self.assertIn(key_retry, server.load_tg_seen())
+            # 3rd call must be deduped
+            ok3 = server._send_tg_idempotent(cfg, key_retry, 'msg', 'BTC 15m', 'BTC 15m')
+            self.assertFalse(ok3)
+            self.assertEqual(m_send2.call_count, 2)
+
 
 class TestStaticServingAndVersionHashes(unittest.TestCase):
     @classmethod

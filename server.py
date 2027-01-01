@@ -20,6 +20,7 @@ import json
 import math
 import mimetypes
 import os
+import socket
 import ssl
 import threading
 import time
@@ -2239,32 +2240,104 @@ def mask_tg_token(tok):
     return f'{tok[:6]}...{tok[-4:]}'
 
 
+_tg_seen_lock = threading.Lock()
+_tg_seen_mem = None
+
+
 def load_tg_seen():
-    try:
-        if os.path.isfile(TG_STATE_FILE):
-            with open(TG_STATE_FILE, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                if isinstance(data, dict) and isinstance(data.get('seen'), dict):
-                    return data['seen']
-    except Exception:
-        pass
-    return {}
+    global _tg_seen_mem
+    with _tg_seen_lock:
+        disk_seen = None
+        try:
+            if os.path.isfile(TG_STATE_FILE):
+                with open(TG_STATE_FILE, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    if isinstance(data, dict) and isinstance(data.get('seen'), dict):
+                        disk_seen = dict(data['seen'])
+        except Exception:
+            pass
+        if disk_seen is not None:
+            if _tg_seen_mem is None:
+                _tg_seen_mem = dict(disk_seen)
+            else:
+                merged = dict(_tg_seen_mem)
+                merged.update(disk_seen)
+                _tg_seen_mem = merged
+            return dict(_tg_seen_mem)
+        if _tg_seen_mem is not None:
+            return dict(_tg_seen_mem)
+        _tg_seen_mem = {}
+        return {}
 
 
 def save_tg_seen(seen_map):
+    global _tg_seen_mem
     if len(seen_map) > 600:
         ordered = sorted(seen_map.items(), key=lambda kv: kv[1], reverse=True)[:500]
         seen_map = dict(ordered)
-    tmp = TG_STATE_FILE + '.tmp'
+    with _tg_seen_lock:
+        _tg_seen_mem = dict(seen_map)
+        tmp = TG_STATE_FILE + '.tmp'
+        try:
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump({'seen': seen_map}, f, separators=(',', ':'))
+            os.replace(tmp, TG_STATE_FILE)
+        except Exception as e:
+            print(f'[TG] save_tg_seen warn: {e}', flush=True)
+
+
+def _is_tg_pre_send_error(exc):
+    """
+    Only return True when the request is guaranteed NOT to have been delivered by Telegram
+    (DNS failure, connection refused, or explicit HTTP 429 rate-limit rejection).
+    Ambiguous post-write timeouts / socket resets MUST return False to prevent duplicate pushes!
+    """
+    if isinstance(exc, (socket.gaierror, ConnectionRefusedError)):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        reason = getattr(exc, 'reason', None)
+        if isinstance(reason, (socket.gaierror, ConnectionRefusedError)):
+            return True
+        return False
+    if isinstance(exc, RuntimeError):
+        msg = str(exc)
+        if 'HTTP 429' in msg or 'Too Many Requests' in msg:
+            return True
+    return False
+
+
+def _send_tg_idempotent(cfg, sig_key, msg, label, err_prefix):
+    """
+    Claim-before-send idempotent Telegram dispatcher:
+    Persists sig_key BEFORE calling api.telegram.org so a response read timeout after Telegram
+    delivers the message can NEVER cause a duplicate notification on the next 30s poll.
+    """
+    now_ms = int(time.time() * 1000)
+    seen = load_tg_seen()
+    if sig_key in seen:
+        return False
+    seen[sig_key] = now_ms
+    save_tg_seen(seen)
+
     try:
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump({'seen': seen_map}, f, separators=(',', ':'))
-        os.replace(tmp, TG_STATE_FILE)
-    except Exception:
-        pass
+        send_telegram_text(cfg['botToken'], cfg['chatId'], msg, timeout=18)
+        _tg_runtime['lastSignalText'] = label
+        _tg_runtime['lastError'] = ''
+        print(f'[TG] sent {sig_key}', flush=True)
+        return True
+    except Exception as e:
+        _tg_runtime['lastError'] = f'{err_prefix}: {e}'
+        if _is_tg_pre_send_error(e):
+            cur_seen = load_tg_seen()
+            if cur_seen.pop(sig_key, None) is not None:
+                save_tg_seen(cur_seen)
+            print(f'[TG] pre-send retryable error {sig_key}: {e}', flush=True)
+        else:
+            print(f'[TG] post-send ambiguous error (dedup kept) {sig_key}: {e}', flush=True)
+        return False
 
 
-def tg_api_call(token, method, payload=None, timeout=10):
+def tg_api_call(token, method, payload=None, timeout=18):
     url = f'https://api.telegram.org/bot{urllib.parse.quote(token, safe=":")}/{method}'
     if payload is not None:
         body = json.dumps(payload).encode('utf-8')
@@ -2283,18 +2356,21 @@ def tg_api_call(token, method, payload=None, timeout=10):
         raw = e.read().decode('utf-8', errors='replace')
         try:
             err_json = json.loads(raw)
-            raise RuntimeError(err_json.get('description') or f'HTTP {e.code}')
+            desc = err_json.get('description') or ''
+            raise RuntimeError(f'HTTP {e.code}: {desc}' if desc else f'HTTP {e.code}')
+        except RuntimeError:
+            raise
         except Exception:
             raise RuntimeError(f'HTTP {e.code}: {raw[:140]}')
 
 
-def send_telegram_text(token, chat_id, text_html):
+def send_telegram_text(token, chat_id, text_html, timeout=18):
     res = tg_api_call(token, 'sendMessage', {
         'chat_id': str(chat_id),
         'text': text_html,
         'parse_mode': 'HTML',
         'disable_web_page_preview': True,
-    }, timeout=10)
+    }, timeout=timeout)
     if not res.get('ok'):
         raise RuntimeError(res.get('description') or 'Telegram sendMessage failed')
     return res
@@ -2763,17 +2839,8 @@ def _check_open_plan_alerts_once(cfg, price_map=None):
             sig_key = f'plan:{fp}:{ev_code}'
             if sig_key in seen:
                 continue
-            try:
-                send_telegram_text(cfg['botToken'], cfg['chatId'], msg)
-                seen[sig_key] = now_ms
-                seen_changed = True
-                _tg_runtime['lastSignalText'] = f'{sym} {ev_code.upper()}'
-                _tg_runtime['lastError'] = ''
-            except Exception as e:
-                _tg_runtime['lastError'] = f'{sym} {ev_code}: {e}'
-
-    if seen_changed:
-        save_tg_seen(seen)
+            _send_tg_idempotent(cfg, sig_key, msg, f'{sym} {ev_code.upper()}', f'{sym} {ev_code}')
+            seen[sig_key] = now_ms
 
 
 def _check_price_alerts_once(cfg, price_map=None):
@@ -2888,18 +2955,12 @@ def _scan_ema_cross_once(cfg, target_tfs=None):
 
                 sig_ctx = _build_signal_context(mkt, sym, tf, sig_type in ('golden', 'dot_up'))
                 msg = _format_ema_signal_message(mkt, sym, tf, sig_type, closes[i], e21[i], e200[i], bar_close_ts, ctx=sig_ctx)
-                send_telegram_text(cfg['botToken'], cfg['chatId'], msg)
-                seen[sig_key] = now_ms
-                seen_changed = True
                 lbl_map = {'golden': '▲多', 'dead': '▼空', 'dot_up': '●多预警', 'dot_down': '●空预警'}
-                _tg_runtime['lastSignalText'] = f'{sym} {tf} {lbl_map.get(sig_type, sig_type)}'
-                _tg_runtime['lastError'] = ''
+                _send_tg_idempotent(cfg, sig_key, msg, f'{sym} {tf} {lbl_map.get(sig_type, sig_type)}', f'{sym} {tf}')
+                seen[sig_key] = now_ms
             except Exception as e:
                 _tg_runtime['lastError'] = f'{sym} {tf}: {e}'
             time.sleep(0.08)
-
-    if seen_changed:
-        save_tg_seen(seen)
 
 
 def _py_weighted_quantile(items, q):
@@ -3130,14 +3191,8 @@ def _check_sim_digest_once(cfg):
         msg = _build_sim_digest_message(push_items, slot_str)
         if not msg:
             continue
-        try:
-            send_telegram_text(cfg['botToken'], cfg['chatId'], msg)
-            seen[sig_key] = int(time.time() * 1000)
-            save_tg_seen(seen)
-            _tg_runtime['lastSignalText'] = f'概率速报 {slot_str} ({len(push_items)}品种)'
-            _tg_runtime['lastError'] = ''
-        except Exception as e:
-            _tg_runtime['lastError'] = f'概率速报: {e}'
+        _send_tg_idempotent(cfg, sig_key, msg, f'概率速报 {slot_str} ({len(push_items)}品种)', '概率速报')
+        seen[sig_key] = int(time.time() * 1000)
 
 
 def _prune_disk_cache_and_state():
@@ -3177,7 +3232,7 @@ def _prune_disk_cache_and_state():
         pass
 
 
-_TG_CLOSE_OFFSET_SEC = 3.0
+_TG_CLOSE_OFFSET_SEC = 5.0
 _TG_TF_SEC = {
     '15m': 900,
     '1h': 3600,
