@@ -1286,12 +1286,35 @@
 
   function fmtQty(q) {
     if (!Number.isFinite(q) || q <= 0) return '0';
-    if (q >= 10000) return q.toFixed(0);
-    if (q >= 1000) return q.toFixed(1);
-    if (q >= 10) return q.toFixed(2);
-    if (q >= 1) return q.toFixed(3);
-    if (q >= 0.01) return q.toFixed(4);
-    return q.toFixed(6);
+    let s;
+    if (q >= 10000) s = q.toFixed(0);
+    else if (q >= 1000) s = q.toFixed(1);
+    else if (q >= 10) s = q.toFixed(2);
+    else if (q >= 1) s = q.toFixed(3);
+    else if (q >= 0.01) s = q.toFixed(4);
+    else s = q.toFixed(6);
+    return s.includes('.') ? s.replace(/\.?0+$/, '') : s;
+  }
+
+  function getBaseAssetUnit() {
+    if (state.market === 'us') return '股';
+    const sym = String(state.symbol || '');
+    return sym.endsWith('USDT') ? sym.slice(0, -4) : sym;
+  }
+
+  // Official Binance USDT-M Isolated Margin Maintenance Margin Rate & Maintenance Amount (cum)
+  function getBinanceIsolatedMmrTier(symbol, notional) {
+    const sym = String(symbol || '').toUpperCase();
+    const isMajor = sym === 'BTCUSDT' || sym === 'ETHUSDT';
+    if (isMajor) {
+      if (notional <= 50_000) return { mmr: 0.004, cum: 0 };
+      if (notional <= 250_000) return { mmr: 0.005, cum: 50 };
+      if (notional <= 1_000_000) return { mmr: 0.01, cum: 1300 };
+      return { mmr: 0.025, cum: 16300 };
+    }
+    if (notional <= 50_000) return { mmr: 0.005, cum: 0 };
+    if (notional <= 250_000) return { mmr: 0.01, cum: 250 };
+    return { mmr: 0.025, cum: 4000 };
   }
 
   function fmtCountdown(msLeft) {
@@ -1785,9 +1808,9 @@
       if (state.sizingType === 'margin') {
         const margin = Math.max(0.01, Number(state.margin) || 100);
         const calcNotional = margin * userLev;
-        // Avoid 1-cent drift (e.g. 1000 / 3 = 333.33 -> 999.99) when margin was reverse-calculated from notional
+        // Avoid pure 1-cent rounding drift (e.g. 1000 / 3 = 333.33 -> 999.99) without ignoring genuine margin tweaks
         const savedNotional = Number(state.notional) || 0;
-        notional = savedNotional > 0 && Math.abs(calcNotional - savedNotional) < 0.05 * userLev
+        notional = savedNotional > 0 && Math.abs(calcNotional - savedNotional) < 0.006 * userLev
           ? savedNotional
           : calcNotional;
         qty = notional / entry;
@@ -1831,10 +1854,24 @@
     }
 
     let liqPrice = null;
-    if (effLeverage > 1.01) {
-      const mmr = 0.004;
-      liqPrice = side === 'long' ? Math.max(0, entry * (1 - 1 / effLeverage + mmr)) : entry * (1 + 1 / effLeverage - mmr);
+    if (!isSpot && qty > 0) {
+      const { mmr, cum } = getBinanceIsolatedMmrTier(state.symbol, notional);
+      const wb = requiredMargin; // Isolated initial wallet balance for this position
+      if (side === 'long') {
+        if (effLeverage > 1.01) {
+          liqPrice = Math.max(0, (entry * qty - wb - cum) / Math.max(1e-9, qty * (1 - mmr)));
+        }
+      } else {
+        liqPrice = (wb + entry * qty + cum) / Math.max(1e-9, qty * (1 + mmr));
+      }
     }
+
+    const lastClose = state.candles.length ? state.candles[state.candles.length - 1].close : entry;
+    const liveMarkNotional = qty * lastClose;
+    const livePnlGross = qty * d * (lastClose - entry);
+    const liveFee = qty * (entry + lastClose) * f;
+    const livePnlNet = livePnlGross - liveFee;
+    const liveRoePct = requiredMargin > 0 ? (livePnlNet / requiredMargin) * 100 : 0;
 
     const liqBeforeSl =
       liqPrice !== null &&
@@ -1994,6 +2031,10 @@
       riskLimitPrice,
       liqPrice,
       liqBeforeSl,
+      liveMarkNotional,
+      livePnlGross,
+      livePnlNet,
+      liveRoePct,
       overRiskUsdt,
       isOverRisk,
       rDist,
@@ -4356,10 +4397,11 @@
     const openPrefix = tool.isOpen ? '🔔 ' : '';
     const lockPrefix = tool.locked ? '🔒 ' : '';
     const entryStatus = `${lockPrefix}${openPrefix}${baseEntryTag}`;
+    const livePnlTxt = Math.abs(m.livePnlNet) < 0.005 ? '0.00 U' : `${fmtUsdt(m.livePnlNet, true)} U`;
     const entryCells = [
       fmtPrice(m.entry),
       basePosStr,
-      '0.00 U',
+      livePnlTxt,
       `R/R ${m.rr.toFixed(2)}`,
       entryStatus,
     ];
@@ -7027,22 +7069,6 @@
     if (el.balanceAnchorTag) {
       el.balanceAnchorTag.textContent = isFixedPos ? '锚定仓位' : '可编辑';
     }
-    const levNow = Math.max(1, state.market === 'spot' ? 1 : (Number(state.leverage) || 1));
-    const notionalNow = Number(state.notional) || Number(state.accountBalance) || 0;
-    if (el.notionalMarginHint) {
-      const estMargin = notionalNow / levNow;
-      el.notionalMarginHint.textContent =
-        state.market === 'spot'
-          ? `1x 全额 ${fmtUsdt(estMargin)} U`
-          : `所需保证金 ${fmtUsdt(estMargin)} U`;
-    }
-    if (el.marginNotionalHint) {
-      el.marginNotionalHint.textContent = `对应仓位 ${fmtUsdt(notionalNow)} U`;
-    }
-    if (el.qtyNotionalHint) {
-      el.qtyNotionalHint.textContent = `对应仓位 ${fmtUsdt(notionalNow)} U`;
-    }
-
     const isSpotMarket = state.market === 'spot';
     if (isSpotMarket && state.sizingType === 'margin') {
       state.sizingType = 'notional';
@@ -7057,6 +7083,39 @@
     el.sharedLeverageBox.classList.toggle('hidden', isSpotMarket);
 
     const m = computeMetrics();
+    if (m) el.maxRiskUsdtLabel.textContent = `${fmtUsdt(m.maxRiskUsdt)} U`;
+    const levNow = Math.max(1, isSpotMarket ? 1 : (Number(state.leverage) || 1));
+    const refPriceNow = m ? m.entry : (state.candles.length ? state.candles[state.candles.length - 1].close : 0);
+    const notionalNow = m ? m.notional : (Number(state.notional) || Number(state.accountBalance) || 0);
+    const marginNow = m ? m.requiredMargin : (notionalNow / levNow);
+    const qtyNow = m ? m.qty : (refPriceNow > 0 ? notionalNow / refPriceNow : 0);
+    const unitNow = getBaseAssetUnit();
+    const qtyTagNow = qtyNow > 0 ? ` · ${fmtQty(qtyNow)} ${unitNow}` : '';
+    if (el.notionalMarginHint) {
+      el.notionalMarginHint.textContent = isSpotMarket
+        ? `1x 全额 ${fmtUsdt(marginNow)} U${qtyTagNow}`
+        : `保证金 ${fmtUsdt(marginNow)} U${qtyTagNow}`;
+    }
+    if (el.marginNotionalHint) {
+      el.marginNotionalHint.textContent = `开仓 ${fmtUsdt(notionalNow)} U${qtyTagNow}`;
+    }
+    if (el.qtyNotionalHint) {
+      el.qtyNotionalHint.textContent = isSpotMarket
+        ? `开仓 ${fmtUsdt(notionalNow)} U`
+        : `开仓 ${fmtUsdt(notionalNow)} U · 保 ${fmtUsdt(marginNow)} U`;
+    }
+    // Keep synced inputs fresh when sizingType === 'qty' and Entry price changes
+    if (m && isFixedPos && state.sizingType === 'qty') {
+      const rNotional = Number(m.notional.toFixed(2));
+      const rMargin = Number(m.requiredMargin.toFixed(2));
+      state.notional = rNotional;
+      state.accountBalance = rNotional;
+      state.margin = rMargin;
+      if (document.activeElement !== el.accountBalance) el.accountBalance.value = rNotional;
+      if (document.activeElement !== el.notionalInput) el.notionalInput.value = rNotional;
+      if (document.activeElement !== el.marginInput) el.marginInput.value = rMargin;
+    }
+
     updateToolControlStates();
     if (!m) {
       el.posNotionalPreview.textContent = '名义 ≈ -- U';
@@ -7186,8 +7245,8 @@
     el.metricSideRR.textContent = `${m.side === 'long' ? '做多 Long' : '做空 Short'} · R/R ${m.rr.toFixed(2)}`;
     if (el.fabRiskText) el.fabRiskText.textContent = `-${m.slAccPct.toFixed(1)}% · ${m.rr.toFixed(1)}R`;
     if (el.panelRestoreFab) el.panelRestoreFab.classList.toggle('danger', Boolean(m.isOverRisk || m.liqBeforeSl));
-    el.metricQty.textContent = `${fmtUsdtCompact(m.notional)} U`;
-    el.metricQty.title = `名义仓位 ${fmtUsdt(m.notional)} U · 数量 ${fmtQty(m.qty)}`;
+    el.metricQty.textContent = `${fmtUsdtCompact(m.notional)} U (${fmtQty(m.qty)} ${unitNow})`;
+    el.metricQty.title = `开仓名义 ${fmtUsdt(m.notional)} U · 数量 ${fmtQty(m.qty)} ${unitNow} · 现价市值 ${fmtUsdt(m.liveMarkNotional)} U · 实时浮盈 ${fmtUsdt(m.livePnlNet, true)} U (${m.liveRoePct >= 0 ? '+' : ''}${m.liveRoePct.toFixed(2)}% ROE)`;
     if (el.metricLev) {
       const levVal = state.market === 'spot' ? 1 : Math.max(1, Number(m.effLeverage || state.leverage || 1));
       const levStr = Number.isInteger(levVal) ? String(levVal) : levVal.toFixed(1);
@@ -9612,8 +9671,12 @@
       const rounded = Number(posVal.toFixed(2));
       state.accountBalance = rounded;
       state.notional = rounded;
-      state.margin = Number((rounded / lev).toFixed(2));
-      if (refPrice > 0) state.fixedQty = Number((rounded / refPrice).toFixed(6));
+      if (state.sizingType !== 'margin') {
+        state.margin = Number((rounded / lev).toFixed(2));
+      }
+      if (state.sizingType !== 'qty' && refPrice > 0) {
+        state.fixedQty = Number((rounded / refPrice).toFixed(6));
+      }
       if (document.activeElement !== el.accountBalance) el.accountBalance.value = state.accountBalance;
       if (document.activeElement !== el.notionalInput) el.notionalInput.value = state.notional;
       if (document.activeElement !== el.marginInput) el.marginInput.value = state.margin;
