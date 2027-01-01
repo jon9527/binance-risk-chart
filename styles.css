@@ -4801,10 +4801,28 @@ body[data-theme="light"] .tool-del-btn:hover {
   color: #dc2626;
 }
 
-.price-field input:disabled {
-  opacity: 0.62;
+.price-field input:disabled,
+.risk-panel input:disabled {
+  opacity: 0.56;
   cursor: not-allowed;
   border-style: dashed;
+}
+
+.risk-panel .quick-pills button:disabled,
+.risk-panel .seg-group button:disabled,
+.risk-panel .mode-switch button:disabled,
+.risk-panel .mini-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.risk-panel .check-item:has(input:disabled) {
+  opacity: 0.54;
+  cursor: not-allowed;
+}
+
+.tool-ctx-item.is-locked-action {
+  opacity: 0.48;
 }
 
 .tool-ctx-menu {

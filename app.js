@@ -2076,6 +2076,10 @@
   // ---------------- Position Tool Creation ----------------
   function createPositionTool(side = 'long', saveProfile = true) {
     if (!state.candles.length) return;
+    if (state.tool && state.tool.locked) {
+      showToast('🔒 风控框已锁定，请先解锁再重新创建', true);
+      return;
+    }
     const lastIdx = state.candles.length - 1;
     const last = state.candles[lastIdx];
     const entry = last.close;
@@ -8051,6 +8055,17 @@
     return true;
   }
 
+  function isToolLocked() {
+    return Boolean(state.tool && state.tool.locked);
+  }
+
+  function setButtonsDisabled(container, disabled) {
+    if (!container) return;
+    container.querySelectorAll('button').forEach((b) => {
+      b.disabled = disabled;
+    });
+  }
+
   function updateToolControlStates() {
     const hasTool = Boolean(state.tool);
     const isLongActive = hasTool && state.tool.side === 'long';
@@ -8080,8 +8095,8 @@
       el.toolLockBtn.title = isEffectivelyHidden
         ? '风控框已隐藏，锁定状态不可编辑（请先恢复显示）'
         : locked
-          ? '风控框已锁定（点击解锁拖动，快捷键 L）'
-          : '锁定风控框位置，防误触拖动 (快捷键 L)';
+          ? '风控框与仓位已锁定（点击解锁，快捷键 L）'
+          : '锁定风控框与仓位参数，防误触修改 (快捷键 L)';
     }
     if (el.clearToolBtn) {
       el.clearToolBtn.classList.toggle('hidden', !hasTool);
@@ -8110,6 +8125,23 @@
     if (el.entryPriceInput) el.entryPriceInput.disabled = cannotEditPrice;
     if (el.slPriceInput) el.slPriceInput.disabled = cannotEditPrice;
     if (el.snapToRiskBtn) el.snapToRiskBtn.disabled = cannotEditPrice;
+
+    // Lock all position sizing, leverage, risk limit, pyramid ratio, mode & fee controls when tool is locked
+    const lockParams = Boolean(hasTool && locked);
+    if (el.accountBalance) el.accountBalance.disabled = lockParams;
+    if (el.riskLimitPct) el.riskLimitPct.disabled = lockParams;
+    if (el.notionalInput) el.notionalInput.disabled = lockParams;
+    if (el.marginInput) el.marginInput.disabled = lockParams;
+    if (el.qtyInput) el.qtyInput.disabled = lockParams;
+    if (el.leverageInput) el.leverageInput.disabled = lockParams;
+    if (el.includeFeeToggle) el.includeFeeToggle.disabled = lockParams;
+    if (el.feeRateInput) el.feeRateInput.disabled = lockParams;
+    setButtonsDisabled(el.riskQuickPills, lockParams);
+    setButtonsDisabled(el.sizingTypeGroup, lockParams);
+    setButtonsDisabled(el.levQuickPills, lockParams);
+    setButtonsDisabled(el.pyrRatioPills, lockParams);
+    setButtonsDisabled(el.calcModeGroup, lockParams);
+    setButtonsDisabled(el.exceedModeGroup, lockParams);
   }
 
   function closeToolCtxMenu() {
@@ -8142,8 +8174,11 @@
     if (el.ctxFlipLabel) {
       el.ctxFlipLabel.textContent = state.tool.side === 'long' ? '反转为空单 (Long → Short)' : '反转为多单 (Short → Long)';
     }
-    if (el.ctxLockLabel) el.ctxLockLabel.textContent = locked ? '解锁风控框 (允许拖动)' : '锁定风控框 (防误触)';
+    if (el.ctxLockLabel) el.ctxLockLabel.textContent = locked ? '解锁风控框与仓位' : '锁定风控框与仓位';
     if (el.ctxLockBtn) el.ctxLockBtn.querySelector('.ctx-ico').textContent = locked ? '🔓' : '🔒';
+    [el.ctxSnapEntryBtn, el.ctxSnapSlBtn, el.ctxFlipBtn, el.ctxDeleteBtn].forEach((b) => {
+      if (b) b.classList.toggle('is-locked-action', locked);
+    });
     if (el.ctxLayerLabel) el.ctxLayerLabel.textContent = behind ? '置于 K 线上层' : '置于 K 线下层';
     if (el.ctxLayerBtn) el.ctxLayerBtn.querySelector('.ctx-ico').textContent = behind ? '⬆' : '⬇';
     if (el.ctxHideLabel) el.ctxHideLabel.textContent = state.toolHidden ? '显示风控框' : '临时隐藏风控框';
@@ -8416,14 +8451,18 @@
       showToast('👁 风控框已隐藏，请先点击眼睛恢复显示后再操作锁定');
       return;
     }
-    state.tool.locked = !state.tool.locked;
+    const nextLocked = !state.tool.locked;
+    if (nextLocked && document.activeElement && document.activeElement.tagName === 'INPUT') {
+      document.activeElement.blur();
+    }
+    state.tool.locked = nextLocked;
     saveCurrentSymbolProfile(true);
     updateToolControlStates();
     render();
     showToast(
       state.tool.locked
-        ? '🔒 风控框已锁定：防误触拖动，右键框体或按 L 随时解锁'
-        : '🔓 风控框已解锁，可自由拖动调整点位'
+        ? '🔒 风控框与仓位参数已全面锁定（按 L 或点锁图标随时解锁）'
+        : '🔓 风控框已解锁，可自由拖动与修改参数'
     );
   }
 
@@ -8694,7 +8733,7 @@
   function bindSegGroup(container, attr, onChange) {
     container.addEventListener('click', (e) => {
       const btn = e.target.closest('button');
-      if (!btn || !btn.dataset[attr]) return;
+      if (!btn || btn.disabled || !btn.dataset[attr]) return;
       container.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       onChange(btn.dataset[attr]);
@@ -8767,6 +8806,11 @@
   });
 
   bindSegGroup(el.calcModeGroup, 'mode', (val) => {
+    if (isToolLocked()) {
+      updatePanelUI();
+      showToast('🔒 风控框已锁定，请先解锁再切换模式', true);
+      return;
+    }
     state.calcMode = val;
     if (val === 'fixed_position' && state.exceedMode === 'clamp' && state.tool) {
       state.tool.sl = clampSlToRiskLimit(state.tool.side, state.tool.entry, state.tool.sl);
@@ -8782,6 +8826,11 @@
   });
 
   bindSegGroup(el.exceedModeGroup, 'exceed', (val) => {
+    if (isToolLocked()) {
+      updatePanelUI();
+      showToast('🔒 风控框已锁定，请先解锁再切换风控行为', true);
+      return;
+    }
     state.exceedMode = val;
     if (val === 'clamp' && state.calcMode === 'fixed_position' && state.tool) {
       state.tool.sl = clampSlToRiskLimit(state.tool.side, state.tool.entry, state.tool.sl);
@@ -8818,6 +8867,11 @@
   });
 
   bindSegGroup(el.sizingTypeGroup, 'sizing', (val) => {
+    if (isToolLocked()) {
+      updatePanelUI();
+      showToast('🔒 风控框已锁定，请先解锁再切换仓位方式', true);
+      return;
+    }
     const m = computeMetrics();
     // Set state.sizingType FIRST so UI & button active class are always 100% in sync!
     state.sizingType = val;
@@ -9613,6 +9667,10 @@
   el.railFitBtn.addEventListener('click', () => fitView(true));
   if (el.clearToolBtn) {
     el.clearToolBtn.addEventListener('click', () => {
+      if (isToolLocked()) {
+        showToast('🔒 风控框已锁定，请先解锁再删除', true);
+        return;
+      }
       state.tool = null;
       state.toolHidden = false;
       saveCurrentSymbolProfile(true);
@@ -9677,6 +9735,10 @@
   if (el.ctxDeleteBtn) {
     el.ctxDeleteBtn.addEventListener('click', () => {
       closeToolCtxMenu();
+      if (isToolLocked()) {
+        showToast('🔒 风控框已锁定，请先解锁再删除', true);
+        return;
+      }
       state.tool = null;
       state.toolHidden = false;
       saveCurrentSymbolProfile(true);
@@ -9783,6 +9845,11 @@
   // Numeric Inputs
   function onNumericInput(inputEl, key, cb) {
     inputEl.addEventListener('input', () => {
+      if (isToolLocked()) {
+        inputEl.value = state[key];
+        showToast('🔒 风控框已锁定，请先解锁再修改仓位参数', true);
+        return;
+      }
       const val = parseFloat(inputEl.value);
       if (!Number.isFinite(val) || val < 0) return;
       state[key] = val;
@@ -9876,6 +9943,10 @@
   el.riskQuickPills.addEventListener('click', (e) => {
     const btn = e.target.closest('button');
     if (!btn || !btn.dataset.risk) return;
+    if (isToolLocked()) {
+      showToast('🔒 风控框已锁定，请先解锁再修改风险上限', true);
+      return;
+    }
     state.riskLimitPct = Number(btn.dataset.risk);
     el.riskLimitPct.value = state.riskLimitPct;
     el.riskQuickPills.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
@@ -9890,6 +9961,10 @@
   el.levQuickPills.addEventListener('click', (e) => {
     const btn = e.target.closest('button');
     if (!btn || !btn.dataset.lev) return;
+    if (isToolLocked()) {
+      showToast('🔒 风控框已锁定，请先解锁再修改杠杆', true);
+      return;
+    }
     state.leverage = Number(btn.dataset.lev);
     el.leverageInput.value = state.leverage;
     el.levQuickPills.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
@@ -9900,6 +9975,11 @@
   });
 
   el.includeFeeToggle.addEventListener('change', () => {
+    if (isToolLocked()) {
+      el.includeFeeToggle.checked = state.includeFee;
+      showToast('🔒 风控框已锁定，请先解锁再修改手续费设置', true);
+      return;
+    }
     state.includeFee = el.includeFeeToggle.checked;
     persistPrefs();
     updatePanelUI();
@@ -9943,6 +10023,10 @@
   el.pyrRatioPills.addEventListener('click', (e) => {
     const btn = e.target.closest('button');
     if (!btn || !btn.dataset.ratio) return;
+    if (isToolLocked()) {
+      showToast('🔒 风控框已锁定，请先解锁再修改滚仓比例', true);
+      return;
+    }
     state.pyrRatio = btn.dataset.ratio;
     el.pyrRatioPills.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
     persistPrefs();
