@@ -4802,10 +4802,23 @@ body[data-theme="light"] .tool-del-btn:hover {
 }
 
 .price-field input:disabled,
-.risk-panel input:disabled {
-  opacity: 0.56;
+.risk-panel .field input:disabled {
+  opacity: 0.58;
   cursor: not-allowed;
   border-style: dashed;
+}
+
+.risk-panel .lev-inline-input:has(input:disabled),
+.risk-panel .fee-input-wrap:has(input:disabled) {
+  opacity: 0.58;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+
+.risk-panel .lev-inline-input input:disabled,
+.risk-panel .fee-input-wrap input:disabled {
+  border: none;
+  cursor: not-allowed;
 }
 
 .risk-panel .quick-pills button:disabled,
