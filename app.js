@@ -2298,9 +2298,31 @@
           c.fillStyle = cell.rightColor || mainColor;
           c.textAlign = 'right';
           c.fillText(cell.rightVal, curX + cw - 6, y + 0.5);
+        } else if (cell.badgeBg) {
+          // Eye-catching live unrealized PnL pill centered inside Entry bar's Col 3
+          const txt = cell.left || '';
+          c.save();
+          c.font = '700 11px "SF Mono", Menlo, Consolas, monospace';
+          const tw = Math.ceil(c.measureText(txt).width);
+          const pw = Math.min(cw - 8, tw + 12);
+          const ph = 17;
+          const bx = curX + (cw - pw) / 2;
+          const by = y - ph / 2;
+          drawRoundRect(c, bx, by, pw, ph, 4);
+          c.fillStyle = cell.badgeBg;
+          c.fill();
+          if (cell.badgeBorder) {
+            c.strokeStyle = cell.badgeBorder;
+            c.lineWidth = 1;
+            c.stroke();
+          }
+          c.fillStyle = cell.leftColor || mainColor;
+          c.textAlign = 'center';
+          c.fillText(txt, curX + cw / 2, y + 0.5);
+          c.restore();
         } else {
-          // Single-value rows (SL / Short / non-pyramid TP) center cleanly with zero lopsided blank space
-          c.fillStyle = mainColor;
+          // Single-value rows (SL / non-pyramid TP) center cleanly with zero lopsided blank space
+          c.fillStyle = cell.leftColor || mainColor;
           c.textAlign = 'center';
           c.fillText(cell.left || '', curX + cw / 2, y + 0.5);
         }
@@ -4410,7 +4432,14 @@
 
     const tpLeftTxt = `${fmtUsdt(m.tpNet, true)}U`;
     const slLeftTxt = `-${fmtUsdt(m.slLossNet)}U`;
-    const livePnlTxt = Math.abs(m.livePnlNet) < 0.005 ? '0.00U' : `${fmtUsdt(m.livePnlNet, true)}U`;
+    const isLiveProfit = m.livePnlNet > 0.005;
+    const isLiveLoss = m.livePnlNet < -0.005;
+    const livePnlTxt = isLiveProfit
+      ? `浮盈 +${fmtUsdt(m.livePnlNet)}U`
+      : isLiveLoss
+        ? `浮亏 -${fmtUsdt(Math.abs(m.livePnlNet))}U`
+        : '持平 0.00U';
+    const livePnlRawTxt = Math.abs(m.livePnlNet) < 0.005 ? '0.00U' : `${fmtUsdt(m.livePnlNet, true)}U`;
     const s2LeftTxt = `${fmtUsdt(pyr.s2.pnlAtTrigger, true)}U`;
     const s3LeftTxt = `${fmtUsdt(pyr.s3.pnlBaseAtTrigger, true)}U`;
 
@@ -4424,7 +4453,7 @@
     const tpRightVal = showDualRight ? tpRightMeasure : '';
 
     ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
-    const pnlLeftCandidates = [tpLeftTxt, slLeftTxt, livePnlTxt, s2LeftTxt, s3LeftTxt];
+    const pnlLeftCandidates = [tpLeftTxt, slLeftTxt, livePnlRawTxt, s2LeftTxt, s3LeftTxt];
     const pnlLeftW = Math.ceil(Math.max(...pnlLeftCandidates.map((s) => ctx.measureText(s).width))) + 14;
     let pnlRightW = 0;
     if (canMeasureDualPnl) {
@@ -4448,6 +4477,28 @@
           }
         : left;
 
+    const entryLiveCell = {
+      dual: true,
+      left: livePnlTxt,
+      rightVal: '',
+      leftW: pnlLeftW,
+      leftColor: isLiveProfit
+        ? (isLight ? '#047857' : '#34d399')
+        : isLiveLoss
+          ? (isLight ? '#dc2626' : '#ff6b81')
+          : (isLight ? '#475569' : '#cbd5e1'),
+      badgeBg: isLiveProfit
+        ? (isLight ? 'rgba(16, 185, 129, 0.16)' : 'rgba(14, 203, 129, 0.20)')
+        : isLiveLoss
+          ? (isLight ? 'rgba(220, 38, 38, 0.14)' : 'rgba(246, 70, 93, 0.22)')
+          : (isLight ? 'rgba(100, 116, 139, 0.12)' : 'rgba(148, 163, 184, 0.14)'),
+      badgeBorder: isLiveProfit
+        ? (isLight ? 'rgba(5, 150, 105, 0.45)' : 'rgba(52, 211, 153, 0.58)')
+        : isLiveLoss
+          ? (isLight ? 'rgba(220, 38, 38, 0.45)' : 'rgba(255, 107, 129, 0.62)')
+          : (isLight ? 'rgba(100, 116, 139, 0.30)' : 'rgba(148, 163, 184, 0.32)'),
+    };
+
     const tpCells = [
       fmtPrice(m.tp),
       basePosStr,
@@ -4469,7 +4520,7 @@
     const entryCells = [
       fmtPrice(m.entry),
       basePosStr,
-      makePnlCell(livePnlTxt),
+      entryLiveCell,
       `R/R ${m.rr.toFixed(2)}`,
       entryStatus,
     ];
@@ -4522,7 +4573,10 @@
     const allRows = [tpCells, measureEntryCells, slCells, s2Cells, s3Cells];
     const colWidths = [0, 1, 2, 3, 4].map((colIdx) => {
       if (colIdx === 2 && canMeasureDualPnl) {
-        return pnlLeftW + pnlRightW;
+        ctx.font = '700 11px "SF Mono", Menlo, Consolas, monospace';
+        const liveBadgeMinW = Math.ceil(ctx.measureText(livePnlTxt).width) + 22;
+        ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
+        return Math.max(pnlLeftW + pnlRightW, liveBadgeMinW);
       }
       let maxW = 0;
       for (const row of allRows) {
@@ -4531,7 +4585,7 @@
         const w = ctx.measureText(txt).width;
         if (w > maxW) maxW = w;
       }
-      return Math.ceil(maxW) + 14;
+      return Math.ceil(maxW) + (colIdx === 2 ? 22 : 14);
     });
 
     const totalBarW = tagW + colWidths.reduce((a, b) => a + b, 0) + 4;
