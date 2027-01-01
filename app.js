@@ -2289,15 +2289,15 @@
       if (cell && typeof cell === 'object' && cell.dual) {
         if (cell.rightVal) {
           const splitX = curX + cell.leftW;
-          c.fillStyle = mainColor;
+          c.fillStyle = cell.leftColor || mainColor;
           c.textAlign = 'right';
-          c.fillText(cell.left || '', splitX - 5, y + 0.5);
+          c.fillText(cell.left || '', splitX - 6, y + 0.5);
           c.fillStyle = subDivColor;
           c.textAlign = 'center';
           c.fillText('/', splitX, y + 0.5);
-          c.fillStyle = mainColor;
+          c.fillStyle = cell.rightColor || mainColor;
           c.textAlign = 'right';
-          c.fillText(cell.rightVal, curX + cw - 5, y + 0.5);
+          c.fillText(cell.rightVal, curX + cw - 6, y + 0.5);
         } else {
           // Single-value rows (SL / Short / non-pyramid TP) center cleanly with zero lopsided blank space
           c.fillStyle = mainColor;
@@ -4425,17 +4425,28 @@
 
     ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
     const pnlLeftCandidates = [tpLeftTxt, slLeftTxt, livePnlTxt, s2LeftTxt, s3LeftTxt];
-    const pnlLeftW = Math.ceil(Math.max(...pnlLeftCandidates.map((s) => ctx.measureText(s).width))) + 11;
+    const pnlLeftW = Math.ceil(Math.max(...pnlLeftCandidates.map((s) => ctx.measureText(s).width))) + 14;
     let pnlRightW = 0;
     if (canMeasureDualPnl) {
       const rightValCandidates = [s2RightMeasure, s3RightMeasure, tpRightMeasure].filter(Boolean);
       const maxRightValW = rightValCandidates.length
         ? Math.ceil(Math.max(...rightValCandidates.map((s) => ctx.measureText(s).width)))
         : 0;
-      pnlRightW = maxRightValW + 11;
+      pnlRightW = maxRightValW + 14;
     }
+    const dualLeftColor = isLight ? '#0369a1' : '#67e8f9'; // Base-position PnL (Ice Cyan / Deep Ocean Blue)
+    const dualRightColor = isLight ? '#b45309' : '#fbbf24'; // Scale-in / Full-TP PnL (Warm Gold / Deep Amber)
     const makePnlCell = (left, rightVal = '') =>
-      canMeasureDualPnl ? { dual: true, left, rightVal, leftW: pnlLeftW } : left;
+      canMeasureDualPnl
+        ? {
+            dual: true,
+            left,
+            rightVal,
+            leftW: pnlLeftW,
+            leftColor: rightVal ? dualLeftColor : null,
+            rightColor: rightVal ? dualRightColor : null,
+          }
+        : left;
 
     const tpCells = [
       fmtPrice(m.tp),
