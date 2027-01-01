@@ -9951,10 +9951,16 @@
   });
 
   function parseUserPrice(raw) {
-    const cleaned = String(raw || '').trim().replace(/[\s,$￥_]/g, '');
-    if (!cleaned) return NaN;
-    if (!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(cleaned)) return NaN;
-    const val = Number(cleaned);
+    // Normalize full-width digits/punctuation from Chinese IME (e.g. ５１１１９。６５ / 51，119.65)
+    const normalized = String(raw || '')
+      .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+      .replace(/[。．]/g, '.')
+      .replace(/[，,]/g, '')
+      .trim()
+      .replace(/[\s$￥_]/g, '');
+    if (!normalized) return NaN;
+    if (!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(normalized)) return NaN;
+    const val = Number(normalized);
     return Number.isFinite(val) && val > 0 ? val : NaN;
   }
 
@@ -10001,93 +10007,143 @@
     }
   }
 
+  function applyPriceEditFromBase(t, base, field, val) {
+    let shifted = false;
+    let clamped = false;
+    if (field === 'tp') {
+      t.tp = val;
+      if (!t.shot2 || !t.shot2.enabled) t.shot2 = defaultShot2ForTool(t);
+    } else if (field === 'sl') {
+      let nextSl = val;
+      if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
+        const lim = clampSlToRiskLimit(t.side, base.entry, val);
+        if (Math.abs(lim - val) > 1e-9) {
+          nextSl = lim;
+          clamped = true;
+        }
+      }
+      t.sl = nextSl;
+      if (!t.shot2 || !t.shot2.enabled) t.shot2 = defaultShot2ForTool(t);
+    } else if (field === 'entry') {
+      const insideBounds =
+        t.side === 'long'
+          ? val > base.sl && val < base.tp
+          : val < base.sl && val > base.tp;
+      t.entry = val;
+      if (insideBounds) {
+        t.tp = base.tp;
+        t.sl = base.sl;
+      } else {
+        const tpDist = Math.max(val * 0.005, Math.abs(base.tp - base.entry));
+        const slDist = Math.max(val * 0.002, Math.abs(base.entry - base.sl));
+        if (t.side === 'long') {
+          t.tp = val + tpDist;
+          t.sl = Math.max(MIN_LOG_PRICE, val - slDist);
+        } else {
+          t.tp = Math.max(MIN_LOG_PRICE, val - tpDist);
+          t.sl = val + slDist;
+        }
+        shifted = true;
+      }
+      if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
+        const lim = clampSlToRiskLimit(t.side, t.entry, t.sl);
+        if (Math.abs(lim - t.sl) > 1e-9) {
+          t.sl = lim;
+          clamped = true;
+        }
+      }
+      t.shot2 = defaultShot2ForTool(t);
+    }
+    return { shifted, clamped };
+  }
+
   function onPriceBoxChange(inputEl, field) {
     if (!inputEl) return;
     let skipNextBlur = false;
     let selectOnMouseUp = false;
+    let origSnap = null;
+    let dirtyLive = false;
+    let liveSaveTimer = null;
+
+    const clearLiveSave = () => {
+      if (liveSaveTimer) {
+        clearTimeout(liveSaveTimer);
+        liveSaveTimer = null;
+      }
+    };
+
+    const captureOrig = () => {
+      clearLiveSave();
+      if (state.tool) {
+        origSnap = { entry: state.tool.entry, tp: state.tool.tp, sl: state.tool.sl };
+      } else {
+        origSnap = null;
+      }
+      dirtyLive = false;
+    };
+
+    const restoreOrig = () => {
+      clearLiveSave();
+      if (state.tool && origSnap && dirtyLive) {
+        state.tool.entry = origSnap.entry;
+        state.tool.tp = origSnap.tp;
+        state.tool.sl = origSnap.sl;
+        state.tool.shot2 = defaultShot2ForTool(state.tool);
+        saveCurrentSymbolProfile(true);
+        updatePanelUI();
+        render();
+      }
+      dirtyLive = false;
+    };
 
     const commit = () => {
+      clearLiveSave();
       inputEl.classList.remove('is-invalid');
       inputEl.title = '';
       if (!state.tool) {
         inputEl.value = '';
+        origSnap = null;
+        dirtyLive = false;
         return;
       }
       const t = state.tool;
+      const base = origSnap || { entry: t.entry, tp: t.tp, sl: t.sl };
       if (!isToolVisibleInCurrentInterval()) {
-        inputEl.value = fmtPriceRaw(t[field]);
-        updatePanelUI();
+        restoreOrig();
+        syncPriceInputsNow(t);
         showToast('👁 风控框已隐藏，请先恢复显示后再修改价格');
         return;
       }
       if (t.locked) {
-        inputEl.value = fmtPriceRaw(t[field]);
-        updatePanelUI();
+        restoreOrig();
+        syncPriceInputsNow(t);
         showToast('🔒 风控框已锁定，请先解锁再修改价格');
         return;
       }
 
       const val = parseUserPrice(inputEl.value);
-      const check = validatePriceBoxValue(field, val, t);
+      const check = validatePriceBoxValue(field, val, { ...t, entry: base.entry, tp: base.tp, sl: base.sl });
       if (!check.ok) {
-        inputEl.value = fmtPriceRaw(t[field]);
+        restoreOrig();
+        syncPriceInputsNow(t);
         if (check.reason) showToast(check.reason, true);
+        origSnap = null;
         return;
       }
 
-      if (Math.abs(val - t[field]) <= 1e-12) {
+      if (!dirtyLive && Math.abs(val - base[field]) <= 1e-12) {
         inputEl.value = fmtPriceRaw(t[field]);
+        origSnap = null;
         return;
       }
 
-      if (field === 'tp') {
-        t.tp = val;
-        if (!t.shot2 || !t.shot2.enabled) t.shot2 = defaultShot2ForTool(t);
-      } else if (field === 'sl') {
-        let nextSl = val;
-        let clamped = false;
-        if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
-          const lim = clampSlToRiskLimit(t.side, t.entry, val);
-          if (Math.abs(lim - val) > 1e-9) {
-            nextSl = lim;
-            clamped = true;
-          }
-        }
-        t.sl = nextSl;
-        if (!t.shot2 || !t.shot2.enabled) t.shot2 = defaultShot2ForTool(t);
-        if (clamped) {
-          showToast(`🛑 已硬卡在 ${state.riskLimitPct}% 风控红线，止损自动限制在 ${fmtPrice(nextSl)}`, true);
-        }
+      const { shifted, clamped } = applyPriceEditFromBase(t, base, field, val);
+      dirtyLive = false;
+      origSnap = null;
+
+      if (field === 'sl' && clamped) {
+        showToast(`🛑 已硬卡在 ${state.riskLimitPct}% 风控红线，止损自动限制在 ${fmtPrice(t.sl)}`, true);
       } else if (field === 'entry') {
-        const insideBounds =
-          t.side === 'long'
-            ? val > t.sl && val < t.tp
-            : val < t.sl && val > t.tp;
-        let shifted = false;
-        if (insideBounds) {
-          t.entry = val;
-        } else {
-          const tpDist = Math.max(val * 0.005, Math.abs(t.tp - t.entry));
-          const slDist = Math.max(val * 0.002, Math.abs(t.entry - t.sl));
-          t.entry = val;
-          if (t.side === 'long') {
-            t.tp = val + tpDist;
-            t.sl = Math.max(MIN_LOG_PRICE, val - slDist);
-          } else {
-            t.tp = Math.max(MIN_LOG_PRICE, val - tpDist);
-            t.sl = val + slDist;
-          }
-          shifted = true;
-        }
-        let clamped = false;
-        if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
-          const lim = clampSlToRiskLimit(t.side, t.entry, t.sl);
-          if (Math.abs(lim - t.sl) > 1e-9) {
-            t.sl = lim;
-            clamped = true;
-          }
-        }
-        t.shot2 = defaultShot2ForTool(t);
         if (shifted && clamped) {
           showToast(`开仓价超出原区间，已同步平移止盈/止损并卡齐 ${state.riskLimitPct}% 风控红线`);
         } else if (shifted) {
@@ -10107,6 +10163,7 @@
       if (document.activeElement !== inputEl) selectOnMouseUp = true;
     });
     inputEl.addEventListener('focus', () => {
+      captureOrig();
       inputEl.select();
     });
     inputEl.addEventListener('mouseup', (e) => {
@@ -10116,11 +10173,13 @@
       }
     });
     inputEl.addEventListener('input', () => {
-      if (!state.tool) {
+      if (!state.tool || state.tool.locked || !isToolVisibleInCurrentInterval()) {
         inputEl.classList.remove('is-invalid');
         inputEl.title = '';
         return;
       }
+      if (!origSnap) captureOrig();
+      const base = origSnap;
       const raw = inputEl.value.trim();
       if (!raw) {
         inputEl.classList.remove('is-invalid');
@@ -10128,12 +10187,29 @@
         return;
       }
       const val = parseUserPrice(raw);
-      const check = validatePriceBoxValue(field, val, state.tool);
+      const check = validatePriceBoxValue(field, val, { ...state.tool, entry: base.entry, tp: base.tp, sl: base.sl });
       inputEl.classList.toggle('is-invalid', !check.ok);
       inputEl.title = check.ok ? '' : (check.reason || '请输入大于 0 的有效价格');
+
+      // Safe live-typing update: apply immediately whenever typed price is valid & same magnitude (0.35x..3x)
+      // so chart & metrics respond live as you type without jumping wildly mid-backspace!
+      if (check.ok && base[field] > 0) {
+        const ratio = val / base[field];
+        if (ratio >= 0.35 && ratio <= 3.0) {
+          applyPriceEditFromBase(state.tool, base, field, val);
+          dirtyLive = true;
+          updatePanelUI();
+          render();
+          clearLiveSave();
+          liveSaveTimer = setTimeout(() => {
+            liveSaveTimer = null;
+            if (state.tool) saveCurrentSymbolProfile(true);
+          }, 450);
+        }
+      }
     });
     inputEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         skipNextBlur = true;
         commit();
@@ -10144,7 +10220,9 @@
         skipNextBlur = true;
         inputEl.classList.remove('is-invalid');
         inputEl.title = '';
-        if (state.tool) inputEl.value = fmtPriceRaw(state.tool[field]);
+        restoreOrig();
+        if (state.tool) syncPriceInputsNow(state.tool);
+        origSnap = null;
         inputEl.blur();
       }
     });
