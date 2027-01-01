@@ -2729,9 +2729,14 @@ def _get_open_plan_profiles():
             entry = float(tool.get('entry', 0))
             sl = float(tool.get('sl', 0))
             tp = float(tool.get('tp', 0))
+            raw_base_sl = tool.get('baseSl')
+            base_sl = float(raw_base_sl) if raw_base_sl is not None else 0.0
         except Exception:
             continue
-        if entry <= 0 or sl <= 0 or tp <= 0 or abs(entry - sl) <= 1e-12:
+        side = 'short' if tool.get('side') == 'short' else 'long'
+        d = 1.0 if side == 'long' else -1.0
+        r_sl = base_sl if (base_sl > 0 and d * (entry - base_sl) > 0) else sl
+        if entry <= 0 or sl <= 0 or tp <= 0 or abs(entry - r_sl) <= 1e-12:
             continue
         mkt, sym = k.split(':', 1)
         if mkt in ('futures', 'spot', 'us') and sym:
@@ -2740,13 +2745,21 @@ def _get_open_plan_profiles():
 
 
 def _compute_plan_pyramid_numbers(prof, tool):
-    """Matches frontend 5:3:2 pyramid sizing & merged breakeven math exactly."""
+    """Matches frontend 5:3:2 pyramid sizing & merged breakeven math exactly (preserving locked baseSl 1R anchor)."""
     side = 'short' if tool.get('side') == 'short' else 'long'
     entry = float(tool['entry'])
     sl = float(tool['sl'])
     tp = float(tool['tp'])
     d = 1.0 if side == 'long' else -1.0
-    r_dist = abs(entry - sl)
+    raw_base_sl = tool.get('baseSl')
+    try:
+        base_sl_val = float(raw_base_sl) if raw_base_sl is not None else 0.0
+    except Exception:
+        base_sl_val = 0.0
+    has_base_sl = base_sl_val > 0 and d * (entry - base_sl_val) > 0
+    base_sl = base_sl_val if has_base_sl else sl
+
+    r_dist = abs(entry - base_sl)
     p2r = max(1e-9, entry + d * 2.0 * r_dist)
     p3r = max(1e-9, entry + d * 3.0 * r_dist)
 
@@ -2774,6 +2787,8 @@ def _compute_plan_pyramid_numbers(prof, tool):
     be3 = (base_notional + add2 + add3) / max(1e-12, q1 + q2 + q3)
     return {
         'side': side, 'entry': entry, 'sl': sl, 'tp': tp,
+        'has_base_sl': has_base_sl, 'base_sl': base_sl,
+        'sl_in_profit': has_base_sl and (d * (sl - entry) >= 0),
         'r_dist': r_dist, 'p2r': p2r, 'p3r': p3r,
         'add2': add2, 'add3': add3, 'be2': be2, 'be3': be3,
     }
@@ -2786,7 +2801,6 @@ def _check_open_plan_alerts_once(cfg, price_map=None):
     pairs = [(m, s) for m, s, _ in open_plans]
     pm = price_map if price_map is not None else _fetch_live_prices_for_pairs(pairs)
     seen = load_tg_seen()
-    seen_changed = False
     now_ms = int(time.time() * 1000)
 
     for mkt, sym, prof in open_plans:
@@ -2799,8 +2813,9 @@ def _check_open_plan_alerts_once(cfg, price_map=None):
         signed_move = (cur_p - info['entry']) if is_long else (info['entry'] - cur_p)
         cur_r = signed_move / max(1e-12, info['r_dist'])
 
-        # Trade fingerprint resets automatically when user changes Entry/SL or creates a new trade box
-        fp = f'{mkt}:{sym}:{info["side"]}:{info["entry"]:.6g}:{info["sl"]:.6g}'
+        # Anchor TP / +2R / +3R fingerprint to base_sl so trailing SL to breakeven NEVER re-fires +2R/+3R!
+        plan_fp = f'{mkt}:{sym}:{info["side"]}:{info["entry"]:.6g}:{info["base_sl"]:.6g}'
+        sl_fp = f'{plan_fp}:sl:{info["sl"]:.6g}' if info['has_base_sl'] else plan_fp
         dir_txt = '🔵 <b>做多</b>' if is_long else '🟠 <b>做空</b>'
         sym_e = html.escape(sym)
         mkt_s = _mkt_cn(mkt)
@@ -2809,34 +2824,43 @@ def _check_open_plan_alerts_once(cfg, price_map=None):
         hit_tp = (is_long and cur_p >= info['tp']) or ((not is_long) and cur_p <= info['tp'])
         hit_sl = (is_long and cur_p <= info['sl']) or ((not is_long) and cur_p >= info['sl'])
         if hit_tp:
-            events.append(('tp', (
+            events.append((plan_fp, 'tp', (
                 f'🏆 <b>触及止盈 TP</b>  ·  <b>{sym_e}</b> {mkt_s}\n\n'
                 f'{dir_txt}  ·  目标 <code>{_fmt_price_str(info["tp"])}</code>\n'
                 f'现价  <code>{_fmt_price_str(cur_p)}</code>'
             )))
         if hit_sl:
-            events.append(('sl', (
-                f'🛑 <b>触及止损 SL</b>  ·  <b>{sym_e}</b> {mkt_s}\n\n'
-                f'{dir_txt}  ·  止损 <code>{_fmt_price_str(info["sl"])}</code>\n'
-                f'现价  <code>{_fmt_price_str(cur_p)}</code>'
+            if info['sl_in_profit']:
+                sl_title = '🛡 <b>触及保护止损 (保本/锁利)</b>'
+                sl_label = '保护止损'
+            elif info['has_base_sl']:
+                sl_title = '🛡 <b>触及移动止损</b>'
+                sl_label = '移动止损'
+            else:
+                sl_title = '🛑 <b>触及止损 SL</b>'
+                sl_label = '止损'
+            events.append((sl_fp, 'sl', (
+                f'{sl_title}  ·  <b>{sym_e}</b> {mkt_s}\n\n'
+                f'{dir_txt}  ·  {sl_label} <code>{_fmt_price_str(info["sl"])}</code>\n'
+                f'开仓  <code>{_fmt_price_str(info["entry"])}</code>  ·  现价  <code>{_fmt_price_str(cur_p)}</code>'
             )))
         if cur_r >= 3.0:
-            events.append(('3r', (
+            events.append((plan_fp, '3r', (
                 f'🎯 <b>+3R 滚仓到位</b>  ·  <b>{sym_e}</b> {mkt_s}\n\n'
                 f'{dir_txt}  ·  建议加仓 <b>{info["add3"]:,.0f} U</b>\n'
                 f'现价  <code>{_fmt_price_str(cur_p)}</code>\n'
                 f'加后保本  <code>{_fmt_price_str(info["be3"])}</code>'
             )))
         elif cur_r >= 2.0:
-            events.append(('2r', (
+            events.append((plan_fp, '2r', (
                 f'🎯 <b>+2R 滚仓到位</b>  ·  <b>{sym_e}</b> {mkt_s}\n\n'
                 f'{dir_txt}  ·  建议加仓 <b>{info["add2"]:,.0f} U</b>\n'
                 f'现价  <code>{_fmt_price_str(cur_p)}</code>\n'
                 f'加后保本  <code>{_fmt_price_str(info["be2"])}</code>'
             )))
 
-        for ev_code, msg in events:
-            sig_key = f'plan:{fp}:{ev_code}'
+        for fp_key, ev_code, msg in events:
+            sig_key = f'plan:{fp_key}:{ev_code}'
             if sig_key in seen:
                 continue
             _send_tg_idempotent(cfg, sig_key, msg, f'{sym} {ev_code.upper()}', f'{sym} {ev_code}')

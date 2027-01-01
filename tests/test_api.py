@@ -198,6 +198,55 @@ class TestBackendCoreAndCaches(unittest.TestCase):
             self.assertFalse(ok3)
             self.assertEqual(m_send2.call_count, 2)
 
+    def test_locked_1r_base_sl_preserves_pyramid_and_trailing_sl_alerts(self):
+        prof = {'sizingType': 'notional', 'notional': 1424.0, 'leverage': 10.0, 'pyrRatio': '5:3:2'}
+        tool_initial = {'side': 'short', 'entry': 51119.65, 'sl': 51716.32, 'tp': 45111.0, 'isOpen': True}
+        tool_trailed = {
+            'side': 'short',
+            'entry': 51119.65,
+            'sl': 51100.0,
+            'baseSl': 51716.32,
+            'tp': 45111.0,
+            'isOpen': True,
+        }
+
+        info_init = server._compute_plan_pyramid_numbers(prof, tool_initial)
+        info_trail = server._compute_plan_pyramid_numbers(prof, tool_trailed)
+        self.assertFalse(info_init['has_base_sl'])
+        self.assertTrue(info_trail['has_base_sl'])
+        self.assertTrue(info_trail['sl_in_profit'])
+        # Moving SL to breakeven/profit MUST keep 1R, +2R, +3R, and merged breakeven prices 100% invariant
+        for k in ('r_dist', 'p2r', 'p3r', 'be2', 'be3'):
+            self.assertAlmostEqual(info_init[k], info_trail[k], places=6, msg=f'{k} drifted after trailing SL!')
+
+        # Verify Telegram alerts: moving SL to 51100 must NOT re-fire +3R, and rebound to 51105 triggers protected SL
+        cfg = {'enabled': True, 'botToken': 'TEST', 'chatId': '12345'}
+        sent_msgs = []
+
+        def fake_send(_token, _chat_id, msg, **_kw):
+            sent_msgs.append(msg)
+            return {'ok': True}
+
+        with mock.patch.object(server, 'send_telegram_text', side_effect=fake_send):
+            with mock.patch.object(
+                server, 'load_profiles', return_value={'futures:BTCUSDT': {**prof, 'tool': tool_initial}}
+            ):
+                server._check_open_plan_alerts_once(cfg, price_map={('futures', 'BTCUSDT'): 49300.0})
+            self.assertEqual(len(sent_msgs), 1)
+            self.assertIn('+3R 滚仓到位', sent_msgs[0])
+
+            # Now trader moves SL to 51100 with baseSl locked at 51716.32; price still 49300 -> must NOT re-fire +3R
+            with mock.patch.object(
+                server, 'load_profiles', return_value={'futures:BTCUSDT': {**prof, 'tool': tool_trailed}}
+            ):
+                server._check_open_plan_alerts_once(cfg, price_map={('futures', 'BTCUSDT'): 49300.0})
+                self.assertEqual(len(sent_msgs), 1, '+3R alert must NOT re-fire after moving SL to breakeven!')
+                # Price rebounds above 51100 -> must fire protected SL alert!
+                server._check_open_plan_alerts_once(cfg, price_map={('futures', 'BTCUSDT'): 51105.0})
+            self.assertEqual(len(sent_msgs), 2)
+            self.assertIn('触及保护止损', sent_msgs[1])
+            self.assertIn('51,100', sent_msgs[1])
+
 
 class TestStaticServingAndVersionHashes(unittest.TestCase):
     @classmethod

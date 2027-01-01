@@ -385,6 +385,7 @@
       entry: tool.entry,
       tp: tool.tp,
       sl: tool.sl,
+      baseSl: Number.isFinite(tool.baseSl) ? tool.baseSl : null,
       locked: Boolean(tool.locked),
       hidden: Boolean(tool.hidden),
       isOpen: Boolean(tool.isOpen),
@@ -420,11 +421,17 @@
     const d = side === 'long' ? 1 : -1;
     let tp = savedTool.tp;
     let sl = savedTool.sl;
+    const rawBaseSl = Number(savedTool.baseSl);
+    const hasValidBaseSl = Number.isFinite(rawBaseSl) && rawBaseSl > 0 && d * (entry - rawBaseSl) > 0;
+    const baseSl = hasValidBaseSl ? rawBaseSl : null;
     // Self-heal any previously inverted TP/SL saved before manual Entry bounds protection
     if (d * (tp - entry) <= 0) {
       tp = side === 'long' ? entry * 1.04 : Math.max(MIN_LOG_PRICE, entry * 0.96);
     }
-    if (d * (entry - sl) <= 0) {
+    if (hasValidBaseSl) {
+      // With locked 1R baseSl, active SL can sit anywhere strictly before TP (loss, breakeven, or profit zone)
+      if (d * (tp - sl) <= 0) sl = baseSl;
+    } else if (d * (entry - sl) <= 0) {
       sl = side === 'long' ? Math.max(MIN_LOG_PRICE, entry * 0.98) : entry * 1.02;
     }
     const hydrated = {
@@ -432,6 +439,7 @@
       entry,
       tp,
       sl,
+      baseSl,
       locked: Boolean(savedTool.locked),
       hidden: Boolean(savedTool.hidden),
       isOpen: Boolean(savedTool.isOpen),
@@ -998,6 +1006,14 @@
     ctxOpenPosBtn: document.getElementById('ctxOpenPosBtn'),
     ctxOpenPosLabel: document.getElementById('ctxOpenPosLabel'),
     ctxSnapEntryBtn: document.getElementById('ctxSnapEntryBtn'),
+    ctxMoveSlBeBtn: document.getElementById('ctxMoveSlBeBtn'),
+    ctxMoveSlBeLabel: document.getElementById('ctxMoveSlBeLabel'),
+    ctxMoveSlBe2Btn: document.getElementById('ctxMoveSlBe2Btn'),
+    ctxMoveSlBe2Label: document.getElementById('ctxMoveSlBe2Label'),
+    ctxMoveSlBe3Btn: document.getElementById('ctxMoveSlBe3Btn'),
+    ctxMoveSlBe3Label: document.getElementById('ctxMoveSlBe3Label'),
+    ctxLockBaseSlBtn: document.getElementById('ctxLockBaseSlBtn'),
+    ctxLockBaseSlLabel: document.getElementById('ctxLockBaseSlLabel'),
     ctxSnapSlBtn: document.getElementById('ctxSnapSlBtn'),
     ctxSnapSlLabel: document.getElementById('ctxSnapSlLabel'),
     ctxFlipBtn: document.getElementById('ctxFlipBtn'),
@@ -1073,6 +1089,12 @@
     tpPriceInput: document.getElementById('tpPriceInput'),
     entryPriceInput: document.getElementById('entryPriceInput'),
     slPriceInput: document.getElementById('slPriceInput'),
+    slFieldLabel: document.getElementById('slFieldLabel'),
+    moveSlBeBtn: document.getElementById('moveSlBeBtn'),
+    baseSlInfoBar: document.getElementById('baseSlInfoBar'),
+    baseSlMetaText: document.getElementById('baseSlMetaText'),
+    baseSlSnapBeBtn: document.getElementById('baseSlSnapBeBtn'),
+    baseSlResetBtn: document.getElementById('baseSlResetBtn'),
     metricSideRR: document.getElementById('metricSideRR'),
     metricQty: document.getElementById('metricQty'),
     metricLev: document.getElementById('metricLev'),
@@ -1759,6 +1781,27 @@
   }
 
   // ---------------- Risk & Position Math Engine ----------------
+  function isTrailingSlLocked(tool) {
+    if (!tool || !Number.isFinite(tool.baseSl) || tool.baseSl <= 0 || !Number.isFinite(tool.entry)) return false;
+    return tool.side === 'long' ? tool.baseSl < tool.entry : tool.baseSl > tool.entry;
+  }
+
+  function getEffectiveBeFeeRate() {
+    const raw = Number(state.feeRatePct);
+    if (Number.isFinite(raw) && raw >= 0) return raw / 100;
+    return state.market === 'spot' ? 0.001 : 0.0005;
+  }
+
+  function calcBreakevenSlPrice(side, entry) {
+    if (!Number.isFinite(entry) || entry <= 0) return entry;
+    const f = getEffectiveBeFeeRate();
+    if (f <= 0) return entry;
+    if (side === 'long') {
+      return (entry * (1 + f)) / Math.max(0.0001, 1 - f);
+    }
+    return Math.max(MIN_LOG_PRICE, (entry * (1 - f)) / (1 + f));
+  }
+
   function computeMetrics() {
     const tool = state.tool;
     if (!tool) return null;
@@ -1768,10 +1811,15 @@
     const riskLimitPct = Math.max(0.1, Number(state.riskLimitPct) || 5);
     const f = state.includeFee ? Math.max(0, Number(state.feeRatePct) || 0) / 100 : 0;
 
+    // Decouple Initial 1R Risk Anchor (baseSl) from Active Trailing/Breakeven SL (sl)
+    const hasBaseSl = isTrailingSlLocked(tool);
+    const baseSl = hasBaseSl ? tool.baseSl : sl;
+    const baseSlDelta = Math.max(1e-9, d * (entry - baseSl));
     const tpDelta = d * (tp - entry);
-    const slDelta = d * (entry - sl);
+    const slPnlDelta = d * (sl - entry); // + when SL is on winning side of entry, - when on losing side
+    const slDelta = -slPnlDelta;
     const tpMovePct = (tpDelta / entry) * 100;
-    const slMovePct = (slDelta / entry) * 100;
+    const slMovePct = (slPnlDelta / entry) * 100; // signed: negative in loss zone, positive in profit zone
 
     let qty = 0;
     let notional = 0;
@@ -1803,8 +1851,9 @@
       maxRiskUsdt = balance * (riskLimitPct / 100);
       effLeverage = userLev;
     } else {
-      const lossPerUnit = Math.max(1e-9, slDelta + (entry + sl) * f);
-      qty = maxRiskUsdt / lossPerUnit;
+      // Auto-risk sizing ALWAYS anchors to initial 1R (baseSl) so moving SL to breakeven never divides by 0
+      const baseLossPerUnit = Math.max(1e-9, baseSlDelta + (entry + baseSl) * f);
+      qty = maxRiskUsdt / baseLossPerUnit;
       notional = qty * entry;
       effLeverage = isSpot ? 1 : Math.max(userLev, notional / balance);
     }
@@ -1813,12 +1862,16 @@
 
     const tpFee = qty * (entry + tp) * f;
     const slFee = qty * (entry + sl) * f;
+    const baseSlFee = qty * (entry + baseSl) * f;
     const tpNet = qty * tpDelta - tpFee;
-    const slLossNet = qty * slDelta + slFee;
+    const baseSlLossNet = Math.max(0.01, qty * baseSlDelta + baseSlFee);
+    const slPnlNet = qty * slPnlDelta - slFee; // actual net PnL if stopped at current SL (+ = locked profit, - = loss)
+    const slLossNet = Math.max(0, -slPnlNet);
 
     const tpAccPct = (tpNet / balance) * 100;
-    const slAccPct = (slLossNet / balance) * 100;
-    const rr = slLossNet > 0 ? tpNet / slLossNet : 0;
+    const slNetAccPct = (slPnlNet / balance) * 100;
+    const slAccPct = Math.max(0, -slNetAccPct);
+    const rr = baseSlLossNet > 0 ? tpNet / baseSlLossNet : 0;
 
     let riskLimitPrice = null;
     if (qty > 0) {
@@ -1843,12 +1896,24 @@
     const overRiskUsdt = slLossNet - maxRiskUsdt;
     const isOverRisk = state.calcMode === 'fixed_position' && overRiskUsdt > 0.02;
 
-    // 1R ALWAYS tracks the trader's ACTUAL SL line dynamically (|Entry - SL| & actual SL loss)!
-    const rDist = Math.max(1e-8, Math.abs(entry - sl));
-    const unitR = Math.max(0.01, slLossNet); // dynamic 1R in USDT matching current SL
-    const tpInR = rr; // TP in R === exact R/R (always consistent with middle bar!)
-    const slInR = 1.0; // Current SL is always -1.00R of this trade!
+    // 1R anchors to baseSl when locked (preserving +2R/+3R & R/R when trailing SL to breakeven/profit!)
+    const rDist = Math.max(1e-8, Math.abs(entry - baseSl));
+    const unitR = baseSlLossNet;
+    const tpInR = rr; // TP in R === exact R/R anchored to initial 1R
+    const slNetInR = slPnlNet / unitR; // signed R at active SL: -1.00R initially, 0.00R at exact BE, +0.45R in profit
+    const slInR = Math.abs(slNetInR);
     const overRiskR = Math.max(0, overRiskUsdt / Math.max(0.01, maxRiskUsdt));
+    const beFeeRate = getEffectiveBeFeeRate();
+    const bePrice = calcBreakevenSlPrice(side, entry);
+    const slNetAfterBeFee = qty * slPnlDelta - qty * (entry + sl) * beFeeRate;
+
+    let slMode = 'initial';
+    if (hasBaseSl) {
+      if (slNetAfterBeFee > 0.02) slMode = 'profit';
+      else if (slNetAfterBeFee >= -0.02) slMode = 'breakeven';
+      else if (slPnlDelta > 0) slMode = 'near_be';
+      else slMode = 'trailing';
+    }
 
     // Dynamic +kR price strictly following SL distance: Entry ± k * |Entry - SL|
     const priceForProfitR = (k) => Math.max(MIN_LOG_PRICE, entry + d * k * rDist);
@@ -1969,12 +2034,20 @@
       entry,
       tp,
       sl,
+      hasBaseSl,
+      baseSl,
+      baseSlLossNet,
+      bePrice,
+      beFeeRate,
+      slNetAfterBeFee,
+      slMode,
       balance,
       riskLimitPct,
       maxRiskUsdt,
       unitR,
       tpInR,
       slInR,
+      slNetInR,
       overRiskR,
       qty,
       notional,
@@ -1982,13 +2055,16 @@
       effLeverage,
       tpDelta,
       slDelta,
+      slPnlDelta,
       tpMovePct,
       slMovePct,
       tpFee,
       slFee,
       tpNet,
+      slPnlNet,
       slLossNet,
       tpAccPct,
+      slNetAccPct,
       slAccPct,
       rr,
       riskLimitPrice,
@@ -2048,6 +2124,7 @@
       entry,
       tp,
       sl,
+      baseSl: null,
       locked: false,
       hidden: false,
       visMode: 'all',
@@ -2709,7 +2786,10 @@
         drawPriceAxisTag(ctx, plotW, entryY, state.tool.entry, '#94a3b8', '#475569');
       }
       if (slY >= 0 && slY <= plotH) {
-        drawPriceAxisTag(ctx, plotW, slY, state.tool.sl, metrics.isOverRisk ? '#f87171' : '#fb923c', metrics.isOverRisk ? '#dc2626' : '#c2410c');
+        const isProtectedTag = metrics.slMode === 'profit' || metrics.slMode === 'breakeven' || metrics.slMode === 'near_be';
+        const slTagText = metrics.isOverRisk ? '#f87171' : isProtectedTag ? '#34d399' : '#fb923c';
+        const slTagBg = metrics.isOverRisk ? '#dc2626' : isProtectedTag ? '#059669' : '#c2410c';
+        drawPriceAxisTag(ctx, plotW, slY, state.tool.sl, slTagText, slTagBg);
       }
     }
 
@@ -4363,12 +4443,15 @@
       `R/R ${m.rr.toFixed(2)}`,
       entryStatus,
     ];
+    const slPnlDisplay = Math.abs(m.slPnlNet) < 0.005 ? '0.00 U' : `${fmtUsdt(m.slPnlNet, true)} U`;
+    const slRDisplay = Math.abs(m.slNetInR) < 0.005 ? '0.00R' : `${m.slNetInR > 0 ? '+' : ''}${m.slNetInR.toFixed(2)}R`;
+    const slMoveDisplay = Math.abs(m.slMovePct) < 0.005 ? '0.00%' : `${m.slMovePct > 0 ? '+' : ''}${m.slMovePct.toFixed(2)}%`;
     const slCells = [
       fmtPrice(m.sl),
       basePosStr,
-      `-${fmtUsdt(m.slLossNet)} U`,
-      `-${m.slInR.toFixed(2)}R`,
-      `-${Math.abs(m.slMovePct).toFixed(2)}%`,
+      slPnlDisplay,
+      slRDisplay,
+      slMoveDisplay,
     ];
 
     const s2Tag = pyr.s2.unlocked ? '✓2R已触' : '+2R加';
@@ -4388,10 +4471,10 @@
       `+${Math.abs(pyr.s3.movePct).toFixed(2)}%`,
     ];
 
-    // Always measure across all possible tags & rows (including +2R/+3R & lock/push states)
-    // so toggling 金字塔加仓线 / 锁定 / 推送 / 多空反转 NEVER shifts the bars horizontally.
+    // Always measure across all possible tags & rows (including +2R/+3R & lock/push/protected SL states)
+    // so toggling 金字塔加仓线 / 保本损 / 锁定 / 推送 / 多空反转 NEVER shifts the bars horizontally.
     ctx.font = '700 11px -apple-system, BlinkMacSystemFont, sans-serif';
-    const allTagCandidates = ['TP', 'SL', '+2R加', '+3R加', '✓2R已触', '✓3R已触'];
+    const allTagCandidates = ['TP', 'SL', '🛡保本', '🛡锁利', '🛡移损', '+2R加', '+3R加', '✓2R已触', '✓3R已触'];
     let tagW = Math.max(58, ...allTagCandidates.map((t) => Math.ceil(ctx.measureText(t).width) + 14));
     ctx.font = '800 13px -apple-system, BlinkMacSystemFont, sans-serif';
     tagW = Math.max(
@@ -4443,9 +4526,12 @@
       ? (isLight ? 'rgba(2, 132, 199, 0.09)' : 'rgba(14, 165, 233, 0.11)')
       : (isLight ? 'rgba(2, 132, 199, 0.13)' : 'rgba(14, 165, 233, 0.16)');
     const tpAccent = isLight ? '#0284c7' : '#38bdf8';
+    const isProtectedGreen = m.slMode === 'profit' || m.slMode === 'breakeven' || m.slMode === 'near_be';
     const slAccent = m.isOverRisk
       ? (isLight ? '#dc2626' : '#f87171')
-      : (isLight ? '#d55e00' : '#fb923c');
+      : isProtectedGreen
+        ? (isLight ? '#059669' : '#10b981')
+        : (isLight ? '#d55e00' : '#fb923c');
 
     // TP Region (Smooth Calm Ocean-Blue + Crisp 3px Left Accent Stripe)
     const tpTop = Math.min(yEntry, yTp);
@@ -4455,15 +4541,55 @@
     ctx.fillStyle = tpAccent;
     ctx.fillRect(leftX, tpTop, 3, tpH);
 
-    // SL Region (Clean Solid Warm Vermilion-Orange — Zero Hatch Stripes!)
+    // SL Region: warm orange on losing side, or calm emerald profit-lock band once SL crosses past Entry
     const slTop = Math.min(yEntry, ySl);
     const slH = Math.abs(yEntry - ySl);
-    ctx.fillStyle = behindMode
-      ? (isLight ? 'rgba(213, 94, 0, 0.09)' : 'rgba(234, 88, 12, 0.11)')
-      : (isLight ? 'rgba(213, 94, 0, 0.13)' : 'rgba(234, 88, 12, 0.16)');
-    ctx.fillRect(leftX, slTop, boxW, slH);
-    ctx.fillStyle = isLight ? '#d55e00' : '#fb923c';
-    ctx.fillRect(leftX, slTop, 3, slH);
+    if (m.slPnlDelta > 0) {
+      ctx.fillStyle = behindMode
+        ? (isLight ? 'rgba(16, 185, 129, 0.11)' : 'rgba(16, 185, 129, 0.12)')
+        : (isLight ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.18)');
+      ctx.fillRect(leftX, slTop, boxW, slH);
+      ctx.fillStyle = isLight ? '#059669' : '#10b981';
+      ctx.fillRect(leftX, slTop, 3, slH);
+    } else {
+      ctx.fillStyle = behindMode
+        ? (isLight ? 'rgba(213, 94, 0, 0.09)' : 'rgba(234, 88, 12, 0.11)')
+        : (isLight ? 'rgba(213, 94, 0, 0.13)' : 'rgba(234, 88, 12, 0.16)');
+      ctx.fillRect(leftX, slTop, boxW, slH);
+      ctx.fillStyle = isLight ? '#d55e00' : '#fb923c';
+      ctx.fillRect(leftX, slTop, 3, slH);
+    }
+
+    // Subtle Initial 1R Anchor Reference Line when 1R is locked (baseSl)
+    if (m.hasBaseSl && Math.abs(m.baseSl - m.sl) > 1e-8) {
+      const yBaseSl = priceToY(m.baseSl, plotH);
+      if (yBaseSl >= 8 && yBaseSl <= plotH - 8) {
+        ctx.save();
+        ctx.strokeStyle = isLight ? 'rgba(213, 94, 0, 0.36)' : 'rgba(251, 146, 60, 0.36)';
+        ctx.lineWidth = 1.15;
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.moveTo(leftX, yBaseSl);
+        ctx.lineTo(rightX, yBaseSl);
+        ctx.stroke();
+        ctx.restore();
+        if (Math.abs(yBaseSl - ySl) > 20 && Math.abs(yBaseSl - yEntry) > 20 && Math.abs(yBaseSl - yTp) > 20) {
+          drawSplitPill(
+            ctx,
+            barRightX,
+            yBaseSl,
+            '原1R',
+            isLight ? 'rgba(194, 65, 12, 0.72)' : 'rgba(180, 83, 9, 0.68)',
+            '#ffffff',
+            fmtPrice(m.baseSl),
+            isLight ? 'rgba(255, 247, 237, 0.90)' : 'rgba(30, 24, 18, 0.86)',
+            isLight ? '#9a3412' : '#fdba74',
+            isLight ? 'rgba(213, 94, 0, 0.45)' : 'rgba(251, 146, 60, 0.42)',
+            leftX + 16
+          );
+        }
+      }
+    }
 
     // Over-risk clean layered crimson band & 5% Risk Limit Dashed Line
     if (state.showRiskLine && m.riskLimitPrice !== null) {
@@ -4713,27 +4839,70 @@
       13
     );
 
-    // SL Bar (High-Contrast Vermilion Orange / Crimson Over-Risk or Liq-Before-SL — Day & Night)
+    // SL Bar with smart anti-overlap offset when trailing SL sits close to Entry (never covers Short/Long entry bar!)
+    let ySlBar = ySl;
+    if (Math.abs(ySl - yEntry) < 25) {
+      const pushUp = ySl <= yEntry;
+      ySlBar = pushUp ? yEntry - 26 : yEntry + 26;
+      if (ySlBar < 14) ySlBar = yEntry + 26;
+      if (ySlBar > plotH - 14) ySlBar = yEntry - 26;
+      ctx.save();
+      ctx.strokeStyle = slAccent;
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(barX + 14, ySl);
+      ctx.lineTo(barX + 14, ySlBar);
+      ctx.stroke();
+      ctx.restore();
+    }
+    state._lastSlBarHit = { barX, barRightX, ySlBar };
+
     const slDanger = Boolean(m.isOverRisk || m.liqBeforeSl);
+    const slTagLabel =
+      m.slMode === 'profit'
+        ? '🛡锁利'
+        : m.slMode === 'breakeven' || m.slMode === 'near_be'
+          ? '🛡保本'
+          : m.slMode === 'trailing'
+            ? '🛡移损'
+            : 'SL';
+    const slTagBg = slDanger
+      ? '#dc2626'
+      : m.slMode === 'profit'
+        ? '#059669'
+        : m.slMode === 'breakeven' || m.slMode === 'near_be'
+          ? '#0d9488'
+          : (isLight ? '#c2410c' : '#d55e00');
+    const slBodyBg = slDanger
+      ? (isLight ? 'rgba(254, 242, 242, 0.97)' : 'rgba(92, 16, 26, 0.96)')
+      : isProtectedGreen
+        ? (isLight ? 'rgba(236, 253, 245, 0.97)' : 'rgba(6, 46, 38, 0.95)')
+        : (isLight ? 'rgba(255, 247, 237, 0.97)' : 'rgba(54, 22, 8, 0.95)');
+    const slBodyFg = slDanger
+      ? (isLight ? '#991b1b' : '#fecaca')
+      : isProtectedGreen
+        ? (isLight ? '#065f46' : '#d1fae5')
+        : (isLight ? '#7c2d12' : '#ffedd5');
+    const slBorder = slDanger
+      ? (isLight ? '#dc2626' : '#f87171')
+      : isProtectedGreen
+        ? (isLight ? '#059669' : 'rgba(52, 211, 153, 0.65)')
+        : (isLight ? '#d55e00' : 'rgba(251, 146, 60, 0.65)');
+
     drawAlignedBar(
       ctx,
       barX,
-      ySl,
+      ySlBar,
       tagW,
       colWidths,
-      'SL',
-      slDanger ? '#dc2626' : (isLight ? '#c2410c' : '#d55e00'),
+      slTagLabel,
+      slTagBg,
       '#ffffff',
       slCells,
-      slDanger
-        ? (isLight ? 'rgba(254, 242, 242, 0.97)' : 'rgba(92, 16, 26, 0.96)')
-        : (isLight ? 'rgba(255, 247, 237, 0.97)' : 'rgba(54, 22, 8, 0.95)'),
-      slDanger
-        ? (isLight ? '#991b1b' : '#fecaca')
-        : (isLight ? '#7c2d12' : '#ffedd5'),
-      slDanger
-        ? (isLight ? '#dc2626' : '#f87171')
-        : (isLight ? '#d55e00' : 'rgba(251, 146, 60, 0.65)')
+      slBodyBg,
+      slBodyFg,
+      slBorder
     );
 
     if (slDanger) {
@@ -4746,11 +4915,11 @@
       ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
       const warnTextW = ctx.measureText(warnText).width + 16;
       const canSitLeft = barX - leftX > warnTextW + 20;
-      const outY = tool.side === 'short' ? ySl - 22 : ySl + 22;
+      const outY = tool.side === 'short' ? ySlBar - 22 : ySlBar + 22;
       drawPill(
         ctx,
         canSitLeft ? barX - 8 : leftX + 14,
-        canSitLeft ? ySl : outY,
+        canSitLeft ? ySlBar : outY,
         warnText,
         '#dc2626',
         '#ffffff',
@@ -4821,6 +4990,13 @@
     if (near(leftX, ySl)) return 'sl';
     if (near(leftX, yEntry)) return 'entry';
     if (near(rightX, yEntry)) return 'right';
+
+    if (state._lastSlBarHit) {
+      const sb = state._lastSlBarHit;
+      if (mx >= sb.barX && mx <= sb.barRightX && Math.abs(my - sb.ySlBar) <= 11) {
+        return 'sl';
+      }
+    }
 
     if (mx >= leftX && mx <= rightX) {
       if (Math.abs(my - yTp) <= 8) return 'tp';
@@ -5322,10 +5498,19 @@
       const minGap = Math.max(1e-8, t.entry * 0.0005);
       const curPrice = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
 
+      const hasBase = isTrailingSlLocked(t);
       if (d.type === 'tp') {
-        t.tp = t.side === 'long' ? Math.max(t.entry + minGap, curPrice) : Math.min(t.entry - minGap, curPrice);
+        if (hasBase) {
+          t.tp = t.side === 'long'
+            ? Math.max(Math.max(t.entry, t.sl) + minGap, curPrice)
+            : Math.min(Math.min(t.entry, t.sl) - minGap, curPrice);
+        } else {
+          t.tp = t.side === 'long' ? Math.max(t.entry + minGap, curPrice) : Math.min(t.entry - minGap, curPrice);
+        }
       } else if (d.type === 'sl') {
-        let nextSl = t.side === 'long' ? Math.min(t.entry - minGap, curPrice) : Math.max(t.entry + minGap, curPrice);
+        let nextSl = hasBase
+          ? (t.side === 'long' ? Math.min(t.tp - minGap, curPrice) : Math.max(t.tp + minGap, curPrice))
+          : (t.side === 'long' ? Math.min(t.entry - minGap, curPrice) : Math.max(t.entry + minGap, curPrice));
         if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
           const clamped = clampSlToRiskLimit(t.side, t.entry, nextSl);
           if (clamped !== nextSl && !d.clampedNotified) {
@@ -5336,8 +5521,9 @@
         }
         t.sl = nextSl;
       } else if (d.type === 'entry') {
-        const lowBound = t.side === 'long' ? t.sl + minGap : t.tp + minGap;
-        const highBound = t.side === 'long' ? t.tp - minGap : t.sl - minGap;
+        const anchorSl = hasBase ? t.baseSl : t.sl;
+        const lowBound = t.side === 'long' ? anchorSl + minGap : t.tp + minGap;
+        const highBound = t.side === 'long' ? t.tp - minGap : anchorSl - minGap;
         t.entry = Math.min(highBound, Math.max(lowBound, curPrice));
       } else if (d.type === 's2_be' && t.shot2) {
         t.shot2.bePrice = t.side === 'long' ? Math.max(t.sl, Math.min(t.tp, curPrice)) : Math.min(t.sl, Math.max(t.tp, curPrice));
@@ -5363,6 +5549,7 @@
           t.entry = d.origTool.entry * ratio;
           t.tp = d.origTool.tp * ratio;
           t.sl = d.origTool.sl * ratio;
+          if (Number.isFinite(d.origTool.baseSl)) t.baseSl = d.origTool.baseSl * ratio;
           if (t.shot2 && d.origTool.shot2) {
             t.shot2.bePrice = d.origTool.shot2.bePrice * ratio;
             t.shot2.entry2 = d.origTool.shot2.entry2 * ratio;
@@ -5370,11 +5557,18 @@
           }
         } else {
           const dyPrice = yToPrice(y, plotH) - yToPrice(d.startY, plotH);
-          const minShift = -Math.min(d.origTool.entry, d.origTool.tp, d.origTool.sl) + 1e-7;
+          const minPriceAll = Math.min(
+            d.origTool.entry,
+            d.origTool.tp,
+            d.origTool.sl,
+            Number.isFinite(d.origTool.baseSl) ? d.origTool.baseSl : Infinity
+          );
+          const minShift = -minPriceAll + 1e-7;
           const shift = Math.max(minShift, dyPrice);
           t.entry = d.origTool.entry + shift;
           t.tp = d.origTool.tp + shift;
           t.sl = d.origTool.sl + shift;
+          if (Number.isFinite(d.origTool.baseSl)) t.baseSl = Math.max(MIN_LOG_PRICE, d.origTool.baseSl + shift);
           if (t.shot2 && d.origTool.shot2) {
             t.shot2.bePrice = Math.max(MIN_LOG_PRICE, d.origTool.shot2.bePrice + shift);
             t.shot2.entry2 = Math.max(MIN_LOG_PRICE, d.origTool.shot2.entry2 + shift);
@@ -7073,11 +7267,20 @@
       el.tpPriceInput.classList.remove('is-invalid');
       el.entryPriceInput.classList.remove('is-invalid');
       el.slPriceInput.classList.remove('is-invalid');
+      if (el.slFieldLabel) el.slFieldLabel.textContent = '止损 SL';
+      const slFieldWrapEmpty = el.slPriceInput ? el.slPriceInput.closest('.sl-field') : null;
+      if (slFieldWrapEmpty) slFieldWrapEmpty.classList.remove('is-protected');
+      if (el.moveSlBeBtn) {
+        el.moveSlBeBtn.textContent = '保本';
+        el.moveSlBeBtn.classList.remove('is-locked');
+      }
+      if (el.baseSlInfoBar) el.baseSlInfoBar.classList.add('hidden');
       el.metricSideRR.textContent = '--';
       el.metricQty.textContent = '--';
       if (el.metricLev) el.metricLev.textContent = '--';
       el.metricTp.textContent = '--';
       el.metricSl.textContent = '--';
+      el.metricSl.className = 'text-red';
       el.metricRiskPrice.textContent = '--';
       el.metricLiq.textContent = '--';
       el.metricLiq.className = '';
@@ -7135,14 +7338,74 @@
       el.slPriceInput.classList.remove('is-invalid');
     }
 
+    // Update Protected SL / 1R Lock strip right under price inputs
+    const isProtectedGreen = m.slMode === 'profit' || m.slMode === 'breakeven' || m.slMode === 'near_be';
+    const slFieldWrap = el.slPriceInput ? el.slPriceInput.closest('.sl-field') : null;
+    if (slFieldWrap) slFieldWrap.classList.toggle('is-protected', isProtectedGreen);
+    if (el.slFieldLabel) {
+      el.slFieldLabel.textContent =
+        m.slMode === 'profit'
+          ? '锁利 SL'
+          : m.slMode === 'breakeven' || m.slMode === 'near_be'
+            ? '保本 SL'
+            : m.slMode === 'trailing'
+              ? '移损 SL'
+              : '止损 SL';
+    }
+    if (el.moveSlBeBtn) {
+      el.moveSlBeBtn.textContent = m.hasBaseSl ? '🔒1R' : '保本';
+      el.moveSlBeBtn.classList.toggle('is-locked', m.hasBaseSl);
+      el.moveSlBeBtn.title = m.hasBaseSl
+        ? `初始 1R 已锁定于 ${fmtPrice(m.baseSl)}（点击一键对齐精确含费保本价 ${fmtPrice(m.bePrice)}）`
+        : `锁定初始 1R 并将止损移至精确含费保本价 ${fmtPrice(m.bePrice)}（+2R/+3R 保持不变）`;
+    }
+    if (el.baseSlInfoBar) {
+      el.baseSlInfoBar.classList.toggle('hidden', !m.hasBaseSl);
+      if (m.hasBaseSl && el.baseSlMetaText) {
+        el.baseSlMetaText.textContent = `🛡 1R基准 ${fmtPrice(m.baseSl)}`;
+        el.baseSlMetaText.title = `初始 1R 基准止损 ${fmtPrice(m.baseSl)}（初始风险 -${fmtUsdt(m.baseSlLossNet)} U）`;
+      }
+    }
+
     // Risk Gauge vs Account Max Risk Limit (threshold sits at 50% = riskLimitPct)
     const gaugeMaxPct = Math.max(riskPct * 2, 1);
     const fillRatio = Math.min(100, Math.max(0, (m.slAccPct / gaugeMaxPct) * 100));
     el.riskMeterThreshold.style.left = '50%';
     el.riskMeterFill.style.width = `${fillRatio}%`;
-    el.riskPctDisplay.textContent = `-${m.slAccPct.toFixed(2)}% (-${fmtUsdt(m.slLossNet)} U)`;
+    el.riskPctDisplay.textContent =
+      m.slMode === 'breakeven'
+        ? '0.00% (0.00 U)'
+        : m.slPnlNet > 0.02
+          ? `+${m.slNetAccPct.toFixed(2)}% (+${fmtUsdt(m.slPnlNet)} U)`
+          : m.slPnlNet >= -0.02 && m.hasBaseSl
+            ? '0.00% (0.00 U)'
+            : `-${m.slAccPct.toFixed(2)}% (-${fmtUsdt(m.slLossNet)} U)`;
 
-    if (m.liqBeforeSl && m.isOverRisk) {
+    const beFeePctTxt = (m.beFeeRate * 100).toFixed(2).replace(/\.?0+$/, '');
+    if (m.slMode === 'profit') {
+      el.riskMeterFill.style.background = '#0ecb81';
+      el.riskPctDisplay.style.color = '#0ecb81';
+      el.riskStatusTag.textContent = '🛡 已锁利';
+      el.riskStatusTag.className = 'risk-status-tag safe';
+      el.riskAlertBanner.className = 'risk-alert-banner';
+      el.riskAlertBanner.textContent = `🛡 1R 锁定 · 触及保护损稳赚 +${fmtUsdt(m.slPnlNet)} U (+${m.slNetInR.toFixed(2)}R)`;
+    } else if (m.slMode === 'breakeven') {
+      el.riskMeterFill.style.background = '#0ecb81';
+      el.riskPctDisplay.style.color = '#0ecb81';
+      el.riskStatusTag.textContent = '🛡 已保本';
+      el.riskStatusTag.className = 'risk-status-tag safe';
+      el.riskAlertBanner.className = 'risk-alert-banner';
+      el.riskAlertBanner.textContent = beFeePctTxt && m.beFeeRate > 0
+        ? `🛡 已覆盖双边 ${beFeePctTxt}% 手续费 · +2R/+3R 锚定原 1R`
+        : `🛡 已对齐保本价 · +2R/+3R 锚定原 1R`;
+    } else if (m.slMode === 'near_be') {
+      el.riskMeterFill.style.background = '#22d3ee';
+      el.riskPctDisplay.style.color = '#22d3ee';
+      el.riskStatusTag.textContent = '🛡 保本损';
+      el.riskStatusTag.className = 'risk-status-tag safe';
+      el.riskAlertBanner.className = 'risk-alert-banner';
+      el.riskAlertBanner.textContent = `🛡 含费净损约 ${fmtUsdt(m.slNetAfterBeFee, true)} U · 移至 ${fmtPrice(m.bePrice)} 完全覆盖手续费`;
+    } else if (m.liqBeforeSl && m.isOverRisk) {
       const overRiskPct = Math.max(0, m.slAccPct - riskPct);
       el.riskMeterFill.style.background = '#f6465d';
       el.riskPctDisplay.style.color = '#f6465d';
@@ -7176,15 +7439,24 @@
     } else {
       el.riskMeterFill.style.background = '#0ecb81';
       el.riskPctDisplay.style.color = '#0ecb81';
-      el.riskStatusTag.textContent = '安全范围';
+      el.riskStatusTag.textContent = m.slMode === 'trailing' ? '🛡 已缩损' : '安全范围';
       el.riskStatusTag.className = 'risk-status-tag safe';
       const remainU = Math.max(0, m.maxRiskUsdt - m.slLossNet);
       el.riskAlertBanner.className = 'risk-alert-banner';
-      el.riskAlertBanner.textContent = `距 ${riskPct}% 上限余 ${fmtUsdt(remainU)} U`;
+      el.riskAlertBanner.textContent = m.slMode === 'trailing'
+        ? `🛡 移动损 (${m.slNetInR.toFixed(2)}R) · 距 ${riskPct}% 上限余 ${fmtUsdt(remainU)} U`
+        : `距 ${riskPct}% 上限余 ${fmtUsdt(remainU)} U`;
     }
 
     el.metricSideRR.textContent = `${m.side === 'long' ? '做多 Long' : '做空 Short'} · R/R ${m.rr.toFixed(2)}`;
-    if (el.fabRiskText) el.fabRiskText.textContent = `-${m.slAccPct.toFixed(1)}% · ${m.rr.toFixed(1)}R`;
+    if (el.fabRiskText) {
+      el.fabRiskText.textContent =
+        m.slPnlNet > 0.02
+          ? `+${m.slNetAccPct.toFixed(1)}% · ${m.rr.toFixed(1)}R`
+          : m.slPnlNet >= -0.02 && m.hasBaseSl
+            ? `保本 · ${m.rr.toFixed(1)}R`
+            : `-${m.slAccPct.toFixed(1)}% · ${m.rr.toFixed(1)}R`;
+    }
     if (el.panelRestoreFab) el.panelRestoreFab.classList.toggle('danger', Boolean(m.isOverRisk || m.liqBeforeSl));
     el.metricQty.textContent = `${fmtUsdtCompact(m.notional)} U`;
     el.metricQty.title = `名义仓位 ${fmtUsdt(m.notional)} U · 数量 ${fmtQty(m.qty)}`;
@@ -7198,7 +7470,11 @@
     }
     el.metricTp.textContent = `${fmtUsdt(m.tpNet, true)}U · ${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R (+${Math.abs(m.tpMovePct).toFixed(2)}%)`;
     el.metricTp.title = el.metricTp.textContent;
-    el.metricSl.textContent = `-${fmtUsdt(m.slLossNet)}U · -${m.slInR.toFixed(2)}R (-${Math.abs(m.slMovePct).toFixed(2)}%)`;
+    const slRowPnl = Math.abs(m.slPnlNet) < 0.005 ? '0.00U' : `${fmtUsdt(m.slPnlNet, true)}U`;
+    const slRowR = Math.abs(m.slNetInR) < 0.005 ? '0.00R' : `${m.slNetInR > 0 ? '+' : ''}${m.slNetInR.toFixed(2)}R`;
+    const slRowPct = Math.abs(m.slMovePct) < 0.005 ? '0.00%' : `${m.slMovePct > 0 ? '+' : ''}${m.slMovePct.toFixed(2)}%`;
+    el.metricSl.textContent = `${slRowPnl} · ${slRowR} (${slRowPct})`;
+    el.metricSl.className = m.slPnlNet >= -0.02 && m.hasBaseSl ? 'text-green' : 'text-red';
     el.metricSl.title = el.metricSl.textContent;
     el.metricRiskPrice.textContent = m.riskLimitPrice !== null ? fmtPrice(m.riskLimitPrice) : '--';
 
@@ -7912,6 +8188,9 @@
     if (el.tpPriceInput) el.tpPriceInput.disabled = cannotEditPrice;
     if (el.entryPriceInput) el.entryPriceInput.disabled = cannotEditPrice;
     if (el.slPriceInput) el.slPriceInput.disabled = cannotEditPrice;
+    if (el.moveSlBeBtn) el.moveSlBeBtn.disabled = cannotEditPrice;
+    if (el.baseSlSnapBeBtn) el.baseSlSnapBeBtn.disabled = cannotEditPrice;
+    if (el.baseSlResetBtn) el.baseSlResetBtn.disabled = cannotEditPrice;
     if (el.snapToRiskBtn) el.snapToRiskBtn.disabled = cannotEditPrice;
   }
 
@@ -7937,6 +8216,34 @@
         ico.textContent = isOpen ? '🔕' : '🔔';
         ico.style.color = '';
       }
+    }
+    if (el.ctxMoveSlBeLabel) {
+      const beP = calcBreakevenSlPrice(state.tool.side, state.tool.entry);
+      const feeTag = getEffectiveBeFeeRate() > 0 ? '含费' : '保本';
+      el.ctxMoveSlBeLabel.textContent = `止损移至保本 (${feeTag} ${fmtPrice(beP)})`;
+    }
+    const ctxM = computeMetrics();
+    const showBe2 = Boolean(ctxM && state.showRRuler && ctxM.pyramid && ctxM.pyramid.s2);
+    const showBe3 = Boolean(ctxM && state.showRRuler && ctxM.pyramid && ctxM.pyramid.s3);
+    if (el.ctxMoveSlBe2Btn) {
+      el.ctxMoveSlBe2Btn.classList.toggle('hidden', !showBe2);
+      if (showBe2 && el.ctxMoveSlBe2Label) {
+        el.ctxMoveSlBe2Label.textContent = `止损对齐 2R 合并保本 (${fmtPrice(ctxM.pyramid.s2.avgPrice)})`;
+      }
+    }
+    if (el.ctxMoveSlBe3Btn) {
+      el.ctxMoveSlBe3Btn.classList.toggle('hidden', !showBe3);
+      if (showBe3 && el.ctxMoveSlBe3Label) {
+        el.ctxMoveSlBe3Label.textContent = `止损对齐 3R 合并保本 (${fmtPrice(ctxM.pyramid.s3.avgPrice)})`;
+      }
+    }
+    if (el.ctxLockBaseSlLabel) {
+      const baseLocked = isTrailingSlLocked(state.tool);
+      el.ctxLockBaseSlLabel.textContent = baseLocked
+        ? `复位初始止损 & 解锁 1R (${fmtPrice(state.tool.baseSl)})`
+        : '锁定 1R 基准 (允许移入盈利区)';
+      const ico = el.ctxLockBaseSlBtn ? el.ctxLockBaseSlBtn.querySelector('.ctx-ico') : null;
+      if (ico) ico.textContent = baseLocked ? '↩' : '📌';
     }
     if (el.ctxSnapSlLabel) {
       const riskPct = Math.max(0.1, Number(state.riskLimitPct) || 5);
@@ -7973,6 +8280,70 @@
     el.toolCtxMenu.style.top = `${top}px`;
   }
 
+  function moveSlToProtectedPrice(targetPrice, labelText) {
+    if (!state.tool) return;
+    if (!isToolVisibleInCurrentInterval()) {
+      showToast('👁 风控框已隐藏，请先恢复显示后再移动止损');
+      return;
+    }
+    if (state.tool.locked) {
+      showToast('🔒 风控框已锁定，请先解锁再移动止损');
+      return;
+    }
+    const t = state.tool;
+    const isLong = t.side === 'long';
+    if (!Number.isFinite(targetPrice) || targetPrice <= 0) return;
+    if ((isLong && targetPrice >= t.tp) || (!isLong && targetPrice <= t.tp)) {
+      showToast(`目标保护止损 (${fmtPrice(targetPrice)}) 超出了止盈价 (${fmtPrice(t.tp)})，请先放宽止盈`, true);
+      return;
+    }
+    if (!isTrailingSlLocked(t)) {
+      t.baseSl = t.sl;
+    }
+    t.sl = targetPrice;
+    syncPriceInputsNow(t);
+    saveCurrentSymbolProfile(true);
+    updatePanelUI();
+    render();
+    showToast(`🛡 ${labelText} ${fmtPrice(targetPrice)}（1R 基准锁定 ${fmtPrice(t.baseSl)}，+2R/+3R 保持不变）`);
+  }
+
+  function moveSlToBreakeven() {
+    if (!state.tool) return;
+    const beP = calcBreakevenSlPrice(state.tool.side, state.tool.entry);
+    const feeNote = getEffectiveBeFeeRate() > 0 ? '含手续费保本价' : '保本价';
+    moveSlToProtectedPrice(beP, `止损已移至${feeNote}`);
+  }
+
+  function toggleLockBaseSl() {
+    if (!state.tool) return;
+    if (!isToolVisibleInCurrentInterval()) {
+      showToast('👁 风控框已隐藏，请先恢复显示');
+      return;
+    }
+    if (state.tool.locked) {
+      showToast('🔒 风控框已锁定，请先解锁');
+      return;
+    }
+    const t = state.tool;
+    if (isTrailingSlLocked(t)) {
+      const restored = t.baseSl;
+      t.sl = restored;
+      t.baseSl = null;
+      syncPriceInputsNow(t);
+      saveCurrentSymbolProfile(true);
+      updatePanelUI();
+      render();
+      showToast(`↩ 已复位止损至初始 1R (${fmtPrice(restored)}) 并解锁基准`);
+    } else {
+      t.baseSl = t.sl;
+      saveCurrentSymbolProfile(true);
+      updatePanelUI();
+      render();
+      showToast(`📌 已锁定 1R 基准 (${fmtPrice(t.baseSl)})，现在可将 SL 自由拖入/输入保本或盈利区`);
+    }
+  }
+
   function snapEntryToLivePrice() {
     if (!state.tool || !state.candles.length) return;
     if (state.tool.locked) {
@@ -7982,11 +8353,13 @@
     const lastPrice = state.candles[state.candles.length - 1].close;
     if (!Number.isFinite(lastPrice) || lastPrice <= 0) return;
     const t = state.tool;
+    const hasBase = isTrailingSlLocked(t);
+    const anchorSl = hasBase ? t.baseSl : t.sl;
     const minGap = Math.max(1e-7, lastPrice * 0.0002);
     const insideBounds =
       t.side === 'long'
-        ? lastPrice > t.sl + minGap && lastPrice < t.tp - minGap
-        : lastPrice < t.sl - minGap && lastPrice > t.tp + minGap;
+        ? lastPrice > anchorSl + minGap && lastPrice < t.tp - minGap
+        : lastPrice < anchorSl - minGap && lastPrice > t.tp + minGap;
 
     if (insideBounds) {
       t.entry = lastPrice;
@@ -7999,15 +8372,26 @@
       render();
       showToast(`🎯 开仓价已对齐现价 ${fmtPrice(lastPrice)}（保留原结构 TP/SL）`);
     } else {
+      const shift = lastPrice - t.entry;
       const tpDist = Math.abs(t.tp - t.entry);
-      const slDist = Math.abs(t.entry - t.sl);
+      const slDist = Math.abs(t.entry - anchorSl);
       t.entry = lastPrice;
       if (t.side === 'long') {
         t.tp = lastPrice + tpDist;
-        t.sl = Math.max(MIN_LOG_PRICE, lastPrice - slDist);
+        if (hasBase) {
+          t.baseSl = Math.max(MIN_LOG_PRICE, lastPrice - slDist);
+          t.sl = Math.max(MIN_LOG_PRICE, Math.min(t.tp - minGap, t.sl + shift));
+        } else {
+          t.sl = Math.max(MIN_LOG_PRICE, lastPrice - slDist);
+        }
       } else {
         t.tp = Math.max(MIN_LOG_PRICE, lastPrice - tpDist);
-        t.sl = lastPrice + slDist;
+        if (hasBase) {
+          t.baseSl = lastPrice + slDist;
+          t.sl = Math.max(t.tp + minGap, t.sl + shift);
+        } else {
+          t.sl = lastPrice + slDist;
+        }
       }
       if (state.calcMode === 'fixed_position' && state.exceedMode === 'clamp') {
         t.sl = clampSlToRiskLimit(t.side, t.entry, t.sl);
@@ -8138,9 +8522,11 @@
       return;
     }
     const t = state.tool;
+    const anchorSl = isTrailingSlLocked(t) ? t.baseSl : t.sl;
     const tpDist = Math.abs(t.tp - t.entry);
-    const slDist = Math.abs(t.entry - t.sl);
+    const slDist = Math.abs(t.entry - anchorSl);
     t.side = t.side === 'long' ? 'short' : 'long';
+    t.baseSl = null;
     if (t.side === 'long') {
       t.tp = t.entry + tpDist;
       t.sl = Math.max(MIN_LOG_PRICE, t.entry - slDist);
@@ -9433,6 +9819,46 @@
       snapEntryToLivePrice();
     });
   }
+  if (el.ctxMoveSlBeBtn) {
+    el.ctxMoveSlBeBtn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      moveSlToBreakeven();
+    });
+  }
+  if (el.ctxMoveSlBe2Btn) {
+    el.ctxMoveSlBe2Btn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      const m = computeMetrics();
+      if (m && m.pyramid && m.pyramid.s2) moveSlToProtectedPrice(m.pyramid.s2.avgPrice, '止损已对齐 2R 合并保本价');
+    });
+  }
+  if (el.ctxMoveSlBe3Btn) {
+    el.ctxMoveSlBe3Btn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      const m = computeMetrics();
+      if (m && m.pyramid && m.pyramid.s3) moveSlToProtectedPrice(m.pyramid.s3.avgPrice, '止损已对齐 3R 合并保本价');
+    });
+  }
+  if (el.ctxLockBaseSlBtn) {
+    el.ctxLockBaseSlBtn.addEventListener('click', () => {
+      closeToolCtxMenu();
+      toggleLockBaseSl();
+    });
+  }
+  if (el.moveSlBeBtn) {
+    el.moveSlBeBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      moveSlToBreakeven();
+    });
+  }
+  if (el.baseSlSnapBeBtn) {
+    el.baseSlSnapBeBtn.addEventListener('click', () => moveSlToBreakeven());
+  }
+  if (el.baseSlResetBtn) {
+    el.baseSlResetBtn.addEventListener('click', () => {
+      if (state.tool && isTrailingSlLocked(state.tool)) toggleLockBaseSl();
+    });
+  }
   if (el.ctxSnapSlBtn) {
     el.ctxSnapSlBtn.addEventListener('click', () => {
       closeToolCtxMenu();
@@ -9763,19 +10189,39 @@
     }
     if (!tool) return { ok: false, reason: '' };
     const isLong = tool.side === 'long';
+    const hasBase = isTrailingSlLocked(tool);
     if (field === 'tp') {
-      if (isLong && val <= tool.entry) {
-        return { ok: false, reason: `做多止盈 TP 需高于开仓价 ${fmtPrice(tool.entry)}` };
-      }
-      if (!isLong && val >= tool.entry) {
-        return { ok: false, reason: `做空止盈 TP 需低于开仓价 ${fmtPrice(tool.entry)}` };
+      if (hasBase) {
+        const minTp = isLong ? Math.max(tool.entry, tool.sl) : Math.min(tool.entry, tool.sl);
+        if (isLong && val <= minTp) {
+          return { ok: false, reason: `做多止盈 TP 需高于开仓价及保护止损 (${fmtPrice(minTp)})` };
+        }
+        if (!isLong && val >= minTp) {
+          return { ok: false, reason: `做空止盈 TP 需低于开仓价及保护止损 (${fmtPrice(minTp)})` };
+        }
+      } else {
+        if (isLong && val <= tool.entry) {
+          return { ok: false, reason: `做多止盈 TP 需高于开仓价 ${fmtPrice(tool.entry)}` };
+        }
+        if (!isLong && val >= tool.entry) {
+          return { ok: false, reason: `做空止盈 TP 需低于开仓价 ${fmtPrice(tool.entry)}` };
+        }
       }
     } else if (field === 'sl') {
-      if (isLong && val >= tool.entry) {
-        return { ok: false, reason: `做多止损 SL 需低于开仓价 ${fmtPrice(tool.entry)}` };
-      }
-      if (!isLong && val <= tool.entry) {
-        return { ok: false, reason: `做空止损 SL 需高于开仓价 ${fmtPrice(tool.entry)}` };
+      if (hasBase) {
+        if (isLong && val >= tool.tp) {
+          return { ok: false, reason: `做多保护止损 SL 需低于止盈价 ${fmtPrice(tool.tp)}` };
+        }
+        if (!isLong && val <= tool.tp) {
+          return { ok: false, reason: `做空保护止损 SL 需高于止盈价 ${fmtPrice(tool.tp)}` };
+        }
+      } else {
+        if (isLong && val >= tool.entry) {
+          return { ok: false, reason: `做多初始止损 SL 需低于开仓价 ${fmtPrice(tool.entry)}（如需设保本/锁利损，请先点「保本」锁定 1R）` };
+        }
+        if (!isLong && val <= tool.entry) {
+          return { ok: false, reason: `做空初始止损 SL 需高于开仓价 ${fmtPrice(tool.entry)}（如需设保本/锁利损，请先点「保本」锁定 1R）` };
+        }
       }
     }
     return { ok: true, reason: '' };
@@ -9858,23 +10304,36 @@
           showToast(`🛑 已硬卡在 ${state.riskLimitPct}% 风控红线，止损自动限制在 ${fmtPrice(nextSl)}`, true);
         }
       } else if (field === 'entry') {
+        const hasBase = isTrailingSlLocked(t);
+        const anchorSl = hasBase ? t.baseSl : t.sl;
         const insideBounds =
           t.side === 'long'
-            ? val > t.sl && val < t.tp
-            : val < t.sl && val > t.tp;
+            ? val > anchorSl && val < t.tp
+            : val < anchorSl && val > t.tp;
         let shifted = false;
         if (insideBounds) {
           t.entry = val;
         } else {
+          const shift = val - t.entry;
           const tpDist = Math.max(val * 0.005, Math.abs(t.tp - t.entry));
-          const slDist = Math.max(val * 0.002, Math.abs(t.entry - t.sl));
+          const slDist = Math.max(val * 0.002, Math.abs(t.entry - anchorSl));
           t.entry = val;
           if (t.side === 'long') {
             t.tp = val + tpDist;
-            t.sl = Math.max(MIN_LOG_PRICE, val - slDist);
+            if (hasBase) {
+              t.baseSl = Math.max(MIN_LOG_PRICE, val - slDist);
+              t.sl = Math.max(MIN_LOG_PRICE, Math.min(t.tp - val * 0.0001, t.sl + shift));
+            } else {
+              t.sl = Math.max(MIN_LOG_PRICE, val - slDist);
+            }
           } else {
             t.tp = Math.max(MIN_LOG_PRICE, val - tpDist);
-            t.sl = val + slDist;
+            if (hasBase) {
+              t.baseSl = val + slDist;
+              t.sl = Math.max(t.tp + val * 0.0001, t.sl + shift);
+            } else {
+              t.sl = val + slDist;
+            }
           }
           shifted = true;
         }
