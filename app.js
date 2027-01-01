@@ -2287,28 +2287,22 @@
       }
       const cell = cells[i];
       if (cell && typeof cell === 'object' && cell.dual) {
-        const splitX = curX + cell.leftW;
-        // Left sub-column: right-aligned to exact splitX - 7 so all U's & decimals align vertically!
-        c.fillStyle = mainColor;
-        c.textAlign = 'right';
-        c.fillText(cell.left || '', splitX - 7, y + 0.5);
         if (cell.rightVal) {
+          const splitX = curX + cell.leftW;
+          c.fillStyle = mainColor;
+          c.textAlign = 'right';
+          c.fillText(cell.left || '', splitX - 5, y + 0.5);
           c.fillStyle = subDivColor;
           c.textAlign = 'center';
           c.fillText('/', splitX, y + 0.5);
-          if (cell.rightTag) {
-            c.save();
-            c.globalAlpha = 0.72;
-            c.font = '600 10px -apple-system, BlinkMacSystemFont, sans-serif';
-            c.fillStyle = mainColor;
-            c.textAlign = 'left';
-            c.fillText(cell.rightTag, splitX + 7, y + 0.5);
-            c.restore();
-          }
-          c.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
           c.fillStyle = mainColor;
           c.textAlign = 'right';
-          c.fillText(cell.rightVal, curX + cw - 7, y + 0.5);
+          c.fillText(cell.rightVal, curX + cw - 5, y + 0.5);
+        } else {
+          // Single-value rows (SL / Short / non-pyramid TP) center cleanly with zero lopsided blank space
+          c.fillStyle = mainColor;
+          c.textAlign = 'center';
+          c.fillText(cell.left || '', curX + cw / 2, y + 0.5);
         }
       } else {
         c.fillStyle = mainColor;
@@ -4411,7 +4405,8 @@
     const sideLabel = tool.side === 'long' ? 'Long' : 'Short';
     const pyr = m.pyramid;
     const basePosStr = `${fmtUsdtCompact(m.notional)}U`;
-    const hasDualPnl = Boolean(state.showRRuler && pyr.s2.pnlToTp !== null);
+    const canMeasureDualPnl = pyr.s2.pnlToTp !== null;
+    const showDualRight = Boolean(state.showRRuler && canMeasureDualPnl);
 
     const tpLeftTxt = `${fmtUsdt(m.tpNet, true)}U`;
     const slLeftTxt = `-${fmtUsdt(m.slLossNet)}U`;
@@ -4419,31 +4414,33 @@
     const s2LeftTxt = `${fmtUsdt(pyr.s2.pnlAtTrigger, true)}U`;
     const s3LeftTxt = `${fmtUsdt(pyr.s3.pnlBaseAtTrigger, true)}U`;
 
-    const s2RightVal = hasDualPnl && pyr.s2.pnlToTp !== null ? `${fmtUsdt(pyr.s2.pnlToTp, true)}U` : '';
-    const s3RightVal = hasDualPnl && pyr.s3.pnlToTp !== null ? `${fmtUsdt(pyr.s3.pnlToTp, true)}U` : '';
-    const tpRightVal = hasDualPnl && pyr.activeTiersAtTp > 1 ? `${fmtUsdt(pyr.combinedTpPnl, true)}U` : '';
+    // Measure full dual width consistently even when showRRuler is toggled OFF so bars stay 0px-jitter fixed size
+    const s2RightMeasure = pyr.s2.pnlToTp !== null ? `${fmtUsdt(pyr.s2.pnlToTp, true)}U` : '';
+    const s3RightMeasure = pyr.s3.pnlToTp !== null ? `${fmtUsdt(pyr.s3.pnlToTp, true)}U` : '';
+    const tpRightMeasure = pyr.activeTiersAtTp > 1 ? `${fmtUsdt(pyr.combinedTpPnl, true)}U` : '';
+
+    const s2RightVal = showDualRight ? s2RightMeasure : '';
+    const s3RightVal = showDualRight ? s3RightMeasure : '';
+    const tpRightVal = showDualRight ? tpRightMeasure : '';
 
     ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
     const pnlLeftCandidates = [tpLeftTxt, slLeftTxt, livePnlTxt, s2LeftTxt, s3LeftTxt];
-    const pnlLeftW = Math.ceil(Math.max(...pnlLeftCandidates.map((s) => ctx.measureText(s).width))) + 14;
+    const pnlLeftW = Math.ceil(Math.max(...pnlLeftCandidates.map((s) => ctx.measureText(s).width))) + 11;
     let pnlRightW = 0;
-    if (hasDualPnl) {
-      const rightValCandidates = [s2RightVal, s3RightVal, tpRightVal].filter(Boolean);
+    if (canMeasureDualPnl) {
+      const rightValCandidates = [s2RightMeasure, s3RightMeasure, tpRightMeasure].filter(Boolean);
       const maxRightValW = rightValCandidates.length
         ? Math.ceil(Math.max(...rightValCandidates.map((s) => ctx.measureText(s).width)))
         : 0;
-      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, sans-serif';
-      const maxRightTagW = Math.ceil(Math.max(ctx.measureText('到TP').width, ctx.measureText('满仓').width));
-      pnlRightW = maxRightTagW + 6 + maxRightValW + 14;
-      ctx.font = '600 11px "SF Mono", Menlo, Consolas, monospace';
+      pnlRightW = maxRightValW + 11;
     }
-    const makePnlCell = (left, rightTag = '', rightVal = '') =>
-      hasDualPnl ? { dual: true, left, rightTag, rightVal, leftW: pnlLeftW } : left;
+    const makePnlCell = (left, rightVal = '') =>
+      canMeasureDualPnl ? { dual: true, left, rightVal, leftW: pnlLeftW } : left;
 
     const tpCells = [
       fmtPrice(m.tp),
       basePosStr,
-      makePnlCell(tpLeftTxt, tpRightVal ? '满仓' : '', tpRightVal),
+      makePnlCell(tpLeftTxt, tpRightVal),
       `${m.tpInR >= 0 ? '+' : ''}${m.tpInR.toFixed(2)}R`,
       `+${Math.abs(m.tpMovePct).toFixed(2)}%`,
     ];
@@ -4478,14 +4475,14 @@
     const s2Cells = [
       fmtPrice(pyr.s2.price),
       `+${fmtUsdtCompact(pyr.s2.addUsdt)}U`,
-      makePnlCell(s2LeftTxt, s2RightVal ? '到TP' : '', s2RightVal),
+      makePnlCell(s2LeftTxt, s2RightVal),
       '+2.00R',
       `+${Math.abs(pyr.s2.movePct).toFixed(2)}%`,
     ];
     const s3Cells = [
       fmtPrice(pyr.s3.price),
       `+${fmtUsdtCompact(pyr.s3.addUsdt)}U`,
-      makePnlCell(s3LeftTxt, s3RightVal ? '到TP' : '', s3RightVal),
+      makePnlCell(s3LeftTxt, s3RightVal),
       '+3.00R',
       `+${Math.abs(pyr.s3.movePct).toFixed(2)}%`,
     ];
@@ -4513,7 +4510,7 @@
     ];
     const allRows = [tpCells, measureEntryCells, slCells, s2Cells, s3Cells];
     const colWidths = [0, 1, 2, 3, 4].map((colIdx) => {
-      if (colIdx === 2 && hasDualPnl) {
+      if (colIdx === 2 && canMeasureDualPnl) {
         return pnlLeftW + pnlRightW;
       }
       let maxW = 0;
