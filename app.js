@@ -7296,20 +7296,31 @@
 
     // Update 5:3:2 Pyramid Rolling Plan Card
     const pyr = m.pyramid;
+    const fmtPyrAmt = (v, prefix = '') => {
+      if (!Number.isFinite(v)) return '--';
+      // Drop cents for >=10,000 U so 4-column table stays crisp without clipping (exact value in title)
+      if (Math.abs(v) >= 10000) {
+        return `${prefix}${Math.round(v).toLocaleString('en-US')}U`;
+      }
+      return `${prefix}${fmtUsdtCompact(v)}U`;
+    };
     el.pyrTag1.textContent = `①底仓(${pyr.s1.share})`;
     el.pyrP1.textContent = fmtPrice(pyr.s1.price);
-    el.pyrN1.textContent = `${fmtUsdtCompact(pyr.s1.addUsdt)}U`;
+    el.pyrN1.textContent = fmtPyrAmt(pyr.s1.addUsdt);
+    el.pyrN1.title = `底仓名义价值 ${fmtUsdt(pyr.s1.addUsdt)} U`;
     el.pyrAvg1.textContent = fmtPrice(pyr.s1.avgPrice);
 
     el.pyrTag2.textContent = `②+${pyr.s2.k}R(${pyr.s2.share})`;
     el.pyrP2.textContent = fmtPrice(pyr.s2.price);
-    el.pyrN2.textContent = `+${fmtUsdtCompact(pyr.s2.addUsdt)}U`;
+    el.pyrN2.textContent = fmtPyrAmt(pyr.s2.addUsdt, '+');
+    el.pyrN2.title = `+${pyr.s2.k}R 加仓 ${fmtUsdt(pyr.s2.addUsdt)} U`;
     el.pyrAvg2.textContent = fmtPrice(pyr.s2.avgPrice);
     el.pyrRow2.classList.toggle('unlocked', pyr.s2.unlocked);
 
     el.pyrTag3.textContent = `③+${pyr.s3.k}R(${pyr.s3.share})`;
     el.pyrP3.textContent = fmtPrice(pyr.s3.price);
-    el.pyrN3.textContent = `+${fmtUsdtCompact(pyr.s3.addUsdt)}U`;
+    el.pyrN3.textContent = fmtPyrAmt(pyr.s3.addUsdt, '+');
+    el.pyrN3.title = `+${pyr.s3.k}R 加仓 ${fmtUsdt(pyr.s3.addUsdt)} U`;
     el.pyrAvg3.textContent = fmtPrice(pyr.s3.avgPrice);
     el.pyrRow3.classList.toggle('unlocked', pyr.s3.unlocked);
 
