@@ -502,24 +502,8 @@
               <span class="ctx-ico">🎯</span>
               <span class="ctx-label">开仓价对齐现价</span>
             </button>
-            <button type="button" class="tool-ctx-item" id="ctxMoveSlBeBtn">
-              <span class="ctx-ico">🛡</span>
-              <span class="ctx-label" id="ctxMoveSlBeLabel">止损移至保本 (含手续费)</span>
-            </button>
-            <button type="button" class="tool-ctx-item hidden" id="ctxMoveSlBe2Btn">
-              <span class="ctx-ico">🛡</span>
-              <span class="ctx-label" id="ctxMoveSlBe2Label">止损对齐 2R 合并保本</span>
-            </button>
-            <button type="button" class="tool-ctx-item hidden" id="ctxMoveSlBe3Btn">
-              <span class="ctx-ico">🛡</span>
-              <span class="ctx-label" id="ctxMoveSlBe3Label">止损对齐 3R 合并保本</span>
-            </button>
-            <button type="button" class="tool-ctx-item" id="ctxLockBaseSlBtn">
-              <span class="ctx-ico">📌</span>
-              <span class="ctx-label" id="ctxLockBaseSlLabel">锁定 1R 基准 (允许移入盈利区)</span>
-            </button>
             <button type="button" class="tool-ctx-item" id="ctxSnapSlBtn">
-              <span class="ctx-ico">⚠</span>
+              <span class="ctx-ico">🛡</span>
               <span class="ctx-label" id="ctxSnapSlLabel">止损对齐风险上限 (5%)</span>
             </button>
             <button type="button" class="tool-ctx-item" id="ctxFlipBtn">
@@ -650,20 +634,10 @@
                 <span>开仓 Entry</span>
                 <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="entryPriceInput" placeholder="--" />
               </label>
-              <div class="price-field sl-field">
-                <div class="price-field-head">
-                  <label for="slPriceInput" id="slFieldLabel">止损 SL</label>
-                  <button type="button" class="sl-be-mini-btn" id="moveSlBeBtn" title="锁定初始 1R 基准并将止损移至含手续费保本价（+2R/+3R 不变）">保本</button>
-                </div>
+              <label class="price-field sl-field">
+                <span>止损 SL</span>
                 <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="slPriceInput" placeholder="--" />
-              </div>
-            </div>
-            <div class="base-sl-bar hidden" id="baseSlInfoBar">
-              <span class="base-sl-meta" id="baseSlMetaText">🛡 1R基准 --</span>
-              <div class="base-sl-actions">
-                <button type="button" class="base-sl-btn" id="baseSlSnapBeBtn" title="重新对齐到精确含手续费保本价">对齐保本</button>
-                <button type="button" class="base-sl-btn is-reset" id="baseSlResetBtn" title="将止损恢复至初始 1R 基准并解锁">复位</button>
-              </div>
+              </label>
             </div>
           </div>
 
