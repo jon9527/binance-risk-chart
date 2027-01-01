@@ -577,44 +577,6 @@ body[data-theme="light"] .pdh-chip:has(input:checked) {
   background: rgba(180, 83, 9, 0.1);
 }
 
-button.ind-chip {
-  font-family: inherit;
-  line-height: inherit;
-}
-
-.rangehl-chip.has-items {
-  color: #7dd3fc;
-}
-.rangehl-chip.has-items .ind-dot {
-  opacity: 0.92;
-  background: #38bdf8;
-}
-body[data-theme="light"] .rangehl-chip.has-items {
-  color: #0369a1;
-}
-body[data-theme="light"] .rangehl-chip.has-items .ind-dot {
-  background: #0284c7;
-}
-
-.rangehl-chip.active {
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.42);
-  font-weight: 600;
-}
-.rangehl-chip.active .ind-dot {
-  opacity: 1;
-  background: #fbbf24;
-}
-body[data-theme="light"] .rangehl-chip.active {
-  color: #0284c7;
-  background: rgba(2, 132, 199, 0.12);
-  border-color: rgba(2, 132, 199, 0.38);
-}
-body[data-theme="light"] .rangehl-chip.active .ind-dot {
-  background: #b45309;
-}
-
 .boll-chip:has(input:checked) {
   color: #22d3ee;
   background: rgba(34, 211, 238, 0.12);
