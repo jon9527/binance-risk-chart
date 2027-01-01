@@ -458,6 +458,19 @@
           color: d.color,
         };
       }
+      if (d.type === 'rangehl') {
+        return {
+          id: d.id,
+          type: 'rangehl',
+          t1: idxToTimeMs(d.idx1),
+          p1: d.p1,
+          t2: idxToTimeMs(d.idx2),
+          p2: d.p2,
+          th: idxToTimeMs(Number.isFinite(d.highIdx) ? d.highIdx : d.idx1),
+          tl: idxToTimeMs(Number.isFinite(d.lowIdx) ? d.lowIdx : d.idx2),
+          color: d.color,
+        };
+      }
       return {
         id: d.id,
         type: d.type,
@@ -468,6 +481,43 @@
         color: d.color,
       };
     });
+  }
+
+  function computeRangeHighLow(idx1, idx2) {
+    const n = state.candles.length;
+    if (!n) return null;
+    const i1 = Math.max(0, Math.min(n - 1, Math.round(Math.min(idx1, idx2))));
+    const i2 = Math.max(0, Math.min(n - 1, Math.round(Math.max(idx1, idx2))));
+    let high = -Infinity;
+    let highIdx = i1;
+    let low = Infinity;
+    let lowIdx = i1;
+    for (let i = i1; i <= i2; i++) {
+      const c = state.candles[i];
+      if (!c) continue;
+      if (c.high > high) {
+        high = c.high;
+        highIdx = i;
+      }
+      if (c.low < low) {
+        low = c.low;
+        lowIdx = i;
+      }
+    }
+    if (!Number.isFinite(high) || !Number.isFinite(low)) return null;
+    return { i1, i2, high, highIdx, low, lowIdx, bars: i2 - i1 + 1 };
+  }
+
+  function applyRangeHighLowToDrawing(d, idxA, idxB) {
+    const res = computeRangeHighLow(idxA, idxB);
+    if (!res) return false;
+    d.idx1 = res.i1;
+    d.idx2 = res.i2;
+    d.p1 = res.high;
+    d.p2 = res.low;
+    d.highIdx = res.highIdx;
+    d.lowIdx = res.lowIdx;
+    return true;
   }
 
   function hydrateDrawings(savedList) {
@@ -482,6 +532,23 @@
             idx: timeMsToIdx(d.t || Date.now()),
             price: d.price,
             text: d.text || '',
+            color: d.color,
+          };
+        }
+        if (d.type === 'rangehl') {
+          const i1 = timeMsToIdx(d.t1 || Date.now());
+          const i2 = timeMsToIdx(d.t2 || Date.now());
+          const hasStored = Number.isFinite(d.p1) && d.p1 > 0 && Number.isFinite(d.p2) && d.p2 > 0;
+          const fallback = !hasStored ? computeRangeHighLow(i1, i2) : null;
+          return {
+            id: d.id || Date.now() + Math.random(),
+            type: 'rangehl',
+            idx1: Math.min(i1, i2),
+            idx2: Math.max(i1, i2),
+            p1: hasStored ? Math.max(d.p1, d.p2) : (fallback ? fallback.high : d.p1),
+            p2: hasStored ? Math.min(d.p1, d.p2) : (fallback ? fallback.low : d.p2),
+            highIdx: Number.isFinite(d.th) ? timeMsToIdx(d.th) : (fallback ? fallback.highIdx : Math.min(i1, i2)),
+            lowIdx: Number.isFinite(d.tl) ? timeMsToIdx(d.tl) : (fallback ? fallback.lowIdx : Math.max(i1, i2)),
             color: d.color,
           };
         }
@@ -607,6 +674,7 @@
       state.tool = null;
       syncInputsFromState();
       updateProfileBadge();
+      syncRangeHlBtnUI();
     } finally {
       isHydratingSymbol = false;
     }
@@ -634,6 +702,7 @@
       }
       updateProfileBadge();
       updatePanelUI();
+      syncRangeHlBtnUI();
     } finally {
       isHydratingSymbol = false;
     }
@@ -902,6 +971,7 @@
     ema200Toggle: document.getElementById('ema200Toggle'),
     td9Toggle: document.getElementById('td9Toggle'),
     pdhToggle: document.getElementById('pdhToggle'),
+    rangeHlBtn: document.getElementById('rangeHlBtn'),
     bollToggle: document.getElementById('bollToggle'),
     bollCfgBtn: document.getElementById('bollCfgBtn'),
     bollParamMenu: document.getElementById('bollParamMenu'),
@@ -4068,6 +4138,229 @@
 
   function drawSingleDrawing(d, plotW, plotH, pal, isPreview = false) {
     const isLight = state.chartTheme === 'light';
+    if (d.type === 'rangehl') {
+      const high = Math.max(d.p1, d.p2);
+      const low = Math.min(d.p1, d.p2);
+      if (!Number.isFinite(high) || !Number.isFinite(low) || high <= 0 || low <= 0) return;
+      const mid = (high + low) / 2;
+      const leftIdx = Math.min(d.idx1, d.idx2);
+      const rightIdx = Math.max(d.idx1, d.idx2);
+      const halfBar = Math.max(3, state.barSpacing * 0.45);
+      const xLeft = idxToX(leftIdx, plotW) - halfBar;
+      const xRight = Math.max(xLeft + 8, idxToX(rightIdx, plotW) + halfBar);
+      const yHigh = Math.round(priceToY(high, plotH)) + 0.5;
+      const yLow = Math.round(priceToY(low, plotH)) + 0.5;
+      const yMid = Math.round(priceToY(mid, plotH)) + 0.5;
+      const highCol = isLight ? '#b45309' : '#fbbf24';
+      const lowCol = isLight ? '#0284c7' : '#38bdf8';
+      const midCol = isLight ? 'rgba(100, 116, 139, 0.44)' : 'rgba(148, 163, 184, 0.46)';
+      const sideCol = isLight ? 'rgba(100, 116, 139, 0.36)' : 'rgba(148, 163, 184, 0.34)';
+      const fillCol = isLight ? 'rgba(2, 132, 199, 0.055)' : 'rgba(56, 189, 248, 0.055)';
+      const pillBg = isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(15, 22, 34, 0.9)';
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, plotW, plotH);
+      ctx.clip();
+
+      // Tactile vertical selection wash during live drag/preview
+      if (isPreview) {
+        const vx1 = Math.max(0, xLeft);
+        const vx2 = Math.min(plotW, xRight);
+        if (vx2 > vx1) {
+          ctx.fillStyle = isLight ? 'rgba(2, 132, 199, 0.04)' : 'rgba(56, 189, 248, 0.04)';
+          ctx.fillRect(vx1, 0, vx2 - vx1, plotH);
+        }
+        ctx.strokeStyle = sideCol;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        [xLeft, xRight].forEach((gx) => {
+          if (gx >= 0 && gx <= plotW) {
+            ctx.beginPath();
+            ctx.moveTo(Math.round(gx) + 0.5, 0);
+            ctx.lineTo(Math.round(gx) + 0.5, plotH);
+            ctx.stroke();
+          }
+        });
+        ctx.setLineDash([]);
+      }
+
+      // 1. Shaded range box & solid top/bottom boundaries over the selected segment
+      const visLeft = Math.max(0, xLeft);
+      const visRight = Math.min(plotW, xRight);
+      const visTop = Math.max(0, yHigh);
+      const visBot = Math.min(plotH, yLow);
+      if (visRight > visLeft && visBot > visTop) {
+        ctx.fillStyle = fillCol;
+        ctx.fillRect(visLeft, visTop, visRight - visLeft, visBot - visTop);
+      }
+
+      if (xRight >= 0 && xLeft <= plotW) {
+        const segL = Math.max(0, xLeft);
+        const segR = Math.min(plotW, xRight);
+        // Subtle vertical left/right walls
+        ctx.strokeStyle = sideCol;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        [xLeft, xRight].forEach((bx) => {
+          if (bx >= 0 && bx <= plotW && visBot > visTop) {
+            ctx.beginPath();
+            ctx.moveTo(Math.round(bx) + 0.5, visTop);
+            ctx.lineTo(Math.round(bx) + 0.5, visBot);
+            ctx.stroke();
+          }
+        });
+        ctx.setLineDash([]);
+
+        // Crisp solid High & Low caps over the range
+        if (yHigh >= 0 && yHigh <= plotH && segR > segL) {
+          ctx.strokeStyle = highCol;
+          ctx.lineWidth = 1.65;
+          ctx.beginPath();
+          ctx.moveTo(segL, yHigh);
+          ctx.lineTo(segR, yHigh);
+          ctx.stroke();
+        }
+        if (yLow >= 0 && yLow <= plotH && segR > segL) {
+          ctx.strokeStyle = lowCol;
+          ctx.lineWidth = 1.65;
+          ctx.beginPath();
+          ctx.moveTo(segL, yLow);
+          ctx.lineTo(segR, yLow);
+          ctx.stroke();
+        }
+        // Subtle 50% equilibrium midline inside range
+        if (yMid >= 2 && yMid <= plotH - 2 && segR > segL && yLow - yHigh >= 18) {
+          ctx.strokeStyle = midCol;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(segL, yMid);
+          ctx.lineTo(segR, yMid);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Exact peak & trough candle markers
+        const hIdx = Number.isFinite(d.highIdx) ? d.highIdx : leftIdx;
+        const lIdx = Number.isFinite(d.lowIdx) ? d.lowIdx : rightIdx;
+        const hx = idxToX(hIdx, plotW);
+        const lx = idxToX(lIdx, plotW);
+        if (hx >= 0 && hx <= plotW && yHigh >= 2 && yHigh <= plotH - 2) {
+          ctx.fillStyle = highCol;
+          ctx.strokeStyle = pal.bg;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(hx, yHigh, 3.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        if (lx >= 0 && lx <= plotW && yLow >= 2 && yLow <= plotH - 2) {
+          ctx.fillStyle = lowCol;
+          ctx.strokeStyle = pal.bg;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(lx, yLow, 3.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Compact range stats (bars + amplitude %) inside box when roomy
+        const rw = visRight - visLeft;
+        const rh = yLow - yHigh;
+        const bars = Math.max(1, Math.round(rightIdx - leftIdx) + 1);
+        const ampPct = low > 0 ? ((high - low) / low) * 100 : 0;
+        if (rw >= 92 && rh >= 28 && yHigh + 14 < plotH) {
+          ctx.font = '600 10px "SF Mono", Menlo, monospace';
+          ctx.fillStyle = isLight ? 'rgba(51, 65, 85, 0.78)' : 'rgba(203, 213, 225, 0.74)';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillText(`${bars}根 · 振幅 ${ampPct.toFixed(2)}%`, visLeft + 6, Math.max(4, yHigh + 5));
+        }
+        if (rw >= 86 && rh >= 52 && yMid >= 12 && yMid <= plotH - 12) {
+          ctx.font = '500 9.5px "SF Mono", Menlo, monospace';
+          ctx.fillStyle = isLight ? 'rgba(71, 85, 105, 0.76)' : 'rgba(148, 163, 184, 0.8)';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(`50% ${fmtPrice(mid)}`, visLeft + 6, yMid - 2);
+        }
+
+        // Left & right resize handles (mid-height) when finalized
+        if (!isPreview && yMid >= 6 && yMid <= plotH - 6) {
+          [xLeft, xRight].forEach((gx) => {
+            if (gx >= 2 && gx <= plotW - 2) {
+              ctx.fillStyle = pal.bg;
+              ctx.strokeStyle = lowCol;
+              ctx.lineWidth = 1.45;
+              ctx.beginPath();
+              ctx.arc(gx, yMid, 3.4, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
+          });
+        }
+      }
+
+      // 2. Rightward extended dashed reference lines (Style A — PDH/PDL style)
+      const extStart = Math.max(0, xRight);
+      if (extStart < plotW) {
+        if (yHigh >= 2 && yHigh <= plotH - 2) {
+          ctx.strokeStyle = highCol;
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(extStart, yHigh);
+          ctx.lineTo(plotW, yHigh);
+          ctx.stroke();
+        }
+        if (yLow >= 2 && yLow <= plotH - 2) {
+          ctx.strokeStyle = lowCol;
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(extStart, yLow);
+          ctx.lineTo(plotW, yLow);
+          ctx.stroke();
+        }
+        if (yMid >= 2 && yMid <= plotH - 2 && yLow - yHigh >= 18) {
+          ctx.save();
+          ctx.globalAlpha = 0.34;
+          ctx.strokeStyle = midCol;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 5]);
+          ctx.beginPath();
+          ctx.moveTo(extStart, yMid);
+          ctx.lineTo(plotW, yMid);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.setLineDash([]);
+      }
+
+      // 3. Clean High / Low price pills (never covering dashed lines or candles)
+      const highTxt = `区间高 ${fmtPrice(high)}`;
+      const lowTxt = `区间低 ${fmtPrice(low)}`;
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "SF Mono", monospace';
+      const maxPillW = Math.max(ctx.measureText(highTxt).width, ctx.measureText(lowTxt).width) + 14;
+      const pillX =
+        xRight + 8 + maxPillW <= plotW - 6
+          ? Math.max(10, xRight + 8)
+          : Math.max(10, plotW - maxPillW - 8);
+
+      d._pillRects = [];
+      if (yHigh >= 2 && yHigh <= plotH - 2) {
+        const pyHigh = yHigh - 13 >= 12 ? yHigh - 13 : Math.min(plotH - 12, yHigh + 13);
+        d._pillRects.push(drawPill(ctx, pillX, pyHigh, highTxt, pillBg, highCol, highCol));
+      }
+      if (yLow >= 2 && yLow <= plotH - 2) {
+        const pyLow = yLow + 13 <= plotH - 12 ? yLow + 13 : Math.max(12, yLow - 13);
+        d._pillRects.push(drawPill(ctx, pillX, pyLow, lowTxt, pillBg, lowCol, lowCol));
+      }
+
+      ctx.restore();
+      return;
+    }
+
     if (d.type === 'trendline') {
       const x1 = idxToX(d.idx1, plotW);
       const y1 = priceToY(d.p1, plotH);
@@ -4358,6 +4651,32 @@
         const y = priceToY(d.price, plotH);
         if (Math.abs(mx - x) <= 44 && Math.abs(my - y) <= 13) {
           return { drawing: d, part: 'move' };
+        }
+        continue;
+      }
+      if (d.type === 'rangehl') {
+        const halfBar = Math.max(3, state.barSpacing * 0.45);
+        const xLeft = idxToX(Math.min(d.idx1, d.idx2), plotW) - halfBar;
+        const xRight = Math.max(xLeft + 8, idxToX(Math.max(d.idx1, d.idx2), plotW) + halfBar);
+        const yHigh = priceToY(Math.max(d.p1, d.p2), plotH);
+        const yLow = priceToY(Math.min(d.p1, d.p2), plotH);
+        const yMid = (yHigh + yLow) / 2;
+        if (Math.hypot(mx - xLeft, my - yMid) <= 9) return { drawing: d, part: 'left' };
+        if (Math.hypot(mx - xRight, my - yMid) <= 9) return { drawing: d, part: 'right' };
+        if (my >= yHigh - 6 && my <= yLow + 6) {
+          if (Math.abs(mx - xLeft) <= 7) return { drawing: d, part: 'left' };
+          if (Math.abs(mx - xRight) <= 7) return { drawing: d, part: 'right' };
+        }
+        const hitXStart = Math.max(0, xLeft) - 6;
+        if (mx >= hitXStart && mx <= plotW && (Math.abs(my - yHigh) <= 8 || Math.abs(my - yLow) <= 8)) {
+          return { drawing: d, part: 'move' };
+        }
+        if (Array.isArray(d._pillRects)) {
+          for (const pr of d._pillRects) {
+            if (pr && mx >= pr.x - 2 && mx <= pr.x + pr.w + 2 && my >= pr.y - 2 && my <= pr.y + pr.h + 2) {
+              return { drawing: d, part: 'move' };
+            }
+          }
         }
         continue;
       }
@@ -5076,6 +5395,42 @@
       return;
     }
 
+    // Range High/Low auto-scanner mode (supports both drag-release & click-click!)
+    if (state.drawMode === 'rangehl' && y <= plotH) {
+      const idx = xToIdx(x, plotW);
+      if (!state.pendingDraw) {
+        const nextRange = {
+          id: Date.now() + Math.random(),
+          type: 'rangehl',
+          anchorIdx: idx,
+          idx1: idx,
+          idx2: idx,
+          p1: 0,
+          p2: 0,
+          highIdx: idx,
+          lowIdx: idx,
+        };
+        if (applyRangeHighLowToDrawing(nextRange, idx, idx)) {
+          state.pendingDraw = nextRange;
+          state.drag = { type: 'rangehl_create', startX: x, startY: y };
+        }
+      } else {
+        applyRangeHighLowToDrawing(state.pendingDraw, state.pendingDraw.anchorIdx, idx);
+        const finalized = { ...state.pendingDraw };
+        delete finalized.anchorIdx;
+        state.drawings.push(finalized);
+        state.pendingDraw = null;
+        state.drag = null;
+        setDrawMode('pointer');
+        syncRangeHlBtnUI();
+        saveCurrentSymbolProfile(false);
+        const amp = finalized.p2 > 0 ? (((finalized.p1 - finalized.p2) / finalized.p2) * 100).toFixed(2) : '0.00';
+        showToast(`已标出区间高低：高 ${fmtPrice(finalized.p1)} / 低 ${fmtPrice(finalized.p2)}（振幅 ${amp}%）· 拖动左右边可重算，右键可删`);
+      }
+      render();
+      return;
+    }
+
     // 2-Point TradingView Drawing Modes (Trendline / Fib / Rect)
     if (['trendline', 'fib', 'rect'].includes(state.drawMode) && y <= plotH) {
       const idx = xToIdx(x, plotW);
@@ -5300,8 +5655,9 @@
     if (hitDraw) {
       e.preventDefault();
       state.drawings = state.drawings.filter((item) => item.id !== hitDraw.drawing.id);
+      syncRangeHlBtnUI();
       saveCurrentSymbolProfile(false);
-      showToast('已删除该画线');
+      showToast(hitDraw.drawing.type === 'rangehl' ? '已删除该区间高低点' : '已删除该画线');
       render();
       return;
     }
@@ -5354,8 +5710,12 @@
 
       // Live preview for 2-point TradingView drawings & measure ruler
       if (state.pendingDraw && y <= plotH) {
-        state.pendingDraw.idx2 = xToIdx(x, plotW);
-        state.pendingDraw.p2 = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
+        if (state.pendingDraw.type === 'rangehl') {
+          applyRangeHighLowToDrawing(state.pendingDraw, state.pendingDraw.anchorIdx, xToIdx(x, plotW));
+        } else {
+          state.pendingDraw.idx2 = xToIdx(x, plotW);
+          state.pendingDraw.p2 = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
+        }
       }
       if (state.measureBox && !state.measureBox.locked && y <= plotH) {
         state.measureBox.idx2 = xToIdx(x, plotW);
@@ -5374,7 +5734,14 @@
       } else if (y <= plotH) {
         const hitDraw = hitTestDrawing(x, y, plotW, plotH);
         const hit = hitTestTool(x, y);
-        if (hitDraw) canvas.style.cursor = hitDraw.part === 'move' ? 'grab' : 'pointer';
+        if (hitDraw) {
+          canvas.style.cursor =
+            hitDraw.part === 'left' || hitDraw.part === 'right'
+              ? 'ew-resize'
+              : hitDraw.part === 'move'
+                ? 'grab'
+                : 'pointer';
+        }
         else if (['tp', 'sl', 'entry', 's2_be', 's2_entry', 's2_sl'].includes(hit)) canvas.style.cursor = 'ns-resize';
         else if (hit === 'right') canvas.style.cursor = 'ew-resize';
         else if (hit === 'move') canvas.style.cursor = 'grab';
@@ -5399,6 +5766,12 @@
     state.mouseX = x;
     state.mouseY = y;
     const d = state.drag;
+
+    if (d.type === 'rangehl_create' && state.pendingDraw) {
+      applyRangeHighLowToDrawing(state.pendingDraw, state.pendingDraw.anchorIdx, xToIdx(x, plotW));
+      scheduleRender();
+      return;
+    }
 
     if (d.type === 'measure' && state.measureBox) {
       state.measureBox.idx2 = xToIdx(x, plotW);
@@ -5445,7 +5818,16 @@
 
     if (d.type === 'drawing') {
       const dr = d.drawing;
-      if (dr.type === 'text') {
+      if (dr.type === 'rangehl') {
+        if (d.part === 'left') {
+          applyRangeHighLowToDrawing(dr, xToIdx(x, plotW), d.orig.idx2);
+        } else if (d.part === 'right') {
+          applyRangeHighLowToDrawing(dr, d.orig.idx1, xToIdx(x, plotW));
+        } else if (d.part === 'move') {
+          const dxBars = Math.round((x - d.startX) / Math.max(1, state.barSpacing));
+          applyRangeHighLowToDrawing(dr, d.orig.idx1 + dxBars, d.orig.idx2 + dxBars);
+        }
+      } else if (dr.type === 'text') {
         dr.idx = xToIdx(x, plotW);
         dr.price = Math.max(MIN_LOG_PRICE, snapPriceWithMagnet(yToPrice(y, plotH), x, plotW, plotH));
       } else if (d.part === 'p1') {
@@ -5562,6 +5944,28 @@
   });
 
   window.addEventListener('mouseup', (e) => {
+    if (state.drag && state.drag.type === 'rangehl_create' && state.pendingDraw) {
+      const { x } = getMousePos(e);
+      const { plotW } = getChartDims();
+      const dx = Math.abs(x - state.drag.startX);
+      if (dx >= 8) {
+        applyRangeHighLowToDrawing(state.pendingDraw, state.pendingDraw.anchorIdx, xToIdx(x, plotW));
+        const finalized = { ...state.pendingDraw };
+        delete finalized.anchorIdx;
+        state.drawings.push(finalized);
+        state.pendingDraw = null;
+        state.drag = null;
+        setDrawMode('pointer');
+        syncRangeHlBtnUI();
+        saveCurrentSymbolProfile(false);
+        const amp = finalized.p2 > 0 ? (((finalized.p1 - finalized.p2) / finalized.p2) * 100).toFixed(2) : '0.00';
+        showToast(`已标出区间高低：高 ${fmtPrice(finalized.p1)} / 低 ${fmtPrice(finalized.p2)}（振幅 ${amp}%）· 拖动左右边可重算，右键可删`);
+      } else {
+        state.drag = null;
+      }
+      render();
+      return;
+    }
     if (state.drag && state.drag.type === 'measure' && state.measureBox) {
       const { x, y } = getMousePos(e);
       const dist = Math.hypot(x - state.drag.startX, y - state.drag.startY);
@@ -7492,9 +7896,15 @@
     el.pyrCombinedTp.title = el.pyrCombinedTp.textContent;
   }
 
+  function syncRangeHlBtnUI() {
+    if (!el.rangeHlBtn) return;
+    el.rangeHlBtn.classList.toggle('active', state.drawMode === 'rangehl');
+    el.rangeHlBtn.classList.toggle('has-items', state.drawings.some((d) => d.type === 'rangehl'));
+  }
+
   function setDrawMode(mode) {
     state.drawMode = mode;
-    if (mode !== 'trendline' && mode !== 'fib' && mode !== 'rect') state.pendingDraw = null;
+    if (mode !== 'trendline' && mode !== 'fib' && mode !== 'rect' && mode !== 'rangehl') state.pendingDraw = null;
     if (mode !== 'measure' && state.measureBox && !state.measureBox.locked) state.measureBox = null;
     el.railPointerBtn.classList.toggle('active', mode === 'pointer');
     if (el.railTrendBtn) el.railTrendBtn.classList.toggle('active', mode === 'trendline');
@@ -7504,6 +7914,7 @@
     if (el.railMeasureBtn) el.railMeasureBtn.classList.toggle('active', mode === 'measure');
     if (el.railTextBtn) el.railTextBtn.classList.toggle('active', mode === 'text');
     el.railAlertBtn.classList.toggle('active', mode === 'alert');
+    syncRangeHlBtnUI();
   }
 
   function undoLastDrawing() {
@@ -7515,6 +7926,7 @@
     }
     if (state.drawings.length) {
       state.drawings.pop();
+      syncRangeHlBtnUI();
       saveCurrentSymbolProfile(false);
       showToast('已撤销上一笔画线');
       render();
@@ -9398,6 +9810,17 @@
     render();
   });
 
+  if (el.rangeHlBtn) {
+    el.rangeHlBtn.addEventListener('click', () => {
+      if (!state.candles.length) return;
+      const next = state.drawMode === 'rangehl' ? 'pointer' : 'rangehl';
+      setDrawMode(next);
+      if (next === 'rangehl') {
+        showToast('框选区间高低点：拖动或点选一段 K 线，自动标出最高/最低点并向右延伸（Esc 取消）');
+      }
+    });
+  }
+
   el.bollToggle.addEventListener('change', () => {
     state.showBoll = el.bollToggle.checked;
     if (state.showBoll) {
@@ -9752,6 +10175,7 @@
     state.drawings = [];
     state.pendingDraw = null;
     state.measureBox = null;
+    syncRangeHlBtnUI();
     saveCurrentSymbolProfile(false);
     showToast('已清空全部画线');
     render();
