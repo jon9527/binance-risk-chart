@@ -20,6 +20,7 @@ import json
 import math
 import mimetypes
 import os
+import re
 import socket
 import ssl
 import threading
@@ -98,6 +99,9 @@ INTERVAL_MS = {
 GOLD_SYMBOLS = {'XAUUSDT', 'XAUTUSDT', 'PAXGUSDT'}
 SILVER_SYMBOLS = {'XAGUSDT'}
 
+STOCK_MARKETS = ('us', 'hk', 'cn')
+ALL_MARKETS = ('futures', 'spot', 'us', 'hk', 'cn')
+
 US_CURATED = [
     # Tech & AI Giants
     ('NVDA', '英伟达', 'AI芯片'),
@@ -155,6 +159,186 @@ US_CURATED = [
     ('BA', '波音', '蓝筹'),
 ]
 US_NAME_MAP = {sym: (cn, cat) for sym, cn, cat in US_CURATED}
+
+HK_CURATED = [
+    # Core HK Indices
+    ('HSI', '恒生指数', '指数'),
+    ('HSTECH', '恒生科技指数', '指数'),
+    ('HSCEI', '恒生国企指数', '指数'),
+    # Internet & Tech Giants
+    ('00700', '腾讯控股', '科技'),
+    ('09988', '阿里巴巴-W', '科技'),
+    ('03690', '美团-W', '科技'),
+    ('01810', '小米集团-W', '科技'),
+    ('09618', '京东集团-SW', '科技'),
+    ('09888', '百度集团-SW', '科技'),
+    ('09999', '网易-S', '科技'),
+    ('01024', '快手-W', '科技'),
+    ('09626', '哔哩哔哩-W', '科技'),
+    ('00981', '中芯国际', '半导体'),
+    ('01347', '华虹半导体', '半导体'),
+    ('00992', '联想集团', '科技'),
+    # EV & New Consumer
+    ('01211', '比亚迪股份', '新能源'),
+    ('02015', '理想汽车-W', '新能源'),
+    ('09868', '小鹏汽车-W', '新能源'),
+    ('09866', '蔚来-SW', '新能源'),
+    ('00175', '吉利汽车', '新能源'),
+    ('09992', '泡泡玛特', '消费'),
+    ('02020', '安踏体育', '消费'),
+    ('06690', '海尔智家', '消费'),
+    # Finance, Telecom & High-Dividend Blue Chips
+    ('00388', '香港交易所', '金融'),
+    ('00005', '汇丰控股', '金融'),
+    ('01299', '友邦保险', '金融'),
+    ('02318', '中国平安', '金融'),
+    ('03968', '招商银行', '金融'),
+    ('00939', '建设银行', '金融'),
+    ('01398', '工商银行', '金融'),
+    ('00941', '中国移动', '高息蓝筹'),
+    ('00883', '中国海洋石油', '能源'),
+    ('02899', '紫金矿业', '资源'),
+    # Flagship HK ETFs
+    ('02800', '盈富基金', '大盘ETF'),
+    ('03033', '南方恒生科技', '科技ETF'),
+    ('03067', '安硕恒生科技', '科技ETF'),
+]
+HK_NAME_MAP = {sym: (cn, cat) for sym, cn, cat in HK_CURATED}
+
+CN_CURATED = [
+    # Core A-Share Indices
+    ('SH000001', '上证指数', '指数'),
+    ('SZ399001', '深证成指', '指数'),
+    ('SZ399006', '创业板指', '指数'),
+    ('SH000300', '沪深300', '指数'),
+    ('SH000688', '科创50', '指数'),
+    ('SH000016', '上证50', '指数'),
+    ('SH000905', '中证500', '指数'),
+    ('SH000852', '中证1000', '指数'),
+    # Flagship A-Share ETFs
+    ('SH510300', '沪深300ETF', '大盘ETF'),
+    ('SH510050', '上证50ETF', '大盘ETF'),
+    ('SH510500', '中证500ETF', '大盘ETF'),
+    ('SZ159915', '创业板ETF', '大盘ETF'),
+    ('SH588000', '科创50ETF', '科技ETF'),
+    ('SH512480', '半导体ETF', '行业ETF'),
+    ('SH512880', '证券ETF', '行业ETF'),
+    ('SH512010', '医药ETF', '行业ETF'),
+    ('SH518880', '黄金ETF', '大宗ETF'),
+    # Tech, AI & Semiconductor
+    ('SH688981', '中芯国际', '半导体'),
+    ('SH688256', '寒武纪', 'AI芯片'),
+    ('SH688041', '海光信息', 'AI芯片'),
+    ('SH601138', '工业富联', 'AI硬件'),
+    ('SZ300308', '中际旭创', 'AI硬件'),
+    ('SZ002475', '立讯精密', '消费电子'),
+    ('SZ002371', '北方华创', '半导体'),
+    ('SZ000977', '浪潮信息', 'AI硬件'),
+    ('SH603501', '韦尔股份', '半导体'),
+    # EV, New Energy & Consumer
+    ('SZ300750', '宁德时代', '新能源'),
+    ('SZ002594', '比亚迪', '新能源'),
+    ('SH600519', '贵州茅台', '消费'),
+    ('SZ000858', '五粮液', '消费'),
+    ('SZ000333', '美的集团', '消费'),
+    ('SH600276', '恒瑞医药', '医药'),
+    # Finance, Resources & High-Dividend
+    ('SZ300059', '东方财富', '金融'),
+    ('SH600030', '中信证券', '金融'),
+    ('SH601318', '中国平安', '金融'),
+    ('SH600036', '招商银行', '金融'),
+    ('SH601398', '工商银行', '金融'),
+    ('SH601899', '紫金矿业', '资源'),
+    ('SH600900', '长江电力', '高息蓝筹'),
+    ('SH601088', '中国神华', '高息蓝筹'),
+    ('SH601857', '中国石油', '能源'),
+    ('SH600941', '中国移动', '高息蓝筹'),
+]
+CN_NAME_MAP = {sym: (cn, cat) for sym, cn, cat in CN_CURATED}
+
+HK_INDEX_YAHOO = {
+    'HSI': '^HSI',
+    'HSTECH': 'HSTECH.HK',
+    'HSCEI': '^HSCE',
+}
+
+
+def normalize_stock_symbol(market, symbol):
+    sym = str(symbol or '').strip().upper()
+    if not sym:
+        return ''
+    if market == 'hk':
+        if sym.startswith('HK') and len(sym) > 2:
+            sym = sym[2:]
+        if sym in ('^HSI', 'HSI'):
+            return 'HSI'
+        if sym in ('HSTECH', 'HSTECH.HK', '^HSTECH'):
+            return 'HSTECH'
+        if sym in ('HSCEI', '^HSCE', 'HSCE'):
+            return 'HSCEI'
+        if sym.endswith('.HK'):
+            sym = sym[:-3]
+        if sym.isdigit():
+            return sym.zfill(5) if len(sym) < 5 else sym
+        return sym
+    if market == 'cn':
+        if sym.endswith('.SS') and sym[:-3].isdigit():
+            return 'SH' + sym[:-3].zfill(6)
+        if sym.endswith('.SZ') and sym[:-3].isdigit():
+            return 'SZ' + sym[:-3].zfill(6)
+        if sym.endswith('.BJ') and sym[:-3].isdigit():
+            return 'BJ' + sym[:-3].zfill(6)
+        if len(sym) == 8 and sym[:2] in ('SH', 'SZ', 'BJ') and sym[2:].isdigit():
+            return sym
+        if sym.isdigit() and len(sym) == 6:
+            if sym[0] in ('6', '5', '9'):
+                return 'SH' + sym
+            if sym[0] in ('4', '8'):
+                return 'BJ' + sym
+            return 'SZ' + sym
+        return sym
+    return sym
+
+
+def stock_to_yahoo_ticker(market, symbol):
+    sym = normalize_stock_symbol(market, symbol)
+    if market == 'hk':
+        if sym in HK_INDEX_YAHOO:
+            return HK_INDEX_YAHOO[sym]
+        if sym.isdigit():
+            # Yahoo HK uses 4 digits for codes < 10000 (e.g. 00700 -> 0700.HK, 09988 -> 9988.HK)
+            y_code = sym[1:] if (len(sym) == 5 and sym.startswith('0')) else sym
+            return f'{y_code}.HK'
+        return f'{sym}.HK' if '.' not in sym else sym
+    if market == 'cn':
+        if sym.startswith('SH') and sym[2:].isdigit():
+            return f'{sym[2:]}.SS'
+        if sym.startswith('SZ') and sym[2:].isdigit():
+            return f'{sym[2:]}.SZ'
+        if sym.startswith('BJ') and sym[2:].isdigit():
+            return f'{sym[2:]}.BJ'
+        return sym
+    return sym
+
+
+def stock_to_tencent_code(market, symbol):
+    sym = normalize_stock_symbol(market, symbol)
+    if market == 'hk':
+        return f'hk{sym}'
+    if market == 'cn':
+        return sym.lower()
+    return sym
+
+
+def stock_display_name(market, symbol):
+    sym = normalize_stock_symbol(market, symbol)
+    if market == 'hk':
+        return (HK_NAME_MAP.get(sym) or ('', ''))[0]
+    if market == 'cn':
+        return (CN_NAME_MAP.get(sym) or ('', ''))[0]
+    if market == 'us':
+        return (US_NAME_MAP.get(sym) or ('', ''))[0]
+    return ''
 
 _mem_cache = {}
 _static_file_cache = {}
@@ -283,7 +467,7 @@ def _mem_cache_put(key, val, max_entries=520):
             evictable = [
                 (v[0], k)
                 for k, v in _mem_cache.items()
-                if isinstance(v, tuple) and len(v) >= 1 and not str(k).startswith(('crypto_catalog_', 'us_catalog_'))
+                if isinstance(v, tuple) and len(v) >= 1 and not str(k).startswith(('crypto_catalog_', 'us_catalog_', 'hk_catalog_', 'cn_catalog_'))
             ]
             evictable.sort()
             for _, old_k in evictable[:120]:
@@ -546,9 +730,10 @@ def resample_intraday(bars, step_ms):
     return [buckets[k] for k in order]
 
 
-def parse_yahoo_chart_result(result, normalize_day=False):
+def parse_yahoo_chart_result(result, normalize_day=False, adjust_qfq=False, drop_flat_close=False):
     timestamps = result.get('timestamp') or []
     quote = (result.get('indicators', {}).get('quote') or [{}])[0]
+    adj_list = (result.get('indicators', {}).get('adjclose') or [{}])[0].get('adjclose') or []
     opens = quote.get('open') or []
     highs = quote.get('high') or []
     lows = quote.get('low') or []
@@ -567,14 +752,30 @@ def parse_yahoo_chart_result(result, normalize_day=False):
         o_f, h_f, l_f, c_f = float(o), float(h), float(l), float(c)
         if o_f <= 0 or h_f <= 0 or l_f <= 0 or c_f <= 0:
             continue
+        v_f = float(v or 0)
+        if drop_flat_close and bars and bars[-1][5] > 0 and v_f == 0 and o_f == h_f == l_f == c_f:
+            continue
+        if adjust_qfq and i < len(adj_list) and adj_list[i] is not None:
+            try:
+                adj_c = float(adj_list[i])
+                ratio = adj_c / c_f if c_f > 0 else 1.0
+                if 0.0005 <= ratio <= 50.0 and abs(ratio - 1.0) > 1e-6:
+                    o_f *= ratio
+                    h_f *= ratio
+                    l_f *= ratio
+                    c_f = adj_c
+            except Exception:
+                pass
         if h_f < o_f or h_f < c_f or h_f < l_f:
             h_f = max(h_f, o_f, c_f, l_f)
         if l_f > o_f or l_f > c_f:
             l_f = min(l_f, o_f, c_f)
+        nd = 6 if c_f < 1 else 4
+        o_f, h_f, l_f, c_f = round(o_f, nd), round(h_f, nd), round(l_f, nd), round(c_f, nd)
         t_ms = int(ts) * 1000
         if normalize_day:
             t_ms = (t_ms // 86_400_000) * 86_400_000
-        bars.append([t_ms, o_f, h_f, l_f, c_f, float(v or 0)])
+        bars.append([t_ms, o_f, h_f, l_f, c_f, v_f])
     return bars
 
 
@@ -621,9 +822,9 @@ def _merge_bars_by_ts(older, newer):
     return [by_t[t] for t in sorted(by_t.keys())]
 
 
-def _get_us_base_with_tail(cache_key, full_url, tail_url, normalize_day, base_ttl_sec, fresh_ttl_sec):
+def _get_us_base_with_tail(cache_key, full_url, tail_url, normalize_day, base_ttl_sec, fresh_ttl_sec, adjust_qfq=False, drop_flat_close=False):
     """
-    Keep full US Yahoo history on disk + RAM for 6-12h, and only fetch a tiny 5d tail
+    Keep full Yahoo history on disk + RAM for 6-12h, and only fetch a tiny 5d tail
     to merge the freshest bars (eliminates repeated 730d / IPO full downloads every 45s).
     """
     now = time.time()
@@ -646,7 +847,7 @@ def _get_us_base_with_tail(cache_key, full_url, tail_url, normalize_day, base_tt
         try:
             tdata = fetch_json(tail_url, timeout=8)
             tres = tdata['chart']['result'][0]
-            t_bars = parse_yahoo_chart_result(tres, normalize_day=normalize_day)
+            t_bars = parse_yahoo_chart_result(tres, normalize_day=normalize_day, adjust_qfq=adjust_qfq, drop_flat_close=drop_flat_close)
             t_meta = extract_us_meta(tres, t_bars if normalize_day else None)
             merged = _merge_bars_by_ts(cached['bars'], t_bars) if t_bars else cached['bars']
             meta = t_meta if (t_meta and t_meta.get('lastPrice')) else (cached.get('meta') or {})
@@ -667,7 +868,7 @@ def _get_us_base_with_tail(cache_key, full_url, tail_url, normalize_day, base_tt
 
     data = fetch_json(full_url, timeout=14)
     res = data['chart']['result'][0]
-    bars = parse_yahoo_chart_result(res, normalize_day=normalize_day)
+    bars = parse_yahoo_chart_result(res, normalize_day=normalize_day, adjust_qfq=adjust_qfq, drop_flat_close=drop_flat_close)
     meta = extract_us_meta(res, bars if normalize_day else None)
     if bars:
         entry = {'bars': bars, 'meta': meta, 'refreshedAt': now, 'savedAt': now}
@@ -924,6 +1125,1056 @@ def fetch_us_quote(symbol, prepost=False):
     with _cache_lock:
         _mem_cache[cache_key] = (time.time(), meta)
     return meta
+
+
+# ==========================================================================
+# HK & China A-Share Hybrid Data Engine (Yahoo Proportional QFQ + Tencent Live)
+# ==========================================================================
+_TZ_CN = datetime.timezone(datetime.timedelta(hours=8))
+
+
+def _parse_tencent_quote_time(raw_str):
+    """Parse Tencent qt.gtimg.cn field[30] ('20261231161459' or '2026/12/31 11:59:59') -> (YYYY-MM-DD, utc_ms)."""
+    s = str(raw_str or '').strip()
+    if not s:
+        return '', 0
+    m = re.match(r'^(\d{4})[/-]?(\d{2})[/-]?(\d{2})\s*(\d{2}):?(\d{2}):?(\d{2})', s)
+    if not m:
+        return '', 0
+    y, mo, d, hh, mm, ss = (int(x) for x in m.groups())
+    try:
+        dt = datetime.datetime(y, mo, d, hh, mm, ss, tzinfo=_TZ_CN)
+        return f'{y:04d}-{mo:02d}-{d:02d}', int(dt.timestamp() * 1000)
+    except Exception:
+        return '', 0
+
+
+def _parse_tencent_quote_line(market, sym, parts):
+    if not parts or len(parts) < 38:
+        return None
+    try:
+        last_p = float(parts[3] or 0)
+    except Exception:
+        last_p = 0.0
+    try:
+        prev_c = float(parts[4] or 0)
+    except Exception:
+        prev_c = 0.0
+    try:
+        open_p = float(parts[5] or 0)
+    except Exception:
+        open_p = 0.0
+    if last_p <= 0:
+        if prev_c > 0:
+            last_p = prev_c
+        else:
+            return None
+    if prev_c <= 0:
+        prev_c = last_p
+    try:
+        chg_pct = float(parts[32]) if parts[32] not in ('', None) else ((last_p - prev_c) / prev_c * 100.0 if prev_c > 0 else 0.0)
+    except Exception:
+        chg_pct = ((last_p - prev_c) / prev_c * 100.0) if prev_c > 0 else 0.0
+    try:
+        hi = float(parts[33] or 0)
+    except Exception:
+        hi = 0.0
+    try:
+        lo = float(parts[34] or 0)
+    except Exception:
+        lo = 0.0
+    if hi <= 0:
+        hi = max(last_p, open_p) if open_p > 0 else last_p
+    if lo <= 0:
+        lo = min(last_p, open_p) if open_p > 0 else last_p
+    try:
+        vol_raw = float(parts[6] or 0)
+    except Exception:
+        vol_raw = 0.0
+    try:
+        amt_raw = float(parts[37] or 0)
+    except Exception:
+        amt_raw = 0.0
+
+    # Turnover normalization: CN stocks/indices & HK indices report in 万元/万港元; HK stocks report in 港元
+    if market == 'cn' or sym in HK_INDEX_YAHOO:
+        quote_vol = amt_raw * 10_000.0
+    else:
+        quote_vol = amt_raw
+
+    cn_name = (parts[1] or '').strip() or stock_display_name(market, sym)
+    trade_date, trade_ts_ms = _parse_tencent_quote_time(parts[30] if len(parts) > 30 else '')
+    return {
+        'symbol': sym,
+        'market': market,
+        'lastPrice': last_p,
+        'prevClose': prev_c,
+        'openPrice': open_p,
+        'priceChangePct': round(chg_pct, 2),
+        'highPrice': hi,
+        'lowPrice': lo,
+        'quoteVolume': quote_vol,
+        'shareVolume': vol_raw,
+        'cnName': cn_name,
+        'shortName': cn_name,
+        'currency': 'HKD' if market == 'hk' else 'CNY',
+        'exchangeName': 'HKEX' if market == 'hk' else ('SSE' if sym.startswith('SH') else ('BSE' if sym.startswith('BJ') else 'SZSE')),
+        'tradeDate': trade_date,
+        'tradeTsMs': trade_ts_ms,
+        'marketState': 'LIVE',
+    }
+
+
+def fetch_tencent_quotes_batch(market, symbols):
+    """Batch-fetch real-time quotes from Tencent Finance (qt.gtimg.cn) in ~150-200ms."""
+    norm_syms = []
+    seen = set()
+    for s in (symbols or []):
+        ns = normalize_stock_symbol(market, s)
+        if ns and ns not in seen:
+            seen.add(ns)
+            norm_syms.append(ns)
+    if not norm_syms:
+        return {}
+
+    now = time.time()
+    out = {}
+    missing = []
+    with _cache_lock:
+        for s in norm_syms:
+            hit = _mem_cache.get(f'tc_quote_{market}_{s}')
+            if hit and (now - hit[0]) < 3.0 and isinstance(hit[1], dict):
+                out[s] = hit[1]
+            else:
+                missing.append(s)
+
+    if not missing:
+        return out
+
+    tc_to_sym = {stock_to_tencent_code(market, s): s for s in missing}
+    tc_codes = list(tc_to_sym.keys())
+    chunk_size = 45
+    for i in range(0, len(tc_codes), chunk_size):
+        chunk = tc_codes[i:i + chunk_size]
+        url = f'https://qt.gtimg.cn/q={",".join(chunk)}'
+        try:
+            _, raw = _upstream_pool.get(url, timeout=6)
+            txt = raw.decode('gbk', errors='replace')
+            for line in txt.splitlines():
+                if '=' not in line or '~' not in line:
+                    continue
+                lhs, rhs = line.split('=', 1)
+                tc_code = lhs.strip()
+                if tc_code.startswith('v_'):
+                    tc_code = tc_code[2:]
+                sym = tc_to_sym.get(tc_code)
+                if not sym:
+                    continue
+                body = rhs.strip().rstrip(';').strip('"')
+                parts = body.split('~')
+                parsed = _parse_tencent_quote_line(market, sym, parts)
+                if parsed:
+                    out[sym] = parsed
+                    _mem_cache_put(f'tc_quote_{market}_{sym}', (time.time(), parsed))
+        except Exception:
+            pass
+    return out
+
+
+def fetch_stock_quote(market, symbol, prepost=False):
+    sym = normalize_stock_symbol(market, symbol)
+    if market == 'us':
+        return fetch_us_quote(sym, prepost=prepost)
+    qmap = fetch_tencent_quotes_batch(market, [sym])
+    if sym in qmap:
+        return qmap[sym]
+    # Fallback to Yahoo if Tencent quote misses a rare symbol
+    y_sym = stock_to_yahoo_ticker(market, sym)
+    m = fetch_us_quote(y_sym, prepost=False)
+    if m:
+        m['symbol'] = sym
+        m['market'] = market
+        m['cnName'] = stock_display_name(market, sym) or m.get('shortName') or ''
+    return m
+
+
+def _parse_tencent_daily_payload(raw_bars):
+    """Parse Tencent fqkline daily rows ([date, open, close, high, low, vol]) -> [[utc_day_ms, O, H, L, C, V]]."""
+    out = []
+    for row in (raw_bars or []):
+        if not isinstance(row, list) or len(row) < 6:
+            continue
+        ds = str(row[0] or '').strip()
+        m = re.match(r'^(\d{4})-(\d{2})-(\d{2})$', ds)
+        if not m:
+            continue
+        try:
+            o = float(row[1])
+            c = float(row[2])
+            h = float(row[3])
+            l = float(row[4])
+            v = float(row[5] or 0)
+        except Exception:
+            continue
+        if o <= 0 or c <= 0 or h <= 0 or l <= 0:
+            return None  # Signal negative/invalid additive-qfq values so caller falls back cleanly
+        h = max(h, o, c, l)
+        l = min(l, o, c)
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        ts_ms = int(datetime.datetime(y, mo, d, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+        out.append([ts_ms, o, h, l, c, v])
+    out.sort(key=lambda b: b[0])
+    return out
+
+
+def _fetch_tencent_daily_chunk(tc_code, start_date='', end_date='', count=2000):
+    date_part = f'{start_date},{end_date}' if (start_date or end_date) else ','
+    url = f'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={urllib.parse.quote(tc_code)},day,{date_part},{int(count)},qfq'
+    data = fetch_json(url, timeout=10)
+    node = ((data or {}).get('data') or {}).get(tc_code) or {}
+    qfq_raw = node.get('qfqday')
+    if isinstance(qfq_raw, list) and qfq_raw:
+        parsed = _parse_tencent_daily_payload(qfq_raw)
+        if parsed:
+            return parsed
+    raw_day = node.get('day')
+    if isinstance(raw_day, list) and raw_day:
+        parsed = _parse_tencent_daily_payload(raw_day)
+        if parsed:
+            return parsed
+    url_raw = f'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={urllib.parse.quote(tc_code)},day,{date_part},{int(count)}'
+    data2 = fetch_json(url_raw, timeout=10)
+    node2 = ((data2 or {}).get('data') or {}).get(tc_code) or {}
+    parsed2 = _parse_tencent_daily_payload(node2.get('day') or [])
+    return parsed2 or []
+
+
+def fetch_tencent_daily_bars(tc_code, count=2000):
+    """Fetch up to ~4000 daily bars (~16y) from Tencent fqkline via 2-batch backfill (strictly positive)."""
+    latest = _fetch_tencent_daily_chunk(tc_code, '', '', count=count)
+    if not latest or len(latest) < 1500:
+        return latest
+    try:
+        first_dt = datetime.datetime.fromtimestamp(latest[0][0] / 1000.0, datetime.timezone.utc)
+        end_prev = (first_dt - datetime.timedelta(days=1)).strftime('%Y-%m-%d')
+        older = _fetch_tencent_daily_chunk(tc_code, '2005-01-01', end_prev, count=2000)
+        if older and is_compatible_backfill(older, latest, '1d'):
+            return stitch_bars(older, latest)
+    except Exception:
+        pass
+    return latest
+
+
+def _parse_tencent_minute_payload(raw_bars, step_ms):
+    """Parse Tencent mkline rows ([YYYYMMDDHHMM, open, close, high, low, vol]) -> [[open_utc_ms, O, H, L, C, V]]."""
+    out = []
+    for row in (raw_bars or []):
+        if not isinstance(row, list) or len(row) < 6:
+            continue
+        ts_str = str(row[0] or '').strip()
+        if len(ts_str) < 12 or not ts_str[:12].isdigit():
+            continue
+        try:
+            y = int(ts_str[0:4])
+            mo = int(ts_str[4:6])
+            d = int(ts_str[6:8])
+            hh = int(ts_str[8:10])
+            mm = int(ts_str[10:12])
+            close_dt = datetime.datetime(y, mo, d, hh, mm, tzinfo=_TZ_CN)
+            open_ms = int(close_dt.timestamp() * 1000) - int(step_ms)
+            o = float(row[1])
+            c = float(row[2])
+            h = float(row[3])
+            l = float(row[4])
+            v = float(row[5] or 0)
+        except Exception:
+            continue
+        if o <= 0 or c <= 0 or h <= 0 or l <= 0:
+            continue
+        h = max(h, o, c, l)
+        l = min(l, o, c)
+        out.append([open_ms, o, h, l, c, v])
+    out.sort(key=lambda b: b[0])
+    return out
+
+
+def fetch_tencent_minute_bars(tc_code, tf_code, count=800):
+    """Fetch up to 800 clean zero-delay A-share intraday bars from Tencent mkline (max 800; >800 silently resets to 320)."""
+    step_map = {'m1': 60_000, 'm5': 300_000, 'm15': 900_000, 'm30': 1_800_000, 'm60': 3_600_000}
+    step_ms = step_map.get(tf_code, 3_600_000)
+    req_cnt = max(40, min(800, int(count or 800)))
+    url = f'https://ifzq.gtimg.cn/appstock/app/kline/mkline?param={urllib.parse.quote(tc_code)},{tf_code},,{req_cnt}'
+    data = fetch_json(url, timeout=9)
+    node = ((data or {}).get('data') or {}).get(tc_code) or {}
+    return _parse_tencent_minute_payload(node.get(tf_code) or [], step_ms)
+
+
+def _normalize_yahoo_cn_hourly(y_bars):
+    """
+    Normalize Yahoo raw A-share 60m bars (which emit 09:30/10:30/11:30/12:30/13:30/14:30/15:00)
+    into exact standard 4-bars/day A-share 1h open timestamps (09:30, 10:30, 13:00, 14:00 UTC+8).
+    """
+    if not y_bars:
+        return []
+    buckets = {}
+    order = []
+    for b in y_bars:
+        dt = datetime.datetime.fromtimestamp(b[0] / 1000.0, _TZ_CN)
+        hh, mm = dt.hour, dt.minute
+        if hh < 9 or hh > 15 or (hh == 15 and mm > 5):
+            continue
+        if hh == 9:
+            slot_h, slot_m = 9, 30
+        elif hh == 10 or (hh == 11 and mm <= 35):
+            slot_h, slot_m = 10, 30
+        elif hh == 12 or (hh == 13 and mm < 30):
+            slot_h, slot_m = 13, 0
+        else:
+            slot_h, slot_m = 14, 0
+        slot_dt = datetime.datetime(dt.year, dt.month, dt.day, slot_h, slot_m, tzinfo=_TZ_CN)
+        slot_ms = int(slot_dt.timestamp() * 1000)
+        if slot_ms not in buckets:
+            order.append(slot_ms)
+            buckets[slot_ms] = [slot_ms, b[1], b[2], b[3], b[4], b[5]]
+        else:
+            cur = buckets[slot_ms]
+            cur[2] = max(cur[2], b[2])
+            cur[3] = min(cur[3], b[3])
+            cur[4] = b[4]
+            cur[5] += b[5]
+    order.sort()
+    return [buckets[k] for k in order]
+
+
+def _filter_yahoo_cn_minutes(y_bars):
+    """Keep only valid A-share session bar-open timestamps ([09:30, 11:30) and [13:00, 15:00) UTC+8)."""
+    if not y_bars:
+        return []
+    out = []
+    for b in y_bars:
+        dt = datetime.datetime.fromtimestamp(b[0] / 1000.0, _TZ_CN)
+        hm = dt.hour * 60 + dt.minute
+        if (570 <= hm < 690) or (780 <= hm < 900):
+            out.append(b)
+    return out
+
+
+def _align_cn_backfill_volume(older_bars, primary_bars):
+    """Align Yahoo A-share volume (股 = shares) to Tencent A-share volume (手 = 100 shares) across stitch seam."""
+    if not older_bars or not primary_bars:
+        return older_bars
+    cutoff = primary_bars[0][0]
+    old_vols = sorted(b[5] for b in older_bars if b[0] < cutoff and b[5] > 0)[-40:]
+    new_vols = sorted(b[5] for b in primary_bars[:40] if b[5] > 0)
+    if not old_vols or not new_vols:
+        return older_bars
+    med_old = old_vols[len(old_vols) // 2]
+    med_new = new_vols[len(new_vols) // 2]
+    if med_new <= 0:
+        return older_bars
+    ratio = med_old / med_new
+    if 20.0 <= ratio <= 500.0:
+        return [[b[0], b[1], b[2], b[3], b[4], round(b[5] / 100.0, 2)] for b in older_bars]
+    return older_bars
+
+
+def _normalize_yahoo_hk_hourly(y_bars):
+    """
+    Normalize Yahoo HKEX 60m bars:
+    - Real HKEX sessions: Morning 09:30-12:00 (09:30, 10:30, 11:30), Afternoon 13:00-16:00 (13:00, 13:30, 14:30, 15:30).
+    - Folds half-day closing-auction bar (e.g. 12:06 on NYE) into 11:30 instead of showing an orphan lunch candle.
+    - Relabels Yahoo's mislabeled 12:30 afternoon-open bar to 13:00 (actual HKEX afternoon open).
+    """
+    if not y_bars:
+        return []
+    buckets = {}
+    order = []
+    for b in y_bars:
+        dt = datetime.datetime.fromtimestamp(b[0] / 1000.0, _TZ_CN)
+        hh, mm = dt.hour, dt.minute
+        if hh < 9 or hh > 16 or (hh == 16 and mm > 10):
+            continue
+        if hh == 12 and mm < 20:
+            slot_dt = datetime.datetime(dt.year, dt.month, dt.day, 11, 30, tzinfo=_TZ_CN)
+        elif hh == 12 and mm >= 20:
+            slot_dt = datetime.datetime(dt.year, dt.month, dt.day, 13, 0, tzinfo=_TZ_CN)
+        elif hh == 16:
+            slot_dt = datetime.datetime(dt.year, dt.month, dt.day, 15, 30, tzinfo=_TZ_CN)
+        else:
+            slot_dt = dt
+        slot_ms = int(slot_dt.timestamp() * 1000)
+        if slot_ms not in buckets:
+            order.append(slot_ms)
+            buckets[slot_ms] = [slot_ms, b[1], b[2], b[3], b[4], b[5]]
+        else:
+            cur = buckets[slot_ms]
+            cur[2] = max(cur[2], b[2])
+            cur[3] = min(cur[3], b[3])
+            cur[4] = b[4]
+            cur[5] += b[5]
+    order.sort()
+    return [buckets[k] for k in order]
+
+
+def _filter_yahoo_hk_minutes(y_bars):
+    """Keep valid HKEX minute bars ([09:30, 12:00) and [13:00, 16:00)), folding 12:00/12:06 or 16:00/16:05 closing auction ticks."""
+    if not y_bars:
+        return []
+    out = []
+    for b in y_bars:
+        dt = datetime.datetime.fromtimestamp(b[0] / 1000.0, _TZ_CN)
+        hm = dt.hour * 60 + dt.minute
+        if (570 <= hm < 720) or (780 <= hm < 960):
+            out.append(list(b))
+        elif (720 <= hm <= 730 or 960 <= hm <= 970) and out:
+            prev = out[-1]
+            prev_dt = datetime.datetime.fromtimestamp(prev[0] / 1000.0, _TZ_CN)
+            if (prev_dt.year, prev_dt.month, prev_dt.day) == (dt.year, dt.month, dt.day):
+                prev[2] = max(prev[2], b[2])
+                prev[3] = min(prev[3], b[3])
+                prev[4] = b[4]
+                prev[5] += b[5]
+    return out
+
+
+def _resample_hk_session_bars(h_bars, interval):
+    """Resample HKEX 1h bars into clean AM (09:30) / PM (13:00) session bars for 2h/4h."""
+    if not h_bars:
+        return []
+    if interval in ('2h', '4h'):
+        buckets = {}
+        order = []
+        for b in h_bars:
+            dt = datetime.datetime.fromtimestamp(b[0] / 1000.0, _TZ_CN)
+            is_pm = dt.hour >= 12
+            key = (dt.year, dt.month, dt.day, 1 if is_pm else 0)
+            if key not in buckets:
+                order.append(key)
+                buckets[key] = [b[0], b[1], b[2], b[3], b[4], b[5]]
+            else:
+                cur = buckets[key]
+                cur[2] = max(cur[2], b[2])
+                cur[3] = min(cur[3], b[3])
+                cur[4] = b[4]
+                cur[5] += b[5]
+        return [buckets[k] for k in order]
+    return resample_intraday(h_bars, INTERVAL_MS.get(interval, 14_400_000))
+
+
+def _fetch_yahoo_qfq_ratio_map(y_sym, safe_sym):
+    """
+    Build { 'YYYY-MM-DD': adjclose/close } proportional dividend adjustment map for HK/CN intraday charts.
+    Cached 12h in RAM & disk (~40ms cold); returns {} for indices (no dividends).
+    """
+    cache_key = f'qfq_ratio_5y_{safe_sym}'
+    mem_key = f'mem_{cache_key}'
+    now = time.time()
+    with _cache_lock:
+        mc = _mem_cache.get(mem_key)
+        if mc and (now - mc[0]) < 43200 and isinstance(mc[1], dict):
+            return mc[1]
+    disk = load_disk_cache(cache_key, 43200)
+    if isinstance(disk, dict):
+        _mem_cache_put(mem_key, (now, disk))
+        return disk
+    ratios = {}
+    try:
+        q_ysym = urllib.parse.quote(y_sym)
+        data = fetch_json(f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval=1d&range=5y', timeout=8)
+        res = (data.get('chart', {}).get('result') or [None])[0]
+        if res:
+            ts = res.get('timestamp') or []
+            closes = ((res.get('indicators', {}).get('quote') or [{}])[0].get('close')) or []
+            adjs = ((res.get('indicators', {}).get('adjclose') or [{}])[0].get('adjclose')) or []
+            for i in range(min(len(ts), len(closes), len(adjs))):
+                c = closes[i]
+                a = adjs[i]
+                if c is None or a is None or float(c) <= 0 or float(a) <= 0:
+                    continue
+                r = float(a) / float(c)
+                if 0.05 <= r <= 10.0 and abs(r - 1.0) > 1e-4:
+                    d_str = datetime.datetime.fromtimestamp(int(ts[i]), _TZ_CN).strftime('%Y-%m-%d')
+                    ratios[d_str] = round(r, 6)
+    except Exception:
+        return {}
+    save_disk_cache(cache_key, ratios)
+    _mem_cache_put(mem_key, (now, ratios))
+    return ratios
+
+
+def _apply_qfq_factors_to_intraday(bars, ratio_map):
+    """Apply daily proportional dividend factors to HK/CN intraday bars to eliminate fake ex-dividend cliffs."""
+    if not bars or not ratio_map:
+        return bars
+    out = []
+    for b in bars:
+        d_str = datetime.datetime.fromtimestamp(b[0] / 1000.0, _TZ_CN).strftime('%Y-%m-%d')
+        r = ratio_map.get(d_str)
+        if r and abs(r - 1.0) > 1e-4:
+            o = b[1] * r
+            h = b[2] * r
+            l = b[3] * r
+            c = b[4] * r
+            h = max(h, o, c, l)
+            l = min(l, o, c)
+            nd = 6 if c < 1 else 4
+            out.append([b[0], round(o, nd), round(h, nd), round(l, nd), round(c, nd), b[5]])
+        else:
+            out.append(b)
+    return out
+
+
+def _resample_cn_session_bars(h_bars, interval):
+    """Resample clean 4-bars/day A-share 1h bars into 2h/4h (AM/PM sessions) or 6h/12h."""
+    if not h_bars:
+        return []
+    if interval in ('2h', '4h'):
+        buckets = {}
+        order = []
+        for b in h_bars:
+            dt = datetime.datetime.fromtimestamp(b[0] / 1000.0, _TZ_CN)
+            is_pm = dt.hour >= 12
+            key = (dt.year, dt.month, dt.day, 1 if is_pm else 0)
+            if key not in buckets:
+                order.append(key)
+                buckets[key] = [b[0], b[1], b[2], b[3], b[4], b[5]]
+            else:
+                cur = buckets[key]
+                cur[2] = max(cur[2], b[2])
+                cur[3] = min(cur[3], b[3])
+                cur[4] = b[4]
+                cur[5] += b[5]
+        return [buckets[k] for k in order]
+    return resample_intraday(h_bars, INTERVAL_MS.get(interval, 14_400_000))
+
+
+def _overlay_tencent_quote_on_daily(bars, quote):
+    """Overlay live Tencent quote onto daily bars so the active trading day has zero delay."""
+    if not quote or not quote.get('lastPrice') or quote['lastPrice'] <= 0:
+        return bars
+    td = quote.get('tradeDate') or ''
+    m = re.match(r'^(\d{4})-(\d{2})-(\d{2})$', td)
+    if not m:
+        return bars
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    q_day_ms = int(datetime.datetime(y, mo, d, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+    lp = float(quote['lastPrice'])
+    op = float(quote.get('openPrice') or lp)
+    hi = float(quote.get('highPrice') or lp)
+    lo = float(quote.get('lowPrice') or lp)
+    vol = float(quote.get('shareVolume') or 0)
+    out = [list(b) for b in (bars or [])]
+    if out and out[-1][0] == q_day_ms:
+        cur = out[-1]
+        cur[4] = lp
+        cur[2] = max(cur[2], hi, cur[1], lp)
+        if lo > 0:
+            cur[3] = min(cur[3], lo, cur[1], lp)
+        else:
+            cur[3] = min(cur[3], cur[1], lp)
+        if vol > cur[5]:
+            cur[5] = vol
+    elif not out or q_day_ms > out[-1][0]:
+        if op <= 0:
+            op = lp
+        bh = max(op, lp, hi if hi > 0 else lp)
+        bl = min(op, lp, lo if lo > 0 else lp)
+        out.append([q_day_ms, op, bh, bl, lp, vol])
+    return out
+
+
+def _overlay_tencent_quote_on_intraday(bars, quote, interval):
+    if not bars or not quote or not quote.get('lastPrice') or quote['lastPrice'] <= 0:
+        return bars
+    q_ts = int(quote.get('tradeTsMs') or 0)
+    if q_ts <= 0:
+        return bars
+    step_ms = INTERVAL_MS.get(interval, 3_600_000)
+    last_b = bars[-1]
+    if last_b[0] <= q_ts <= last_b[0] + step_ms + 600_000:
+        lp = float(quote['lastPrice'])
+        out = [list(b) for b in bars]
+        out[-1][4] = lp
+        out[-1][2] = max(out[-1][2], lp)
+        out[-1][3] = min(out[-1][3], lp)
+        return out
+    return bars
+
+
+def fetch_hk_cn_history(market, symbol, interval):
+    """
+    Hybrid high-accuracy HK & China A-Share K-line builder:
+    - 1d/3d/1w/1M: Yahoo proportional qfq (10-25y, strictly positive) with auto-fallback to Tencent 2000-bar daily
+      for indices lacking Yahoo daily history (SH000300, SZ399006, SH000688, HSTECH, HSCEI) + Tencent live overlay.
+    - CN intraday: Tencent mkline (800 exact zero-phantom zero-delay A-share bars) with Yahoo fallback.
+    - HK intraday: Yahoo intraday (up to 5,083 60m bars, flat-close filtered) + Tencent live overlay.
+    """
+    sym = normalize_stock_symbol(market, symbol)
+    y_sym = stock_to_yahoo_ticker(market, sym)
+    tc_code = stock_to_tencent_code(market, sym)
+    q_ysym = urllib.parse.quote(y_sym)
+    safe_sym = f'{market}_{sym}'.replace('^', 'IDX_').replace('/', '_').replace('.', '_')
+    now = int(time.time())
+    mkt_cn = '港股' if market == 'hk' else 'A股'
+
+    # Fetch live Tencent quote concurrently so meta & active bar have zero extra RTT
+    quote_box = {}
+
+    def _load_q():
+        try:
+            qmap = fetch_tencent_quotes_batch(market, [sym])
+            if sym in qmap:
+                quote_box['q'] = qmap[sym]
+        except Exception:
+            pass
+
+    q_thread = threading.Thread(target=_load_q, daemon=True)
+    q_thread.start()
+
+    # For HK/CN intraday timeframes, also load proportional dividend qfq ratios concurrently (0ms extra RTT!)
+    qfq_box = {}
+    qfq_thread = None
+    if interval not in ('1d', '3d', '1w', '1M'):
+        def _load_qfq_map():
+            try:
+                qfq_box['m'] = _fetch_yahoo_qfq_ratio_map(y_sym, safe_sym)
+            except Exception:
+                pass
+        qfq_thread = threading.Thread(target=_load_qfq_map, daemon=True)
+        qfq_thread.start()
+
+    bars = []
+    y_meta = {}
+    src = f'{mkt_cn}行情'
+
+    if interval in ('1d', '3d', '1w', '1M'):
+        cache_key = f'stk_1d_qfq_{safe_sym}'
+        daily_bars = []
+        try:
+            daily_bars, y_meta = _get_us_base_with_tail(
+                cache_key,
+                f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval=1d&period1=0&period2={now}',
+                f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval=1d&range=5d',
+                normalize_day=True,
+                base_ttl_sec=43200,
+                fresh_ttl_sec=60,
+                adjust_qfq=True,
+            )
+        except Exception:
+            daily_bars = []
+
+        if len(daily_bars) >= 30:
+            src = f'Yahoo {mkt_cn}等比前复权全历史'
+        else:
+            # Indices Yahoo only keeps 1 daily bar for (SH000300, SZ399006, SH000688, HSTECH, HSCEI)
+            tc_cache_key = f'tc_1d_deep_{safe_sym}'
+            tc_bars = load_disk_cache(tc_cache_key, 43200)
+            if not (isinstance(tc_bars, list) and len(tc_bars) >= 20):
+                try:
+                    tc_bars = fetch_tencent_daily_bars(tc_code, count=2000)
+                    if tc_bars:
+                        save_disk_cache(tc_cache_key, tc_bars)
+                except Exception:
+                    tc_bars = []
+            if tc_bars:
+                daily_bars = tc_bars
+                src = f'腾讯 {mkt_cn}全历史日线'
+
+        q_thread.join(timeout=3.0)
+        q_meta = quote_box.get('q')
+        if daily_bars and q_meta:
+            daily_bars = _overlay_tencent_quote_on_daily(daily_bars, q_meta)
+        bars = resample_bars(daily_bars, interval)
+
+    elif market == 'cn':
+        # A-shares intraday: stitch Yahoo deep history (3y 60m / 60d 5m-15m, normalized to exact A-share sessions)
+        # behind Tencent mkline's real-time 800-bar tail in parallel -> ~2,900 1h / ~1,450 4h / ~2,880 5m bars!
+        tf_map = {
+            '1m': 'm1', '3m': 'm1',
+            '5m': 'm5', '15m': 'm15', '30m': 'm30',
+            '1h': 'm60', '2h': 'm60', '4h': 'm60', '6h': 'm60', '12h': 'm60',
+        }
+        tc_tf = tf_map.get(interval, 'm60')
+        want_yh_backfill = interval in ('5m', '15m', '1h', '2h', '4h', '6h', '12h')
+        yh_box = {}
+
+        def _load_yh_cn_backfill():
+            try:
+                if interval in ('1h', '2h', '4h', '6h', '12h'):
+                    y_raw, ym = _get_us_base_with_tail(
+                        f'cn_yh_1h_730d_{safe_sym}',
+                        f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval=60m&range=730d',
+                        f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval=60m&range=5d',
+                        normalize_day=False,
+                        base_ttl_sec=43200,
+                        fresh_ttl_sec=3600,
+                        drop_flat_close=True,
+                    )
+                    yh_box['bars'] = _normalize_yahoo_cn_hourly(y_raw)
+                    yh_box['meta'] = ym
+                else:
+                    y_raw, ym = _get_us_base_with_tail(
+                        f'cn_yh_{interval}_60d_{safe_sym}',
+                        f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval={interval}&range=60d',
+                        f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval={interval}&range=5d',
+                        normalize_day=False,
+                        base_ttl_sec=21600,
+                        fresh_ttl_sec=1800,
+                        drop_flat_close=True,
+                    )
+                    yh_box['bars'] = _filter_yahoo_cn_minutes(y_raw)
+                    yh_box['meta'] = ym
+            except Exception:
+                pass
+
+        yh_thread = None
+        if want_yh_backfill:
+            yh_thread = threading.Thread(target=_load_yh_cn_backfill, daemon=True)
+            yh_thread.start()
+
+        try:
+            raw_m = fetch_tencent_minute_bars(tc_code, tc_tf, count=800)
+        except Exception:
+            raw_m = []
+
+        if yh_thread is not None:
+            yh_thread.join(timeout=4.0)
+        yh_back = yh_box.get('bars') or []
+        if yh_box.get('meta'):
+            y_meta = yh_box['meta']
+
+        if raw_m:
+            stitched_m = raw_m
+            stitched_tag = ''
+            if yh_back:
+                yh_iv = '1h' if interval in ('1h', '2h', '4h', '6h', '12h') else interval
+                if is_compatible_backfill(yh_back, raw_m, yh_iv):
+                    yh_aligned = _align_cn_backfill_volume(yh_back, raw_m)
+                    stitched_m = stitch_bars(yh_aligned, raw_m)
+                    stitched_tag = 'Yahoo 3年拼接+' if yh_iv == '1h' else 'Yahoo 60日拼接+'
+            if interval == '3m':
+                bars = resample_intraday(stitched_m, 180_000)
+            elif interval in ('2h', '4h', '6h', '12h'):
+                bars = _resample_cn_session_bars(stitched_m, interval)
+            else:
+                bars = stitched_m
+            src = f'{stitched_tag}腾讯 A股实时({tc_tf})'
+        elif yh_back:
+            bars = _resample_cn_session_bars(yh_back, interval) if interval in ('2h', '4h', '6h', '12h') else yh_back
+            src = 'Yahoo A股历史'
+        else:
+            # Fallback to Yahoo if Tencent mkline unavailable for a ticker (e.g. 1m/3m/30m)
+            y_iv = '60m' if interval in ('1h', '2h', '4h', '6h', '12h') else ('1m' if interval in ('1m', '3m') else interval)
+            y_rng = '730d' if y_iv == '60m' else ('7d' if y_iv == '1m' else '60d')
+            data = fetch_json(f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval={y_iv}&range={y_rng}', timeout=12)
+            res = data['chart']['result'][0]
+            y_bars = parse_yahoo_chart_result(res, normalize_day=False, drop_flat_close=True)
+            y_meta = extract_us_meta(res, None)
+            if y_iv == '60m':
+                y_bars = _normalize_yahoo_cn_hourly(y_bars)
+            elif y_iv in ('5m', '15m', '30m'):
+                y_bars = _filter_yahoo_cn_minutes(y_bars)
+            bars = _resample_cn_session_bars(y_bars, interval) if interval in ('2h', '4h', '6h', '12h') else (y_bars if interval in ('1m', '5m', '15m', '30m', '1h') else resample_intraday(y_bars, INTERVAL_MS[interval]))
+            src = 'Yahoo A股分钟线'
+
+        if qfq_thread is not None:
+            qfq_thread.join(timeout=2.5)
+        if bars and qfq_box.get('m'):
+            bars = _apply_qfq_factors_to_intraday(bars, qfq_box['m'])
+
+        q_thread.join(timeout=2.5)
+        q_meta = quote_box.get('q')
+        if bars and q_meta:
+            bars = _overlay_tencent_quote_on_intraday(bars, q_meta, interval)
+
+    else:
+        # HK intraday: Yahoo gives ~5,060 60m bars (3y) / ~1,350 15m bars / ~3,940 5m bars + HKEX session cleanup + qfq!
+        if interval in ('1h', '2h', '4h', '6h', '12h'):
+            cache_key = f'stk_1h_730d_{safe_sym}'
+            h_raw, y_meta = _get_us_base_with_tail(
+                cache_key,
+                f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval=60m&range=730d',
+                f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval=60m&range=5d',
+                normalize_day=False,
+                base_ttl_sec=43200,
+                fresh_ttl_sec=35,
+                drop_flat_close=True,
+            )
+            h_bars = _normalize_yahoo_hk_hourly(h_raw)
+            bars = h_bars if interval == '1h' else _resample_hk_session_bars(h_bars, interval)
+            src = 'Yahoo 港股等比前复权(3年小时线)'
+        elif interval in ('5m', '15m', '30m'):
+            cache_key = f'stk_{interval}_60d_{safe_sym}'
+            m_raw, y_meta = _get_us_base_with_tail(
+                cache_key,
+                f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval={interval}&range=60d',
+                f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval={interval}&range=5d',
+                normalize_day=False,
+                base_ttl_sec=21600,
+                fresh_ttl_sec=20,
+                drop_flat_close=True,
+            )
+            bars = _filter_yahoo_hk_minutes(m_raw)
+            src = 'Yahoo 港股(60日分钟线)'
+        else:
+            data = fetch_json(f'https://query1.finance.yahoo.com/v8/finance/chart/{q_ysym}?interval=1m&range=7d', timeout=12)
+            res = data['chart']['result'][0]
+            m_bars = _filter_yahoo_hk_minutes(parse_yahoo_chart_result(res, normalize_day=False, drop_flat_close=True))
+            y_meta = extract_us_meta(res, None)
+            bars = m_bars if interval == '1m' else resample_intraday(m_bars, 180_000)
+            src = 'Yahoo 港股(7日1分钟线)'
+
+        if qfq_thread is not None:
+            qfq_thread.join(timeout=2.5)
+        if bars and qfq_box.get('m'):
+            bars = _apply_qfq_factors_to_intraday(bars, qfq_box['m'])
+
+        q_thread.join(timeout=2.5)
+        q_meta = quote_box.get('q')
+        if bars and q_meta:
+            bars = _overlay_tencent_quote_on_intraday(bars, q_meta, interval)
+
+    meta = quote_box.get('q') or y_meta or {}
+    if meta and not meta.get('cnName'):
+        meta['cnName'] = stock_display_name(market, sym) or meta.get('shortName') or ''
+    if meta and not meta.get('currency'):
+        meta['currency'] = 'HKD' if market == 'hk' else 'CNY'
+
+    return {
+        'symbol': sym,
+        'market': market,
+        'interval': interval,
+        'prepost': False,
+        'sources': [src],
+        'count': len(bars),
+        'candles': bars,
+        'meta': meta,
+    }
+
+
+def fetch_hk_cn_fast_tail(market, symbol, interval, limit=300, since_ms=None):
+    """Fast first-paint or tiny incremental delta fetch for HK & A-shares."""
+    sym = normalize_stock_symbol(market, symbol)
+    req_limit = max(60, min(1500, int(limit or 300)))
+    full = fetch_hk_cn_history(market, sym, interval)
+    all_bars = full.get('candles') or []
+
+    if since_ms is not None:
+        cutoff = int(since_ms) - INTERVAL_MS.get(interval, 3_600_000)
+        delta = [b for b in all_bars if b[0] >= cutoff]
+        return {
+            'symbol': sym,
+            'market': market,
+            'interval': interval,
+            'incremental': True,
+            'sources': full.get('sources') or [],
+            'count': len(delta),
+            'candles': delta,
+            'meta': full.get('meta') or {},
+        }
+
+    sliced = all_bars[-req_limit:] if len(all_bars) > req_limit else all_bars
+    return {
+        'symbol': sym,
+        'market': market,
+        'interval': interval,
+        'partial': len(all_bars) > len(sliced),
+        'totalCount': len(all_bars),
+        'sources': full.get('sources') or [],
+        'count': len(sliced),
+        'candles': sliced,
+        'meta': full.get('meta') or {},
+    }
+
+
+_stock_catalog_refreshing = {'hk': False, 'cn': False}
+
+
+def _refresh_hk_cn_catalog_sync(market):
+    mkt = 'hk' if market == 'hk' else 'cn'
+    curated = HK_CURATED if mkt == 'hk' else CN_CURATED
+    cache_key = f'{mkt}_catalog_v1'
+    cur_code = 'HKD' if mkt == 'hk' else 'CNY'
+    ctype = 'HK_STOCK' if mkt == 'hk' else 'CN_STOCK'
+    try:
+        syms = [s for s, _, _ in curated]
+        qmap = fetch_tencent_quotes_batch(mkt, syms)
+        result = []
+        for sym, cn, cat in curated:
+            q = qmap.get(sym) or {}
+            lp = float(q.get('lastPrice') or 0)
+            result.append({
+                'symbol': sym,
+                'baseAsset': sym,
+                'quoteAsset': cur_code,
+                'cnName': q.get('cnName') or cn,
+                'category': cat,
+                'contractType': ctype,
+                'isTradFi': True,
+                'lastPrice': lp,
+                'priceChangePct': float(q.get('priceChangePct') or 0),
+                'quoteVolume': float(q.get('quoteVolume') or 0),
+                'highPrice': float(q.get('highPrice') or 0),
+                'lowPrice': float(q.get('lowPrice') or 0),
+                'tickSize': 0.001 if (lp > 0 and lp < 10) else 0.01,
+            })
+        if result:
+            raw_b, gz_b = _encode_catalog_bytes(result)
+            with _cache_lock:
+                _mem_cache[cache_key] = (time.time(), result)
+                _catalog_bytes_cache[cache_key] = (id(result), raw_b, gz_b)
+            save_disk_cache(cache_key, result)
+        return result
+    finally:
+        _stock_catalog_refreshing[mkt] = False
+
+
+def build_hk_cn_catalog(market):
+    mkt = 'hk' if market == 'hk' else 'cn'
+    curated = HK_CURATED if mkt == 'hk' else CN_CURATED
+    cache_key = f'{mkt}_catalog_v1'
+    cur_code = 'HKD' if mkt == 'hk' else 'CNY'
+    ctype = 'HK_STOCK' if mkt == 'hk' else 'CN_STOCK'
+    with _cache_lock:
+        cached = _mem_cache.get(cache_key)
+        if cached:
+            age = time.time() - cached[0]
+            if age < 45:
+                return cached[1]
+            if not _stock_catalog_refreshing[mkt]:
+                _stock_catalog_refreshing[mkt] = True
+                threading.Thread(target=_refresh_hk_cn_catalog_sync, args=(mkt,), daemon=True).start()
+            return cached[1]
+
+    disk = load_disk_cache(cache_key, 86400)
+    if isinstance(disk, list) and disk:
+        with _cache_lock:
+            _mem_cache[cache_key] = (time.time() - 46, disk)
+        if not _stock_catalog_refreshing[mkt]:
+            _stock_catalog_refreshing[mkt] = True
+            threading.Thread(target=_refresh_hk_cn_catalog_sync, args=(mkt,), daemon=True).start()
+        return disk
+
+    # Single batch Tencent call only takes ~200ms -> fetch synchronously on first cold open!
+    _stock_catalog_refreshing[mkt] = True
+    try:
+        res = _refresh_hk_cn_catalog_sync(mkt)
+        if res:
+            return res
+    except Exception:
+        _stock_catalog_refreshing[mkt] = False
+
+    return [
+        {
+            'symbol': sym,
+            'baseAsset': sym,
+            'quoteAsset': cur_code,
+            'cnName': cn,
+            'category': cat,
+            'contractType': ctype,
+            'isTradFi': True,
+            'lastPrice': 0,
+            'priceChangePct': 0,
+            'quoteVolume': 0,
+            'highPrice': 0,
+            'lowPrice': 0,
+            'tickSize': 0.01,
+        }
+        for sym, cn, cat in curated
+    ]
+
+
+def _decode_unicode_escapes(text):
+    if '\\u' not in text:
+        return text
+    return re.sub(r'\\u([0-9a-fA-F]{4})', lambda m: chr(int(m.group(1), 16)), text)
+
+
+def search_hk_cn_symbols(market, query):
+    """Search full HKEX or China A-share market (by Chinese name, pinyin, or code) via Tencent smartbox + live prices."""
+    mkt = 'hk' if market == 'hk' else 'cn'
+    q = (query or '').strip()
+    if not q:
+        return []
+    url = f'https://smartbox.gtimg.cn/s3/?v=2&q={urllib.parse.quote(q)}&t=all'
+    _, raw = _upstream_pool.get(url, timeout=6)
+    txt = raw.decode('utf-8', errors='replace')
+    m = re.search(r'"([^"]*)"', txt)
+    payload = m.group(1) if m else ''
+    if not payload or payload == 'N':
+        return []
+
+    is_exact_code_query = q.upper().replace('SH', '').replace('SZ', '').replace('BJ', '').replace('HK', '').replace('.HK', '').isdigit()
+    out = []
+    seen = set()
+    for row in payload.split('^'):
+        parts = row.split('~')
+        if len(parts) < 5:
+            continue
+        pfx = parts[0].strip().lower()
+        code = parts[1].strip().upper()
+        cn_name = _decode_unicode_escapes(parts[2].strip())
+        sec_type = parts[4].strip().upper()
+
+        if mkt == 'hk':
+            if pfx != 'hk':
+                continue
+            # Filter out HK derivative warrants / CBBCs unless user typed the exact numeric code
+            if not is_exact_code_query and any(tok in sec_type for tok in ('WL', 'NX', 'QZ', 'WO', 'CBBC')):
+                continue
+            if not is_exact_code_query and code.isdigit() and len(code) == 5:
+                num = int(code)
+                if (10000 <= num <= 29999) or (50000 <= num <= 69999):
+                    continue
+            sym = normalize_stock_symbol('hk', code)
+            cat_label = '指数' if 'ZS' in sec_type else ('ETF' if 'ETF' in sec_type or 'JJ' in sec_type else '港股')
+        else:
+            if pfx not in ('sh', 'sz', 'bj'):
+                continue
+            if any(tok in sec_type for tok in ('ZQ', 'HG', 'QZ')):
+                continue
+            sym = f'{pfx.upper()}{code}'
+            cat_label = '指数' if 'ZS' in sec_type else ('ETF' if 'ETF' in sec_type or 'LOF' in sec_type or 'FJ' in sec_type else 'A股')
+
+        if not sym or sym in seen:
+            continue
+        seen.add(sym)
+        out.append({
+            'symbol': sym,
+            'baseAsset': sym,
+            'quoteAsset': 'HKD' if mkt == 'hk' else 'CNY',
+            'cnName': cn_name,
+            'category': cat_label,
+            'contractType': 'HK_STOCK' if mkt == 'hk' else 'CN_STOCK',
+            'isTradFi': True,
+            'lastPrice': 0,
+            'priceChangePct': 0,
+            'quoteVolume': 0,
+            'highPrice': 0,
+            'lowPrice': 0,
+            'tickSize': 0.01,
+        })
+        if len(out) >= 20:
+            break
+
+    if out:
+        try:
+            qmap = fetch_tencent_quotes_batch(mkt, [it['symbol'] for it in out[:15]])
+            for it in out:
+                q_info = qmap.get(it['symbol'])
+                if q_info:
+                    it['lastPrice'] = q_info['lastPrice']
+                    it['priceChangePct'] = q_info['priceChangePct']
+                    it['quoteVolume'] = q_info['quoteVolume']
+                    it['highPrice'] = q_info['highPrice']
+                    it['lowPrice'] = q_info['lowPrice']
+                    if q_info.get('cnName'):
+                        it['cnName'] = q_info['cnName']
+                    if q_info['lastPrice'] > 0 and q_info['lastPrice'] < 10:
+                        it['tickSize'] = 0.001
+        except Exception:
+            pass
+    return out
 
 
 _us_catalog_refreshing = False
@@ -1383,6 +2634,8 @@ def build_fast_history_tail(market, symbol, interval, limit=300, prepost=False, 
     """Lightweight fast first-paint (~5-8KB) or incremental delta (<1KB) history response."""
     if market == 'us':
         return fetch_us_fast_tail(symbol, interval, limit=limit, prepost=prepost, since_ms=since_ms)
+    if market in ('hk', 'cn'):
+        return fetch_hk_cn_fast_tail(market, symbol, interval, limit=limit, since_ms=since_ms)
 
     iv_ms = INTERVAL_MS.get(interval, 3_600_000)
     if since_ms is not None:
@@ -2122,7 +3375,7 @@ def save_alerts(items):
         aid = str(it.get('id') or '').strip()
         sym = str(it.get('symbol') or '').upper().strip()
         mkt = str(it.get('market') or 'futures').lower().strip()
-        if mkt not in ('futures', 'spot', 'us') or not sym or not aid or aid in seen_ids:
+        if mkt not in ALL_MARKETS or not sym or not aid or aid in seen_ids:
             continue
         try:
             price = float(it.get('price', 0))
@@ -2412,7 +3665,13 @@ def _fmt_bj_time(ts_ms=None):
 
 
 def _mkt_cn(mkt):
-    return '永续' if mkt == 'futures' else ('美股' if mkt == 'us' else '现货')
+    return {
+        'futures': '永续',
+        'spot': '现货',
+        'us': '美股',
+        'hk': '港股',
+        'cn': 'A股',
+    }.get(mkt, '现货')
 
 
 def _compute_ema_series(closes, period):
@@ -2441,7 +3700,7 @@ def _get_monitored_watchlist():
         for it in items:
             if not isinstance(it, dict):
                 continue
-            mkt = it.get('market') if it.get('market') in ('futures', 'spot', 'us') else 'futures'
+            mkt = it.get('market') if it.get('market') in ALL_MARKETS else 'futures'
             sym = str(it.get('symbol') or '').upper().strip()
             if not sym:
                 continue
@@ -2460,7 +3719,7 @@ def _get_monitored_watchlist():
         for it in items:
             if not isinstance(it, dict):
                 continue
-            mkt = it.get('market') if it.get('market') in ('futures', 'spot', 'us') else 'futures'
+            mkt = it.get('market') if it.get('market') in ALL_MARKETS else 'futures'
             sym = str(it.get('symbol') or '').upper().strip()
             if not sym:
                 continue
@@ -2535,14 +3794,12 @@ def _warm_web_caches_from_bars(market, symbol, tf, bars):
 
 
 def _fetch_bars_for_ema(market, symbol, tf):
-    if market == 'us':
-        # Reuse fetch_us_history (6-12h disk base + 5d incremental tail) so Telegram & Web share one cache!
-        res = fetch_us_history(symbol, tf, prepost=False)
+    if market in STOCK_MARKETS:
+        res = fetch_us_history(symbol, tf, prepost=False) if market == 'us' else fetch_hk_cn_history(market, symbol, tf)
         bars = res.get('candles') or []
         if bars:
             _warm_web_caches_from_bars(market, symbol, tf, bars)
-            # Also warm full hist_ram for Web US views
-            hist_ram_key = f'hist_ram_us_{symbol}_{tf}_0'
+            hist_ram_key = f'hist_ram_{market}_{symbol}_{tf}_0'
             payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             gz_payload = gzip.compress(payload, compresslevel=3) if len(payload) > 1024 else None
             _mem_cache_put(hist_ram_key, (time.time(), payload, gz_payload, res))
@@ -2602,36 +3859,37 @@ def _build_signal_context(mkt, sym, tf, is_bull_sig):
     except Exception:
         pass
 
-    # 2. Probability simulator snapshot (15m/1h -> Today 24h, 4h/1d -> This Week 7d)
-    try:
-        use_week = tf in ('4h', '1d')
-        sim_raw = build_weekly_sim(mkt, sym) if use_week else build_daily_sim(mkt, sym)
-        sim = _compute_sim_summary_py(sim_raw)
-        if sim and sim.get('matched', 0) >= 16:
-            scope_lbl = '本周' if use_week else '今日'
-            up_p = sim['pctUp']
-            dn_p = sim['pctDn']
-            if up_p >= 56:
-                bias = f'{scope_lbl}偏多 {up_p}%'
-            elif dn_p >= 56:
-                bias = f'{scope_lbl}偏空 {dn_p}%'
-            else:
-                bias = f'{scope_lbl}均衡 {up_p}/{dn_p}'
+    # 2. Probability simulator snapshot (15m/1h -> Today 24h, 4h/1d -> This Week 7d; futures/spot/us only)
+    if mkt in ('futures', 'spot', 'us'):
+        try:
+            use_week = tf in ('4h', '1d')
+            sim_raw = build_weekly_sim(mkt, sym) if use_week else build_daily_sim(mkt, sym)
+            sim = _compute_sim_summary_py(sim_raw)
+            if sim and sim.get('matched', 0) >= 16:
+                scope_lbl = '本周' if use_week else '今日'
+                up_p = sim['pctUp']
+                dn_p = sim['pctDn']
+                if up_p >= 56:
+                    bias = f'{scope_lbl}偏多 {up_p}%'
+                elif dn_p >= 56:
+                    bias = f'{scope_lbl}偏空 {dn_p}%'
+                else:
+                    bias = f'{scope_lbl}均衡 {up_p}/{dn_p}'
 
-            kh = sim.get('keptHighPct', 50)
-            kl = sim.get('keptLowPct', 50)
-            bh = 100 - kh
-            bl = 100 - kl
-            if is_bull_sig:
-                edge = f'高点易破 {bh}%' if bh >= 58 else (f'高点难破 {kh}%' if kh >= 58 else f'破高 {bh}%')
-            else:
-                edge = f'低点易破 {bl}%' if bl >= 58 else (f'低点难破 {kl}%' if kl >= 58 else f'破低 {bl}%')
+                kh = sim.get('keptHighPct', 50)
+                kl = sim.get('keptLowPct', 50)
+                bh = 100 - kh
+                bl = 100 - kl
+                if is_bull_sig:
+                    edge = f'高点易破 {bh}%' if bh >= 58 else (f'高点难破 {kh}%' if kh >= 58 else f'破高 {bh}%')
+                else:
+                    edge = f'低点易破 {bl}%' if bl >= 58 else (f'低点难破 {kl}%' if kl >= 58 else f'破低 {bl}%')
 
-            rem = sim.get('remClosePct', 0.0)
-            rem_s = f'{rem:+.2f}%'
-            ctx['sim_line'] = f'模拟  {bias} · {edge} · 预期收 <code>{rem_s}</code>'
-    except Exception:
-        pass
+                rem = sim.get('remClosePct', 0.0)
+                rem_s = f'{rem:+.2f}%'
+                ctx['sim_line'] = f'模拟  {bias} · {edge} · 预期收 <code>{rem_s}</code>'
+        except Exception:
+            pass
 
     return ctx
 
@@ -2712,6 +3970,17 @@ def _fetch_live_prices_for_pairs(pairs):
             except Exception:
                 pass
 
+    for stk_mkt in ('hk', 'cn'):
+        if stk_mkt in needed_mkts:
+            stk_syms = sorted(set(s for m, s in pairs if m == stk_mkt))
+            try:
+                qmap = fetch_tencent_quotes_batch(stk_mkt, stk_syms)
+                for sym, q in qmap.items():
+                    if q and q.get('lastPrice'):
+                        price_map[(stk_mkt, sym)] = float(q['lastPrice'])
+            except Exception:
+                pass
+
     return price_map
 
 
@@ -2734,7 +4003,7 @@ def _get_open_plan_profiles():
         if entry <= 0 or sl <= 0 or tp <= 0 or abs(entry - sl) <= 1e-12:
             continue
         mkt, sym = k.split(':', 1)
-        if mkt in ('futures', 'spot', 'us') and sym:
+        if mkt in ALL_MARKETS and sym:
             out.append((mkt, sym, v))
     return out
 
@@ -3127,6 +4396,8 @@ def _build_sim_digest_message(push_items, slot_label=''):
     tag = slot_label or now_dt.strftime('%H:%M')
     blocks = []
     for mkt, sym in items:
+        if mkt not in ('futures', 'spot', 'us'):
+            continue
         try:
             wk_raw = build_weekly_sim(mkt, sym)
             dy_raw = build_daily_sim(mkt, sym)
@@ -3363,7 +4634,7 @@ def _trend_from_closes(closes):
 
 def _build_watchlist_overview_one(market, symbol):
     cache_key = f'wl_ov_v1_{market}_{symbol}'
-    ttl = 180 if market == 'us' else 120
+    ttl = 180 if market in STOCK_MARKETS else 120
     with _cache_lock:
         cached = _mem_cache.get(cache_key)
         if cached and (time.time() - cached[0]) < ttl:
@@ -3374,32 +4645,36 @@ def _build_watchlist_overview_one(market, symbol):
     pct7d = None
     pct30d = None
 
-    if market == 'us':
-        def _fetch_us_ov(tf_kind):
+    if market in STOCK_MARKETS:
+        def _fetch_stk_ov(tf_kind):
             try:
-                if tf_kind == '1d':
-                    url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=5y'
+                if market == 'us':
+                    if tf_kind == '1d':
+                        url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=1d&range=5y'
+                        data = fetch_json(url, timeout=9)
+                        return parse_yahoo_chart_result(data['chart']['result'][0], normalize_day=True)
+                    url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=60m&range=730d'
                     data = fetch_json(url, timeout=9)
-                    return parse_yahoo_chart_result(data['chart']['result'][0], normalize_day=True)
-                url = f'https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?interval=60m&range=730d'
-                data = fetch_json(url, timeout=9)
-                return parse_yahoo_chart_result(data['chart']['result'][0], normalize_day=False)
+                    return parse_yahoo_chart_result(data['chart']['result'][0], normalize_day=False)
+                res = fetch_hk_cn_history(market, symbol, '1d' if tf_kind == '1d' else '1h')
+                return res.get('candles') or []
             except Exception:
                 return []
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-            f60 = ex.submit(_fetch_us_ov, '60m')
-            f1d = ex.submit(_fetch_us_ov, '1d')
+            f60 = ex.submit(_fetch_stk_ov, '60m')
+            f1d = ex.submit(_fetch_stk_ov, '1d')
             bars_60 = f60.result() or []
             bars_1d = f1d.result() or []
 
         if bars_60:
             c60 = [float(b[4]) for b in bars_60]
             mtf['1h'] = _trend_from_closes(c60)
-            bars_4h = resample_intraday(bars_60, 4 * 3600_000)
+            bars_4h = _resample_cn_session_bars(bars_60, '4h') if market == 'cn' else (_resample_hk_session_bars(bars_60, '4h') if market == 'hk' else resample_intraday(bars_60, 4 * 3600_000))
             if bars_4h:
                 mtf['4h'] = _trend_from_closes([float(b[4]) for b in bars_4h])
-            tail = c60[-35:] if len(c60) >= 35 else c60
+            tail_n = 20 if market == 'cn' else 35
+            tail = c60[-tail_n:] if len(c60) >= tail_n else c60
             spark = [round(v, 5) for v in tail]
             if len(tail) >= 2 and tail[0] > 0:
                 pct7d = round(((tail[-1] - tail[0]) / tail[0]) * 100.0, 2)
@@ -3464,7 +4739,7 @@ def _build_watchlist_overview_one(market, symbol):
     return entry
 
 
-def build_watchlist_quotes(fut_syms, spot_syms, us_syms, prepost=False):
+def build_watchlist_quotes(fut_syms, spot_syms, us_syms, prepost=False, hk_syms=None, cn_syms=None):
     fut_clean = []
     seen = set()
     for s in fut_syms[:40]:
@@ -3486,8 +4761,22 @@ def build_watchlist_quotes(fut_syms, spot_syms, us_syms, prepost=False):
         if s and s not in seen:
             seen.add(s)
             us_clean.append(s)
+    hk_clean = []
+    seen = set()
+    for s in (hk_syms or [])[:40]:
+        s = normalize_stock_symbol('hk', s)
+        if s and s not in seen:
+            seen.add(s)
+            hk_clean.append(s)
+    cn_clean = []
+    seen = set()
+    for s in (cn_syms or [])[:40]:
+        s = normalize_stock_symbol('cn', s)
+        if s and s not in seen:
+            seen.add(s)
+            cn_clean.append(s)
 
-    cache_key = ('wl_quotes', tuple(fut_clean), tuple(spot_clean), tuple(us_clean), bool(prepost))
+    cache_key = ('wl_quotes', tuple(fut_clean), tuple(spot_clean), tuple(us_clean), tuple(hk_clean), tuple(cn_clean), bool(prepost))
     now = time.time()
     with _cache_lock:
         cached = _mem_cache.get(cache_key)
@@ -3622,6 +4911,46 @@ def build_watchlist_quotes(fut_syms, spot_syms, us_syms, prepost=False):
         for s in us_clean:
             threads.append(threading.Thread(target=_load_us_one, args=(s,), daemon=True))
 
+    if hk_clean:
+        def _load_hk_batch():
+            try:
+                qmap = fetch_tencent_quotes_batch('hk', hk_clean)
+                for s, m in qmap.items():
+                    if m and m.get('lastPrice'):
+                        _put('hk', s, {
+                            'market': 'hk',
+                            'symbol': s,
+                            'lastPrice': m.get('lastPrice', 0),
+                            'priceChangePct': m.get('priceChangePct', 0),
+                            'highPrice': m.get('highPrice', 0),
+                            'lowPrice': m.get('lowPrice', 0),
+                            'quoteVolume': m.get('quoteVolume', 0),
+                            'cnName': m.get('cnName') or stock_display_name('hk', s),
+                        })
+            except Exception:
+                pass
+        threads.append(threading.Thread(target=_load_hk_batch, daemon=True))
+
+    if cn_clean:
+        def _load_cn_batch():
+            try:
+                qmap = fetch_tencent_quotes_batch('cn', cn_clean)
+                for s, m in qmap.items():
+                    if m and m.get('lastPrice'):
+                        _put('cn', s, {
+                            'market': 'cn',
+                            'symbol': s,
+                            'lastPrice': m.get('lastPrice', 0),
+                            'priceChangePct': m.get('priceChangePct', 0),
+                            'highPrice': m.get('highPrice', 0),
+                            'lowPrice': m.get('lowPrice', 0),
+                            'quoteVolume': m.get('quoteVolume', 0),
+                            'cnName': m.get('cnName') or stock_display_name('cn', s),
+                        })
+            except Exception:
+                pass
+        threads.append(threading.Thread(target=_load_cn_batch, daemon=True))
+
     for t in threads:
         t.start()
     deadline = time.time() + 4.5
@@ -3638,6 +4967,12 @@ def build_watchlist_quotes(fut_syms, spot_syms, us_syms, prepost=False):
     for s in us_clean:
         if ('us', s) in out_map:
             items.append(out_map[('us', s)])
+    for s in hk_clean:
+        if ('hk', s) in out_map:
+            items.append(out_map[('hk', s)])
+    for s in cn_clean:
+        if ('cn', s) in out_map:
+            items.append(out_map[('cn', s)])
 
     payload = json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     if items:
@@ -3651,7 +4986,7 @@ def build_watchlist_overview(pairs):
     unique = []
     seen = set()
     for mkt, sym in pairs:
-        if mkt not in ('futures', 'spot', 'us') or not sym:
+        if mkt not in ALL_MARKETS or not sym:
             continue
         k = f'{mkt}:{sym}'
         if k in seen:
@@ -3678,7 +5013,7 @@ def build_watchlist_overview(pairs):
 def build_mtf_status(market, symbol):
     """Fetch 15m / 1h / 4h / 1d EMA21/55/200 trend status + Previous Day High/Low (PDH/PDL)."""
     cache_key = f'mtf_{market}_{symbol}'
-    mtf_ttl = 30 if market == 'us' else 20
+    mtf_ttl = 30 if market in STOCK_MARKETS else 20
     now = time.time()
     with _cache_lock:
         cached = _mem_cache.get(cache_key)
@@ -3714,27 +5049,28 @@ def build_mtf_status(market, symbol):
         _mem_cache_put(f'mtf_tf_{market}_{symbol}_{tf}', (time.time(), entry, pdh, pdl))
 
     if missing_tfs:
-        if market == 'us':
-            # Share one 60m Yahoo series across BOTH 1h and 4h (eliminates duplicate 730d pull!)
-            need_us = []
+        if market in STOCK_MARKETS:
+            # Share one 60m series across BOTH 1h and 4h (eliminates duplicate upstream pull!)
+            need_stk = []
             if '15m' in missing_tfs:
-                need_us.append('15m')
+                need_stk.append('15m')
             if '1h' in missing_tfs or '4h' in missing_tfs:
-                need_us.append('1h')
+                need_stk.append('1h')
             if '1d' in missing_tfs:
-                need_us.append('1d')
+                need_stk.append('1d')
 
-            def fetch_us_tf(tf):
+            def fetch_stk_tf(tf):
                 try:
-                    res = fetch_us_history(symbol, tf)
+                    res = fetch_us_history(symbol, tf) if market == 'us' else fetch_hk_cn_history(market, symbol, tf)
                     bars = res.get('candles') or []
                     if tf in missing_tfs:
                         summarize_bars(tf, bars)
                     if tf == '1h' and '4h' in missing_tfs and bars:
-                        summarize_bars('4h', resample_intraday(bars, INTERVAL_MS['4h']))
+                        bars_4h = _resample_cn_session_bars(bars, '4h') if market == 'cn' else (_resample_hk_session_bars(bars, '4h') if market == 'hk' else resample_intraday(bars, INTERVAL_MS['4h']))
+                        summarize_bars('4h', bars_4h)
                 except Exception:
                     pass
-            threads = [threading.Thread(target=fetch_us_tf, args=(tf,)) for tf in need_us]
+            threads = [threading.Thread(target=fetch_stk_tf, args=(tf,)) for tf in need_stk]
             for t in threads:
                 t.start()
             for t in threads:
@@ -4218,9 +5554,11 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             fut_syms = [s.strip().upper() for s in (qs.get('futures', [''])[0] or '').split(',') if s.strip()]
             spot_syms = [s.strip().upper() for s in (qs.get('spot', [''])[0] or '').split(',') if s.strip()]
             us_syms = [s.strip().upper() for s in (qs.get('us', [''])[0] or '').split(',') if s.strip()]
+            hk_syms = [s.strip().upper() for s in (qs.get('hk', [''])[0] or '').split(',') if s.strip()]
+            cn_syms = [s.strip().upper() for s in (qs.get('cn', [''])[0] or '').split(',') if s.strip()]
             prepost = (qs.get('prepost', ['0'])[0] or '0') in ('1', 'true', 'yes')
             try:
-                data = build_watchlist_quotes(fut_syms, spot_syms, us_syms, prepost=prepost)
+                data = build_watchlist_quotes(fut_syms, spot_syms, us_syms, prepost=prepost, hk_syms=hk_syms, cn_syms=cn_syms)
                 self._send_bytes(200, data, 'application/json; charset=utf-8')
             except Exception as e:
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
@@ -4235,7 +5573,9 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 if ':' not in tok:
                     continue
                 mkt, sym = tok.split(':', 1)
-                pairs.append((mkt.strip().lower(), sym.strip().upper()))
+                m_clean = mkt.strip().lower()
+                s_clean = normalize_stock_symbol(m_clean, sym) if m_clean in ('hk', 'cn') else sym.strip().upper()
+                pairs.append((m_clean, s_clean))
             try:
                 data = build_watchlist_overview(pairs)
                 self._send_bytes(200, data, 'application/json; charset=utf-8')
@@ -4247,6 +5587,8 @@ class RiskChartHandler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             market = (qs.get('market', ['futures'])[0] or 'futures').lower()
             symbol = (qs.get('symbol', ['BTCUSDT'])[0] or 'BTCUSDT').upper()
+            if market in ('hk', 'cn'):
+                symbol = normalize_stock_symbol(market, symbol)
             try:
                 data = build_mtf_status(market, symbol)
                 self._send_bytes(200, data, 'application/json; charset=utf-8')
@@ -4346,6 +5688,73 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
             return
 
+        if path == '/api/stock/catalog':
+            qs = urllib.parse.parse_qs(parsed.query)
+            mkt = (qs.get('market', ['us'])[0] or 'us').lower()
+            if mkt not in STOCK_MARKETS:
+                self._send_bytes(400, b'{"error":"invalid stock market"}', 'application/json')
+                return
+            try:
+                items = build_us_catalog() if mkt == 'us' else build_hk_cn_catalog(mkt)
+                raw_b, gz_b = _get_catalog_bytes(f'{mkt}_catalog_v1', items)
+                self._send_precompressed(200, raw_b, gz_b, 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
+        if path == '/api/stock/search':
+            qs = urllib.parse.parse_qs(parsed.query)
+            mkt = (qs.get('market', ['us'])[0] or 'us').lower()
+            q = (qs.get('q', [''])[0] or '').strip()
+            if mkt not in STOCK_MARKETS:
+                self._send_bytes(400, b'{"error":"invalid stock market"}', 'application/json')
+                return
+            try:
+                items = search_us_symbols(q) if mkt == 'us' else search_hk_cn_symbols(mkt, q)
+                self._send_bytes(200, json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
+        if path == '/api/stock/quote':
+            qs = urllib.parse.parse_qs(parsed.query)
+            mkt = (qs.get('market', ['us'])[0] or 'us').lower()
+            symbol = (qs.get('symbol', [''])[0] or '').upper()
+            prepost = (qs.get('prepost', ['0'])[0] or '0') in ('1', 'true', 'yes')
+            if mkt not in STOCK_MARKETS or not symbol:
+                self._send_bytes(400, b'{"error":"invalid parameters"}', 'application/json')
+                return
+            try:
+                meta = fetch_stock_quote(mkt, symbol, prepost=prepost)
+                self._send_bytes(200, json.dumps(meta, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
+        if path == '/api/stock/quotes':
+            qs = urllib.parse.parse_qs(parsed.query)
+            mkt = (qs.get('market', ['us'])[0] or 'us').lower()
+            raw_syms = (qs.get('symbols', [''])[0] or '').strip()
+            prepost = (qs.get('prepost', ['0'])[0] or '0') in ('1', 'true', 'yes')
+            syms = [s.strip().upper() for s in raw_syms.split(',') if s.strip()][:40]
+            if mkt not in STOCK_MARKETS:
+                self._send_bytes(400, b'{"error":"invalid stock market"}', 'application/json')
+                return
+            if not syms:
+                self._send_bytes(200, b'{"items":[]}', 'application/json; charset=utf-8')
+                return
+            try:
+                if mkt == 'us':
+                    data = build_watchlist_quotes([], [], syms, prepost=prepost)
+                elif mkt == 'hk':
+                    data = build_watchlist_quotes([], [], [], hk_syms=syms)
+                else:
+                    data = build_watchlist_quotes([], [], [], cn_syms=syms)
+                self._send_bytes(200, data, 'application/json; charset=utf-8')
+            except Exception as e:
+                self._send_bytes(502, json.dumps({'error': str(e)}).encode('utf-8'), 'application/json')
+            return
+
         if path == '/api/us/search':
             qs = urllib.parse.parse_qs(parsed.query)
             q = (qs.get('q', [''])[0] or '').strip()
@@ -4419,9 +5828,12 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                 req_limit = max(60, min(1500, int(raw_limit)))
             if raw_since.isdigit():
                 req_since = int(raw_since)
-            if market not in ('futures', 'spot', 'us') or interval not in INTERVAL_MS:
+            if market not in ALL_MARKETS or interval not in INTERVAL_MS:
                 self._send_bytes(400, b'{"error":"invalid parameters"}', 'application/json')
                 return
+            if market in ('hk', 'cn'):
+                symbol = normalize_stock_symbol(market, symbol)
+                prepost = False
             hist_ram_key = f'hist_ram_{market}_{symbol}_{interval}_{int(prepost)}'
             ram_ttl = 90 if interval in ('1d', '3d', '1w', '1M') else (45 if interval in ('30m', '1h', '2h', '4h', '6h', '12h') else 15)
 
@@ -4488,7 +5900,12 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                                 ev_bg = threading.Event()
                                 _inflight_history[hist_ram_key] = ev_bg
                             try:
-                                full_r = fetch_us_history(symbol, interval, prepost=prepost) if market == 'us' else build_full_history(market, symbol, interval)
+                                if market == 'us':
+                                    full_r = fetch_us_history(symbol, interval, prepost=prepost)
+                                elif market in ('hk', 'cn'):
+                                    full_r = fetch_hk_cn_history(market, symbol, interval)
+                                else:
+                                    full_r = build_full_history(market, symbol, interval)
                                 p_full = json.dumps(full_r, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                                 gz_full = gzip.compress(p_full, compresslevel=3) if len(p_full) > 1024 else None
                                 _mem_cache_put(hist_ram_key, (time.time(), p_full, gz_full, full_r))
@@ -4522,7 +5939,12 @@ class RiskChartHandler(BaseHTTPRequestHandler):
                         return
 
             try:
-                res = fetch_us_history(symbol, interval, prepost=prepost) if market == 'us' else build_full_history(market, symbol, interval)
+                if market == 'us':
+                    res = fetch_us_history(symbol, interval, prepost=prepost)
+                elif market in ('hk', 'cn'):
+                    res = fetch_hk_cn_history(market, symbol, interval)
+                else:
+                    res = build_full_history(market, symbol, interval)
                 payload = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                 gz_payload = gzip.compress(payload, compresslevel=3) if len(payload) > 1024 else None
                 _mem_cache_put(hist_ram_key, (time.time(), payload, gz_payload, res))
@@ -4599,8 +6021,10 @@ def main():
 
     server = RiskChartHTTPServer((args.host, args.port), RiskChartHandler)
     print(f'RiskChart Pro v3 listening on http://{args.host}:{args.port}/', flush=True)
-    # Warm US & crypto catalog caches asynchronously on startup so search is instant
+    # Warm US, HK, CN & crypto catalog caches asynchronously on startup so search is instant
     threading.Thread(target=build_us_catalog, daemon=True).start()
+    threading.Thread(target=build_hk_cn_catalog, args=('hk',), daemon=True).start()
+    threading.Thread(target=build_hk_cn_catalog, args=('cn',), daemon=True).start()
     threading.Thread(target=build_crypto_catalog, args=('futures',), daemon=True).start()
     threading.Thread(target=build_crypto_catalog, args=('spot',), daemon=True).start()
     # Start 24/7 Telegram price alert & 4h/1d EMA21xEMA200 cross monitor daemon

@@ -10,6 +10,14 @@
     typeof window !== 'undefined' &&
     (window.location.protocol === 'http:' || window.location.protocol === 'https:');
 
+  const VALID_MARKETS = new Set(['futures', 'spot', 'us', 'hk', 'cn']);
+  function normMarket(m) {
+    return VALID_MARKETS.has(m) ? m : 'futures';
+  }
+  function isStockMarket(m) {
+    return m === 'us' || m === 'hk' || m === 'cn';
+  }
+
   function getRestBases(market) {
     const bases = [];
     if (IS_HTTP_ORIGIN) {
@@ -189,6 +197,7 @@
               resolve(null);
               return;
             }
+            const needsCnDeepUpgrade = (key.startsWith('cn_') || key.startsWith('hk_')) && Number(rec.v || 0) < 4;
             resolve({
               ts: Number(rec.ts) || 0,
               candles: rec.b.map((r) => ({
@@ -201,7 +210,7 @@
               })),
               sources: Array.isArray(rec.s) ? rec.s : [],
               meta: rec.m || null,
-              isFull: Boolean(rec.f),
+              isFull: Boolean(rec.f) && !needsCnDeepUpgrade,
             });
           };
           req.onerror = () => resolve(null);
@@ -238,6 +247,7 @@
           const tx = db.transaction(STORE, 'readwrite');
           tx.objectStore(STORE).put({
             k: key,
+            v: 4,
             ts: entry.ts || Date.now(),
             at: Date.now(),
             b: compact,
@@ -266,11 +276,15 @@
         futures: { ts: 0, list: [] },
         spot: { ts: 0, list: [] },
         us: { ts: 0, list: [] },
+        hk: { ts: 0, list: [] },
+        cn: { ts: 0, list: [] },
       };
       this.catalogInFlight = {
         futures: null,
         spot: null,
         us: null,
+        hk: null,
+        cn: null,
       };
       // Instant client-side chart LRU cache (key -> { ts, candles, sources, meta })
       this.historyCache = new Map();
@@ -318,12 +332,16 @@
       const futSyms = [];
       const spotSyms = [];
       const usSyms = [];
+      const hkSyms = [];
+      const cnSyms = [];
       for (const it of items) {
         if (!it || !it.symbol) continue;
         const sym = String(it.symbol).toUpperCase();
         if (it.market === 'futures') futSyms.push(sym);
         else if (it.market === 'spot') spotSyms.push(sym);
         else if (it.market === 'us') usSyms.push(sym);
+        else if (it.market === 'hk') hkSyms.push(sym);
+        else if (it.market === 'cn') cnSyms.push(sym);
       }
 
       const fetchFastCryptoQuotes = async (fSyms, sSyms, isSnapshot = false) => {
@@ -570,10 +588,49 @@
         this.wlTimers.push(tid);
       };
 
+      const startHkCnPoller = (hSyms, cSyms) => {
+        if (!hSyms.length && !cSyms.length) return;
+        let inFlight = false;
+        const pollHkCn = async (isInitial = false) => {
+          if (subId !== this.wlSubId || inFlight) return;
+          inFlight = true;
+          try {
+            const qp = [];
+            if (hSyms.length) qp.push(`hk=${encodeURIComponent(hSyms.join(','))}`);
+            if (cSyms.length) qp.push(`cn=${encodeURIComponent(cSyms.join(','))}`);
+            const res = await fetchJsonWithTimeout(`/api/watchlist/quotes?${qp.join('&')}`, 8000);
+            if (subId !== this.wlSubId || !Array.isArray(res?.items)) return;
+            for (const item of res.items) {
+              const lastPrice = Number(item.lastPrice);
+              if (!Number.isFinite(lastPrice) || lastPrice <= 0) continue;
+              if (onTick) {
+                onTick(item.market, String(item.symbol).toUpperCase(), {
+                  lastPrice,
+                  priceChangePct: Number(item.priceChangePct) || 0,
+                  highPrice: Number(item.highPrice) || 0,
+                  lowPrice: Number(item.lowPrice) || 0,
+                  quoteVolume: Number(item.quoteVolume) || 0,
+                  cnName: item.cnName || '',
+                  isSnapshot: isInitial,
+                });
+              }
+            }
+            if (onStatus && !futSyms.length && !spotSyms.length && !usSyms.length) onStatus('live', '实时');
+          } catch (_) {
+          } finally {
+            inFlight = false;
+          }
+        };
+        pollHkCn(true);
+        const tid = setInterval(() => pollHkCn(false), 4000);
+        this.wlTimers.push(tid);
+      };
+
       if (onStatus) onStatus('connecting', '连接中');
       startCryptoWs('futures', futSyms);
       startCryptoWs('spot', spotSyms);
       startUsPoller(usSyms);
+      startHkCnPoller(hkSyms, cnSyms);
     }
 
     disconnect() {
@@ -608,7 +665,7 @@
      * Synchronously returns memory or localStorage catalog snapshot for 0ms modal open.
      */
     getCachedCatalog(market) {
-      const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+      const mkt = normMarket(market);
       const mem = this.catalogCache[mkt];
       if (mem && mem.list && mem.list.length > 0) {
         return { list: mem.list, ts: mem.ts, fresh: Date.now() - mem.ts < 30_000 };
@@ -629,7 +686,7 @@
     }
 
     _saveCatalogCache(market, list) {
-      const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+      const mkt = normMarket(market);
       const ts = Date.now();
       this.catalogCache[mkt] = { ts, list };
       try {
@@ -638,10 +695,10 @@
     }
 
     /**
-     * Fetches the FULL list of Binance USDT trading pairs + 24h ticker stats sorted by volume.
+     * Fetches the FULL list of Binance USDT trading pairs or curated Stock catalogs (US / HK / CN).
      */
     async fetchAllSymbols(market, forceRefresh = false) {
-      const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+      const mkt = normMarket(market);
       const cached = this.catalogCache[mkt];
       if (!forceRefresh && cached && cached.list.length > 0 && Date.now() - cached.ts < 30_000) {
         return cached.list;
@@ -651,10 +708,11 @@
       }
 
       const task = (async () => {
-        if (mkt === 'us') {
-          const res = await fetchJsonWithTimeout('/api/us/catalog', 15000);
+        if (isStockMarket(mkt)) {
+          const url = mkt === 'us' ? '/api/us/catalog' : `/api/stock/catalog?market=${encodeURIComponent(mkt)}`;
+          const res = await fetchJsonWithTimeout(url, 15000);
           const list = Array.isArray(res?.items) ? res.items : [];
-          if (list.length) this._saveCatalogCache('us', list);
+          if (list.length) this._saveCatalogCache(mkt, list);
           return list;
         }
 
@@ -743,14 +801,24 @@
     }
 
     async searchUsSymbols(query) {
-      if (!query || !query.trim()) return [];
-      const res = await fetchJsonWithTimeout(`/api/us/search?q=${encodeURIComponent(query.trim())}`, 8000);
+      return this.searchStockSymbols('us', query);
+    }
+
+    async searchStockSymbols(market, query) {
+      if (!query || !query.trim() || !isStockMarket(market)) return [];
+      const url = market === 'us'
+        ? `/api/us/search?q=${encodeURIComponent(query.trim())}`
+        : `/api/stock/search?market=${encodeURIComponent(market)}&q=${encodeURIComponent(query.trim())}`;
+      const res = await fetchJsonWithTimeout(url, 8000);
       return Array.isArray(res?.items) ? res.items : [];
     }
 
     async fetchTickerMeta(market, symbol, prepost = false) {
-      if (market === 'us') {
-        const m = await fetchJsonWithTimeout(`/api/us/quote?symbol=${encodeURIComponent(symbol)}&prepost=${prepost ? '1' : '0'}`, 8000);
+      if (isStockMarket(market)) {
+        const url = market === 'us'
+          ? `/api/us/quote?symbol=${encodeURIComponent(symbol)}&prepost=${prepost ? '1' : '0'}`
+          : `/api/stock/quote?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}`;
+        const m = await fetchJsonWithTimeout(url, 8000);
         return {
           lastPrice: Number(m?.lastPrice) || 0,
           priceChangePct: Number(m?.priceChangePct) || 0,
@@ -761,7 +829,9 @@
           nextFundingTime: null,
           markPrice: null,
           marketState: m?.marketState || '',
-          shortName: m?.shortName || '',
+          shortName: m?.shortName || m?.cnName || '',
+          cnName: m?.cnName || m?.shortName || '',
+          currency: m?.currency || (market === 'hk' ? 'HKD' : market === 'cn' ? 'CNY' : 'USD'),
         };
       }
       const tickerPath =
@@ -792,8 +862,8 @@
     }
 
     async fetchOlderKlines(market, symbol, interval, endTimeMs, limit = 400, refFirstCandle = null) {
-      if (market === 'us') {
-        // US full history is loaded in full on initial /api/history call (IPO-to-present daily / 2y hourly / 60d intraday)
+      if (isStockMarket(market)) {
+        // Stock full history is loaded in full on initial /api/history call
         return [];
       }
       const ep = market === 'futures' ? 'fapi/v1/klines' : 'api/v3/klines';
@@ -906,7 +976,7 @@
           }
         }
 
-        if (!candles && market !== 'us') {
+        if (!candles && !isStockMarket(market)) {
           const ep = market === 'futures' ? 'fapi/v1/klines' : 'api/v3/klines';
           const query = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
           try {
@@ -1011,7 +1081,7 @@
           }
         }
 
-        if (!candles && market !== 'us') {
+        if (!candles && !isStockMarket(market)) {
           const ep = market === 'futures' ? 'fapi/v1/klines' : 'api/v3/klines';
           const query = `${ep}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
           try {
@@ -1075,7 +1145,7 @@
       const reqId = ++this.currentReqId;
       const cacheKey = `${market}_${symbol}_${interval}_${prepost ? 1 : 0}`;
 
-      const freshTtl = market === 'us' ? 90_000 : (interval === '1d' || interval === '1w' || interval === '1M' ? 90_000 : 45_000);
+      const freshTtl = isStockMarket(market) ? 90_000 : (interval === '1d' || interval === '1w' || interval === '1M' ? 90_000 : 45_000);
       const warmTtl = 600_000;
 
       let candles = null;
@@ -1181,36 +1251,40 @@
         }, 420);
       }
 
-      if (market === 'us') {
+      if (isStockMarket(market)) {
         if (usMeta && onTickerMeta) onTickerMeta(usMeta);
-        const stateText = prepost
-          ? '美股含盘前盘后'
-          : usMeta?.marketState === 'REGULAR'
-            ? '美股盘中实时'
-            : usMeta?.marketState === 'PRE'
-              ? '美股盘前'
-              : usMeta?.marketState === 'POST'
-                ? '美股盘后'
-                : '美股 Yahoo 行情';
+        const stateText = market === 'hk'
+          ? '港股实时行情'
+          : market === 'cn'
+            ? 'A股实时行情'
+            : prepost
+              ? '美股含盘前盘后'
+              : usMeta?.marketState === 'REGULAR'
+                ? '美股盘中实时'
+                : usMeta?.marketState === 'PRE'
+                  ? '美股盘前'
+                  : usMeta?.marketState === 'POST'
+                    ? '美股盘后'
+                    : '美股 Yahoo 行情';
         if (onStatus) onStatus('live', stateText);
-        // Poll live US quote every 6s when visible, or gently every ~12s when hidden (keeps tab title & price alerts live)
-        let usPollInFlight = false;
-        let lastUsPollTs = Date.now();
+        // Poll live stock quote every 6s when visible, or gently every ~12s when hidden (keeps tab title & price alerts live)
+        let stkPollInFlight = false;
+        let lastStkPollTs = Date.now();
         this.pollTimer = setInterval(async () => {
-          if (reqId !== this.currentReqId || usPollInFlight) return;
+          if (reqId !== this.currentReqId || stkPollInFlight) return;
           const hidden = typeof document !== 'undefined' && document.hidden;
           const now = Date.now();
-          if (hidden && now - lastUsPollTs < 11_500) return;
-          usPollInFlight = true;
-          lastUsPollTs = now;
+          if (hidden && now - lastStkPollTs < 11_500) return;
+          stkPollInFlight = true;
+          lastStkPollTs = now;
           try {
-            const m = await this.fetchTickerMeta('us', symbol, prepost);
+            const m = await this.fetchTickerMeta(market, symbol, prepost);
             if (reqId !== this.currentReqId || !m || !m.lastPrice) return;
             if (onTickerMeta) onTickerMeta(m);
             if (onTradeTick) onTradeTick(m.lastPrice, 0, Date.now());
           } catch (_) {
           } finally {
-            usPollInFlight = false;
+            stkPollInFlight = false;
           }
         }, 6000);
         return { candles, isLive: true, sources: historySources, meta: usMeta, fromCache };

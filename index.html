@@ -44,10 +44,12 @@
           <span class="sym-caret">▾</span>
         </button>
 
-        <div class="seg-group market-seg" id="marketTypeGroup" title="切换币安 U本位永续 / 现货 / 美股全历史">
+        <div class="seg-group market-seg" id="marketTypeGroup" title="切换币安永续 / 现货 / 美股 / 港股 / A股">
           <button class="seg-btn active" data-market="futures">永续</button>
           <button class="seg-btn" data-market="spot">现货</button>
           <button class="seg-btn" data-market="us">美股</button>
+          <button class="seg-btn" data-market="hk">港股</button>
+          <button class="seg-btn" data-market="cn">A股</button>
         </div>
 
         <!-- Compact Live Quote -->
@@ -944,7 +946,8 @@
               <button type="button" class="seg-btn" data-wl-filter="futures">永续</button>
               <button type="button" class="seg-btn" data-wl-filter="spot">现货</button>
               <button type="button" class="seg-btn" data-wl-filter="us">美股</button>
-              <button type="button" class="seg-btn wl-push-tab" data-wl-filter="push" title="Telegram 24h 推送监控列表">推送<em id="wlPushTabCnt"></em></button>
+              <button type="button" class="seg-btn" data-wl-filter="hk">港股</button>
+              <button type="button" class="seg-btn" data-wl-filter="cn">A股</button>
               <button type="button" class="seg-btn wl-res-tab" data-wl-filter="resonance" title="仅查看 1h / 4h / 1d 三周期同向共振标的">共振<em id="wlResTabCnt"></em></button>
             </div>
           </div>
@@ -1199,10 +1202,12 @@
           <button class="modal-close-btn" id="symbolModalClose" title="关闭 (ESC)">✕</button>
         </div>
         <div class="modal-tabs-row">
-          <div class="seg-group modal-market-seg" id="modalMarketGroup" title="切换搜索市场（永续 / 现货 / 美股）">
+          <div class="seg-group modal-market-seg" id="modalMarketGroup" title="切换搜索市场（永续 / 现货 / 美股 / 港股 / A股）">
             <button type="button" class="seg-btn active" data-modal-market="futures">永续</button>
             <button type="button" class="seg-btn" data-modal-market="spot">现货</button>
             <button type="button" class="seg-btn" data-modal-market="us">美股</button>
+            <button type="button" class="seg-btn" data-modal-market="hk">港股</button>
+            <button type="button" class="seg-btn" data-modal-market="cn">A股</button>
           </div>
           <div class="modal-tabs" id="symbolFilterTabs">
             <button class="modal-tab active" data-filter="all">全部成交额</button>

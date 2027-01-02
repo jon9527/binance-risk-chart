@@ -6,6 +6,7 @@ Run offline unit + HTTP static/cache tests:
 Run including live Binance/Yahoo end-to-end API tests:
     RUN_LIVE_TESTS=1 python3 -m unittest discover -s tests -v
 """
+import datetime
 import gzip
 import json
 import math
@@ -377,6 +378,194 @@ class TestLiveEndpoints(unittest.TestCase):
         self.assertEqual(st_m, 200)
         tfs = {x['tf'] for x in d_m['timeframes']}
         self.assertTrue({'15m', '1h', '4h', '1d'}.issubset(tfs))
+
+
+class TestHkCnStockEngine(unittest.TestCase):
+    def test_symbol_normalization_and_upstream_mappings(self):
+        self.assertEqual(server.normalize_stock_symbol('hk', '700'), '00700')
+        self.assertEqual(server.normalize_stock_symbol('hk', '0700.HK'), '00700')
+        self.assertEqual(server.normalize_stock_symbol('hk', '^HSI'), 'HSI')
+        self.assertEqual(server.normalize_stock_symbol('hk', 'HSTECH.HK'), 'HSTECH')
+        self.assertEqual(server.stock_to_yahoo_ticker('hk', '00700'), '0700.HK')
+        self.assertEqual(server.stock_to_yahoo_ticker('hk', '09988'), '9988.HK')
+        self.assertEqual(server.stock_to_yahoo_ticker('hk', 'HSI'), '^HSI')
+        self.assertEqual(server.stock_to_yahoo_ticker('hk', 'HSTECH'), 'HSTECH.HK')
+        self.assertEqual(server.stock_to_tencent_code('hk', '00700'), 'hk00700')
+        self.assertEqual(server.stock_to_tencent_code('hk', 'HSTECH'), 'hkHSTECH')
+
+        # SH000001 (上证指数) vs SZ000001 (平安银行) must never collide
+        self.assertEqual(server.normalize_stock_symbol('cn', 'SH000001'), 'SH000001')
+        self.assertEqual(server.normalize_stock_symbol('cn', 'SZ000001'), 'SZ000001')
+        self.assertEqual(server.normalize_stock_symbol('cn', '600519.SS'), 'SH600519')
+        self.assertEqual(server.normalize_stock_symbol('cn', '300750.SZ'), 'SZ300750')
+        self.assertEqual(server.stock_to_yahoo_ticker('cn', 'SH600519'), '600519.SS')
+        self.assertEqual(server.stock_to_yahoo_ticker('cn', 'SZ300750'), '300750.SZ')
+        self.assertEqual(server.stock_to_tencent_code('cn', 'SH600519'), 'sh600519')
+
+    def test_yahoo_proportional_qfq_and_flat_close_filter(self):
+        fake = {
+            'timestamp': [1700000000, 1700086400],
+            'indicators': {
+                'quote': [{
+                    'open': [100.0, 100.0],
+                    'high': [110.0, 100.0],
+                    'low': [95.0, 100.0],
+                    'close': [105.0, 100.0],
+                    'volume': [50000, 0],
+                }],
+                'adjclose': [{'adjclose': [52.5, 100.0]}],
+            },
+        }
+        qfq = server.parse_yahoo_chart_result(fake, normalize_day=True, adjust_qfq=True)
+        self.assertEqual(len(qfq), 2)
+        # ratio = 52.5 / 105.0 = 0.5 -> strictly positive proportional adjustment
+        self.assertAlmostEqual(qfq[0][1], 50.0, places=4)
+        self.assertAlmostEqual(qfq[0][2], 55.0, places=4)
+        self.assertAlmostEqual(qfq[0][3], 47.5, places=4)
+        self.assertAlmostEqual(qfq[0][4], 52.5, places=4)
+
+        # drop_flat_close drops zero-volume closing phantom tick after active bar, but keeps zero-vol index bars
+        filtered = server.parse_yahoo_chart_result(fake, normalize_day=False, drop_flat_close=True)
+        self.assertEqual(len(filtered), 1)
+        fake_idx = {
+            'timestamp': [1700000000, 1700003600],
+            'indicators': {'quote': [{'open': [20000.0, 20000.0], 'high': [20100.0, 20000.0], 'low': [19950.0, 20000.0], 'close': [20000.0, 20000.0], 'volume': [0, 0]}]},
+        }
+        kept_idx = server.parse_yahoo_chart_result(fake_idx, normalize_day=False, drop_flat_close=True)
+        self.assertEqual(len(kept_idx), 2)
+
+    def test_tencent_daily_minute_and_quote_parsers(self):
+        # Tencent order is [date, open, close, high, low, volume]
+        bars = server._parse_tencent_daily_payload([
+            ['2026-12-31', '1567.90', '1568.00', '1576.00', '1555.88', '28825'],
+        ])
+        self.assertIsNotNone(bars)
+        self.assertEqual(len(bars), 1)
+        self.assertEqual(bars[0][1:], [1567.90, 1576.00, 1555.88, 1568.00, 28825.0])
+
+        # Negative additive qfq prices must return None so caller falls back to positive prices
+        bad = server._parse_tencent_daily_payload([
+            ['2014-07-11', '-197.51', '-190.00', '-185.00', '-200.00', '1000'],
+        ])
+        self.assertIsNone(bad)
+
+        # Tencent mkline close timestamp 202612311030 UTC+8 -> open timestamp 09:30 UTC+8 (01:30 UTC)
+        mbars = server._parse_tencent_minute_payload([
+            ['202612311030', '1567.90', '1562.21', '1575.90', '1559.11', '10088'],
+        ], 3_600_000)
+        self.assertEqual(len(mbars), 1)
+        expected_open_ms = int(datetime.datetime(2026, 12, 31, 1, 30, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+        self.assertEqual(mbars[0][0], expected_open_ms)
+        self.assertEqual(mbars[0][1:], [1567.90, 1575.90, 1559.11, 1562.21, 10088.0])
+
+        # Quote turnover units: CN (万元 -> 元) vs HK stock (港元) vs HK index (万港元 -> 港元)
+        parts_cn = [''] * 40
+        parts_cn[1], parts_cn[3], parts_cn[4], parts_cn[5], parts_cn[6] = '贵州茅台', '1568.00', '1568.00', '1567.90', '28825'
+        parts_cn[30], parts_cn[32], parts_cn[33], parts_cn[34], parts_cn[37] = '20261231161459', '0.00', '1576.00', '1555.88', '451342'
+        q_cn = server._parse_tencent_quote_line('cn', 'SH600519', parts_cn)
+        self.assertEqual(q_cn['cnName'], '贵州茅台')
+        self.assertAlmostEqual(q_cn['quoteVolume'], 4_513_420_000.0)
+        self.assertEqual(q_cn['tradeDate'], '2026-12-31')
+
+        parts_hk = [''] * 40
+        parts_hk[1], parts_hk[3], parts_hk[4], parts_hk[5], parts_hk[6] = '腾讯控股', '350.60', '352.80', '350.00', '11393768'
+        parts_hk[30], parts_hk[32], parts_hk[33], parts_hk[34], parts_hk[37] = '2026/12/31 11:59:59', '-0.62', '354.40', '346.40', '3980608732.42'
+        q_hk = server._parse_tencent_quote_line('hk', '00700', parts_hk)
+        self.assertEqual(q_hk['cnName'], '腾讯控股')
+        self.assertAlmostEqual(q_hk['quoteVolume'], 3_980_608_732.42)
+
+        # Daily quote overlay updates same-day bar and appends new trading day cleanly
+        updated = server._overlay_tencent_quote_on_daily(bars, {
+            'lastPrice': 1580.0, 'openPrice': 1567.9, 'highPrice': 1582.0, 'lowPrice': 1555.0,
+            'shareVolume': 30000, 'tradeDate': '2026-12-31',
+        })
+        self.assertEqual(len(updated), 1)
+        self.assertEqual(updated[0][4], 1580.0)
+        self.assertEqual(updated[0][2], 1582.0)
+        appended = server._overlay_tencent_quote_on_daily(bars, {
+            'lastPrice': 1590.0, 'openPrice': 1575.0, 'highPrice': 1595.0, 'lowPrice': 1570.0,
+            'shareVolume': 12000, 'tradeDate': '2027-01-04',
+        })
+        self.assertEqual(len(appended), 2)
+        self.assertEqual(appended[-1][4], 1590.0)
+
+    def test_yahoo_cn_session_normalizer_and_minute_filter(self):
+        tz8 = datetime.timezone(datetime.timedelta(hours=8))
+        def mk(hh, mm, o, h, l, c, v):
+            ts = int(datetime.datetime(2026, 12, 31, hh, mm, tzinfo=tz8).timestamp() * 1000)
+            return [ts, o, h, l, c, v]
+
+        # 7 raw Yahoo CN 60m bars -> exactly 4 standard A-share hourly bars (09:30, 10:30, 13:00, 14:00)
+        raw_yh = [
+            mk(9, 30, 100, 105, 99, 104, 100),
+            mk(10, 30, 104, 106, 102, 103, 80),
+            mk(11, 30, 103, 103, 103, 103, 0),
+            mk(12, 30, 103, 107, 102, 106, 60),
+            mk(13, 30, 106, 109, 105, 108, 70),
+            mk(14, 30, 108, 110, 107, 109, 90),
+            mk(15, 0, 109, 109, 109, 109, 0),
+        ]
+        norm = server._normalize_yahoo_cn_hourly(raw_yh)
+        self.assertEqual(len(norm), 4)
+        slots = [datetime.datetime.fromtimestamp(b[0] / 1000.0, tz8).strftime('%H:%M') for b in norm]
+        self.assertEqual(slots, ['09:30', '10:30', '13:00', '14:00'])
+        # 14:00 slot merges 13:30 + 14:30 + 15:00 cleanly
+        self.assertEqual(norm[3][1], 106)
+        self.assertEqual(norm[3][2], 110)
+        self.assertEqual(norm[3][3], 105)
+        self.assertEqual(norm[3][4], 109)
+
+        # Minute filter keeps [09:30, 11:30) and [13:00, 15:00), drops lunch and closing auction ticks
+        raw_min = [mk(9, 30, 1, 2, 1, 2, 10), mk(11, 15, 1, 2, 1, 2, 10), mk(11, 30, 2, 2, 2, 2, 0),
+                   mk(12, 30, 2, 2, 2, 2, 0), mk(13, 0, 2, 3, 2, 3, 10), mk(14, 45, 2, 3, 2, 3, 10), mk(15, 0, 3, 3, 3, 3, 0)]
+        kept = server._filter_yahoo_cn_minutes(raw_min)
+        self.assertEqual([datetime.datetime.fromtimestamp(b[0] / 1000.0, tz8).strftime('%H:%M') for b in kept],
+                         ['09:30', '11:15', '13:00', '14:45'])
+
+        # Volume unit alignment: Yahoo shares (100x) -> Tencent lots (手)
+        older_v = [[1000, 10, 11, 9, 10.5, 500000.0], [2000, 10.5, 11, 10, 10.8, 600000.0]]
+        primary_v = [[3000, 10.8, 11.2, 10.6, 11.0, 5500.0], [4000, 11.0, 11.3, 10.9, 11.1, 6100.0]]
+        aligned_v = server._align_cn_backfill_volume(older_v, primary_v)
+        self.assertAlmostEqual(aligned_v[0][5], 5000.0, places=2)
+        self.assertAlmostEqual(aligned_v[1][5], 6000.0, places=2)
+
+    def test_hk_session_normalizer_and_intraday_qfq_adjustment(self):
+        tz8 = datetime.timezone(datetime.timedelta(hours=8))
+        def mk(day, hh, mm, o, h, l, c, v):
+            ts = int(datetime.datetime(2026, 12, day, hh, mm, tzinfo=tz8).timestamp() * 1000)
+            return [ts, o, h, l, c, v]
+
+        # HK 12:30 -> 13:00 afternoon open; 12:06 half-day close folded into 11:30
+        hk_raw = [
+            mk(30, 9, 30, 347, 354, 345, 354, 6000),
+            mk(30, 10, 30, 354, 356, 353, 355, 2800),
+            mk(30, 11, 30, 355, 356, 354, 354.6, 700),
+            mk(30, 12, 30, 354.6, 357.4, 354.2, 356.6, 1400),
+            mk(30, 13, 30, 356.6, 356.6, 353.4, 354.4, 1400),
+            mk(30, 14, 30, 354.4, 354.8, 353.0, 354.2, 1700),
+            mk(30, 15, 30, 354.2, 354.2, 352.8, 352.8, 1200),
+            mk(31, 9, 30, 350.2, 354.4, 346.4, 349.0, 5400),
+            mk(31, 10, 30, 348.8, 350.4, 347.6, 348.4, 2800),
+            mk(31, 12, 6, 348.6, 350.6, 347.8, 350.6, 3100),
+        ]
+        norm = server._normalize_yahoo_hk_hourly(hk_raw)
+        slots = [datetime.datetime.fromtimestamp(b[0] / 1000.0, tz8).strftime('%d-%H:%M') for b in norm]
+        self.assertIn('30-13:00', slots)
+        self.assertNotIn('30-12:30', slots)
+        self.assertIn('31-11:30', slots)
+        self.assertNotIn('31-12:06', slots)
+
+        # HK 4h session resampling -> 09:30 AM & 13:00 PM bars
+        bars_4h = server._resample_hk_session_bars(norm, '4h')
+        self.assertEqual(len(bars_4h), 3)  # Dec 30 AM, Dec 30 PM, Dec 31 AM
+        self.assertEqual(datetime.datetime.fromtimestamp(bars_4h[0][0] / 1000.0, tz8).strftime('%H:%M'), '09:30')
+        self.assertEqual(datetime.datetime.fromtimestamp(bars_4h[1][0] / 1000.0, tz8).strftime('%H:%M'), '13:00')
+
+        # Intraday proportional dividend qfq adjustment removes ex-dividend cliff cleanly
+        qfq_applied = server._apply_qfq_factors_to_intraday(norm[:2], {'2026-12-30': 0.95})
+        self.assertAlmostEqual(qfq_applied[0][4], round(354 * 0.95, 4), places=4)
+        self.assertGreaterEqual(qfq_applied[0][2], max(qfq_applied[0][1], qfq_applied[0][4]))
+        self.assertLessEqual(qfq_applied[0][3], min(qfq_applied[0][1], qfq_applied[0][4]))
 
 
 if __name__ == '__main__':

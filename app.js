@@ -38,13 +38,35 @@
   let isHydratingSymbol = false;
   let vpsProfileSyncTimer = null;
 
+  const VALID_MARKETS = new Set(['futures', 'spot', 'us', 'hk', 'cn']);
+  function normalizeMarket(m) {
+    return VALID_MARKETS.has(m) ? m : 'futures';
+  }
+  function isStockMarket(m) {
+    return m === 'us' || m === 'hk' || m === 'cn';
+  }
+  function isSimSupportedMarket(m) {
+    return m === 'futures' || m === 'spot' || m === 'us';
+  }
+  function getMarketCurrencySymbol(m) {
+    if (m === 'hk') return 'HK$';
+    if (m === 'cn') return '¥';
+    return '$';
+  }
+  function getMarketBadgeCountText(m, list) {
+    if (m === 'us') return '全美股';
+    if (m === 'hk') return '全港股';
+    if (m === 'cn') return '全A股';
+    return Array.isArray(list) && list.length ? `${list.length} 对` : '全部';
+  }
+
   function normalizeWatchlistItems(raw) {
     if (!Array.isArray(raw)) return [];
     const seen = new Set();
     const out = [];
     for (const item of raw) {
       if (!item || typeof item !== 'object') continue;
-      const mkt = item.market === 'spot' || item.market === 'us' ? item.market : 'futures';
+      const mkt = normalizeMarket(item.market);
       const sym = String(item.symbol || '').trim().toUpperCase();
       if (!sym) continue;
       const key = `${mkt}:${sym}`;
@@ -102,11 +124,15 @@
   }
 
   // ---------------- State ----------------
+  const initMarket = normalizeMarket(saved.market || 'futures');
   const state = {
-    market: saved.market || 'futures',
-    symbol: saved.symbol || 'BTCUSDT',
-    lastCryptoSymbol: saved.lastCryptoSymbol || (saved.market === 'us' ? 'BTCUSDT' : saved.symbol || 'BTCUSDT'),
+    market: initMarket,
+    symbol: saved.symbol || (initMarket === 'hk' ? '00700' : initMarket === 'cn' ? 'SH000001' : initMarket === 'us' ? 'NVDA' : 'BTCUSDT'),
+    lastCryptoSymbol: saved.lastCryptoSymbol || (isStockMarket(initMarket) ? 'BTCUSDT' : saved.symbol || 'BTCUSDT'),
+    lastStockMarket: ['us', 'hk', 'cn'].includes(saved.lastStockMarket) ? saved.lastStockMarket : (isStockMarket(initMarket) ? initMarket : 'us'),
     lastUsSymbol: saved.lastUsSymbol || 'NVDA',
+    lastHkSymbol: saved.lastHkSymbol || '00700',
+    lastCnSymbol: saved.lastCnSymbol || 'SH000001',
     interval: saved.interval || '1h',
     candleStyle: saved.candleStyleV3 || 'hollow', // 'hollow' (绿空心涨/红实心跌) | 'classic' | 'mono'
     chartTheme: saved.chartTheme || 'dark', // 'dark' | 'light'
@@ -156,8 +182,16 @@
     usPinnedTabs: Array.isArray(saved.usPinnedTabs) && saved.usPinnedTabs.length
       ? saved.usPinnedTabs
       : ['NVDA', 'AAPL', 'TSLA', 'SPY', 'QQQ', 'COIN'],
+    hkPinnedTabs: Array.isArray(saved.hkPinnedTabs) && saved.hkPinnedTabs.length
+      ? saved.hkPinnedTabs
+      : ['HSI', 'HSTECH', '00700', '09988', '01810', '03690'],
+    cnPinnedTabs: Array.isArray(saved.cnPinnedTabs) && saved.cnPinnedTabs.length
+      ? saved.cnPinnedTabs
+      : ['SH000001', 'SH000300', 'SZ399006', 'SH600519', 'SZ300750', 'SH510300'],
     watchlist: buildInitialWatchlist(saved, symbolProfiles),
-    watchlistFilter: ['all', 'futures', 'spot', 'us', 'push'].includes(saved.watchlistFilter) ? saved.watchlistFilter : 'all',
+    watchlistFilter: ['all', 'futures', 'spot', 'us', 'hk', 'cn'].includes(saved.watchlistFilter)
+      ? saved.watchlistFilter
+      : 'all',
     watchlistSort: 'none', // 'none' | 'desc' | 'asc'
     watchlistUpdatedAt: Number(saved.watchlistUpdatedAt) || Number(symbolProfiles.__watchlist__?.updatedAt) || 0,
     pushList: buildInitialPushList(saved, symbolProfiles),
@@ -272,7 +306,7 @@
   }
 
   function getDefaultProfileForMarket(market) {
-    if (market === 'us') {
+    if (isStockMarket(market)) {
       return {
         accountBalance: 1000,
         syncBalanceToPos: true,
@@ -340,7 +374,7 @@
     const n = state.candles.length;
     if (!n) return null;
     if (idx >= 0 && idx < n) return state.candles[idx].time;
-    if (state.market === 'us' && state.interval === '1d' && idx >= n) {
+    if (isStockMarket(state.market) && state.interval === '1d' && idx >= n) {
       let curMs = state.candles[n - 1].time;
       let rem = Math.round(idx - (n - 1));
       while (rem > 0) {
@@ -817,7 +851,10 @@
           market: state.market,
           symbol: state.symbol,
           lastCryptoSymbol: state.lastCryptoSymbol,
+          lastStockMarket: state.lastStockMarket,
           lastUsSymbol: state.lastUsSymbol,
+          lastHkSymbol: state.lastHkSymbol,
+          lastCnSymbol: state.lastCnSymbol,
           interval: state.interval,
           candleStyleV3: state.candleStyle,
           chartTheme: state.chartTheme,
@@ -831,6 +868,8 @@
           activeRailTab: state.drawerTab || 'watchlist',
           pinnedTabs: state.pinnedTabs,
           usPinnedTabs: state.usPinnedTabs,
+          hkPinnedTabs: state.hkPinnedTabs,
+          cnPinnedTabs: state.cnPinnedTabs,
           watchlist: state.watchlist,
           watchlistFilter: state.watchlistFilter,
           watchlistUpdatedAt: state.watchlistUpdatedAt,
@@ -1297,7 +1336,7 @@
   }
 
   function getBaseAssetUnit() {
-    if (state.market === 'us') return '股';
+    if (isStockMarket(state.market)) return '股';
     const sym = String(state.symbol || '');
     return sym.endsWith('USDT') ? sym.slice(0, -4) : sym;
   }
@@ -4514,8 +4553,8 @@
       state.calcMode === 'fixed_position'
         ? state.market === 'spot'
           ? '现货 1x'
-          : state.market === 'us'
-            ? `美股 ${m.effLeverage.toFixed(0)}x`
+          : isStockMarket(state.market)
+            ? `${getMarketDisplayLabel(state.market)} ${m.effLeverage.toFixed(0)}x`
             : `永续 ${m.effLeverage.toFixed(0)}x`
         : '自动仓';
     const openPrefix = tool.isOpen ? '🔔 ' : '';
@@ -5678,7 +5717,9 @@
   function syncLiveDocTitle(price, force = false) {
     if (!Number.isFinite(price) || price <= 0) return;
     const sym = state.symbol;
-    const nextTitle = `${fmtPrice(price)} · ${sym} · RiskChart Pro`;
+    const cnName = (state.market === 'hk' || state.market === 'cn') ? getStockCnName(state.market, sym) : '';
+    const titleSym = cnName ? `${cnName}(${sym.replace(/^(SH|SZ|BJ)/, '')})` : sym;
+    const nextTitle = `${fmtPrice(price)} · ${titleSym} · RiskChart Pro`;
     if (nextTitle === lastDocTitle) {
       pendingDocTitlePrice = null;
       return;
@@ -5733,7 +5774,15 @@
       el.tickerChangePct.className = `ticker-pct ${pct >= 0 ? 'up' : 'down'}`;
       el.tickerHigh24.textContent = fmtPrice(meta.highPrice);
       el.tickerLow24.textContent = fmtPrice(meta.lowPrice);
-      el.tickerVol24.textContent = `$${fmtCompact(meta.quoteVolume)}`;
+      el.tickerVol24.textContent = meta.quoteVolume > 0 ? `${getMarketCurrencySymbol(state.market)}${fmtCompact(meta.quoteVolume)}` : '--';
+      if ((state.market === 'hk' || state.market === 'cn') && (meta.cnName || meta.shortName)) {
+        const cn = meta.cnName || meta.shortName;
+        const curQ = wlQuoteMap.get(`${state.market}:${state.symbol}`);
+        if (!curQ || !curQ.cnName) {
+          wlQuoteMap.set(`${state.market}:${state.symbol}`, { ...(curQ || {}), cnName: cn });
+        }
+        el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol, state.market);
+      }
 
       if (state.market === 'futures' && meta.fundingRate !== null) {
         el.tickerFundingWrap.classList.remove('hidden');
@@ -5756,8 +5805,10 @@
   }
 
   function updateOhlcBar(idx) {
-    const mktLabel = state.market === 'futures' ? '永续' : state.market === 'us' ? '美股' : '现货';
-    el.ohlcSymbol.textContent = `${state.symbol} · ${state.interval} (${mktLabel})`;
+    const mktLabel = getMarketDisplayLabel(state.market);
+    const cnHint = (state.market === 'hk' || state.market === 'cn') ? getStockCnName(state.market, state.symbol) : '';
+    const titlePrefix = cnHint ? `${cnHint} ${state.symbol}` : state.symbol;
+    el.ohlcSymbol.textContent = `${titlePrefix} · ${state.interval} (${mktLabel})`;
     const c = state.candles[idx];
     if (!c) return;
     el.ohlcO.textContent = fmtPrice(c.open);
@@ -5848,6 +5899,8 @@
   function getMarketDisplayLabel(mkt) {
     if (mkt === 'futures') return '永续';
     if (mkt === 'spot') return '现货';
+    if (mkt === 'hk') return '港股';
+    if (mkt === 'cn') return 'A股';
     return '美股';
   }
 
@@ -5875,7 +5928,7 @@
   }
 
   function addToPushList(market, symbol, silent = false) {
-    const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+    const mkt = normalizeMarket(market);
     const sym = String(symbol || '').trim().toUpperCase();
     if (!sym || isInPushList(mkt, sym)) return false;
     state.pushList.push({ market: mkt, symbol: sym });
@@ -5888,13 +5941,13 @@
     renderTgPushChips();
     syncWatchlistLiveStream();
     if (!silent) {
-      showToast(`🔔 已加入推送列表：${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`);
+      showToast(`🔔 已加入推送列表：${getTabDisplayLabel(sym, mkt)}（${getMarketDisplayLabel(mkt)}）`);
     }
     return true;
   }
 
   function removeFromPushList(market, symbol, silent = false) {
-    const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+    const mkt = normalizeMarket(market);
     const sym = String(symbol || '').trim().toUpperCase();
     const prevLen = state.pushList.length;
     state.pushList = state.pushList.filter((x) => !(x.market === mkt && x.symbol === sym));
@@ -5904,7 +5957,7 @@
     renderTgPushChips();
     syncWatchlistLiveStream();
     if (!silent) {
-      showToast(`已移出推送列表：${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`);
+      showToast(`已移出推送列表：${getTabDisplayLabel(sym, mkt)}（${getMarketDisplayLabel(mkt)}）`);
     }
     return true;
   }
@@ -5957,7 +6010,7 @@
   }
 
   function addToWatchlist(market, symbol, silent = false) {
-    const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+    const mkt = normalizeMarket(market);
     const sym = String(symbol || '').trim().toUpperCase();
     if (!sym || isInWatchlist(mkt, sym)) return false;
     state.watchlist.push({ market: mkt, symbol: sym });
@@ -5965,13 +6018,13 @@
     renderWatchlistPanel();
     syncWatchlistLiveStream();
     if (!silent) {
-      showToast(`★ 已收藏 ${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`);
+      showToast(`★ 已收藏 ${getTabDisplayLabel(sym, mkt)}（${getMarketDisplayLabel(mkt)}）`);
     }
     return true;
   }
 
   function removeFromWatchlist(market, symbol, silent = false) {
-    const mkt = market === 'spot' || market === 'us' ? market : 'futures';
+    const mkt = normalizeMarket(market);
     const sym = String(symbol || '').trim().toUpperCase();
     const removedIdx = state.watchlist.findIndex((x) => x.market === mkt && x.symbol === sym);
     if (removedIdx < 0) return false;
@@ -5981,7 +6034,7 @@
     syncWatchlistLiveStream();
     if (!silent) {
       showToast(
-        `已取消收藏 ${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`,
+        `已取消收藏 ${getTabDisplayLabel(sym, mkt)}（${getMarketDisplayLabel(mkt)}）`,
         false,
         {
           label: '撤销',
@@ -5993,7 +6046,7 @@
               saveWatchlistAndSync();
               renderWatchlistPanel();
               syncWatchlistLiveStream();
-              showToast(`已恢复自选 ${getTabDisplayLabel(sym)}（${getMarketDisplayLabel(mkt)}）`);
+              showToast(`已恢复自选 ${getTabDisplayLabel(sym, mkt)}（${getMarketDisplayLabel(mkt)}）`);
             }
           },
         }
@@ -6017,6 +6070,12 @@
     if (market === 'us') {
       if (n >= 1000) return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       if (n >= 1) return n.toFixed(2);
+      return n.toFixed(4);
+    }
+    if (market === 'hk' || market === 'cn') {
+      if (n >= 1000) return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (n >= 10) return n.toFixed(2);
+      if (n >= 1) return n.toFixed(3);
       return n.toFixed(4);
     }
     if (n >= 1000) return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -6191,12 +6250,48 @@
     '1000PEPEUSDT': 'Pepe',
   };
 
-  function getWatchlistDisplayCn(market, symbol, quoteCn) {
-    if (quoteCn) return quoteCn;
+  const HK_CN_NAMES = {
+    HSI: '恒生指数', HSTECH: '恒生科技', HSCEI: '国企指数',
+    '00700': '腾讯控股', '09988': '阿里巴巴', '03690': '美团-W', '01810': '小米集团',
+    '09618': '京东集团', '09888': '百度集团', '09999': '网易-S', '01024': '快手-W',
+    '09626': '哔哩哔哩', '00981': '中芯国际', '01347': '华虹半导体', '00992': '联想集团',
+    '01211': '比亚迪股份', '02015': '理想汽车', '09868': '小鹏汽车', '09866': '蔚来-SW',
+    '00175': '吉利汽车', '09992': '泡泡玛特', '02020': '安踏体育', '06690': '海尔智家',
+    '00388': '香港交易所', '00005': '汇丰控股', '01299': '友邦保险', '02318': '中国平安',
+    '03968': '招商银行', '00939': '建设银行', '01398': '工商银行', '00941': '中国移动',
+    '00883': '中国海油', '02899': '紫金矿业', '02800': '盈富基金', '03033': '南方恒科',
+    '03067': '安硕恒科',
+  };
+
+  const CN_CN_NAMES = {
+    SH000001: '上证指数', SZ399001: '深证成指', SZ399006: '创业板指', SH000300: '沪深300',
+    SH000688: '科创50', SH000016: '上证50', SH000905: '中证500', SH000852: '中证1000',
+    SH510300: '沪深300ETF', SH510050: '上证50ETF', SH510500: '中证500ETF', SZ159915: '创业板ETF',
+    SH588000: '科创50ETF', SH512480: '半导体ETF', SH512880: '证券ETF', SH512010: '医药ETF',
+    SH518880: '黄金ETF', SH688981: '中芯国际', SH688256: '寒武纪', SH688041: '海光信息',
+    SH601138: '工业富联', SZ300308: '中际旭创', SZ002475: '立讯精密', SZ002371: '北方华创',
+    SZ000977: '浪潮信息', SH603501: '韦尔股份', SZ300750: '宁德时代', SZ002594: '比亚迪',
+    SH600519: '贵州茅台', SZ000858: '五粮液', SZ000333: '美的集团', SH600276: '恒瑞医药',
+    SZ300059: '东方财富', SH600030: '中信证券', SH601318: '中国平安', SH600036: '招商银行',
+    SH601398: '工商银行', SH601899: '紫金矿业', SH600900: '长江电力', SH601088: '中国神华',
+    SH601857: '中国石油', SH600941: '中国移动',
+  };
+
+  function getStockCnName(market, symbol) {
+    const q = wlQuoteMap.get(`${market}:${symbol}`);
+    if (q && q.cnName) return q.cnName;
+    if (market === 'hk') return HK_CN_NAMES[symbol] || '';
+    if (market === 'cn') return CN_CN_NAMES[symbol] || '';
     if (market === 'us') {
       const usFallback = { COIN: 'Coinbase', ANT: 'Anthropic', NVDA: '英伟达', AAPL: '苹果', TSLA: '特斯拉', SPY: '标普500 ETF', QQQ: '纳斯达克100 ETF' };
-      return usFallback[symbol] || '--';
+      return usFallback[symbol] || '';
     }
+    return '';
+  }
+
+  function getWatchlistDisplayCn(market, symbol, quoteCn) {
+    if (quoteCn) return quoteCn;
+    if (isStockMarket(market)) return getStockCnName(market, symbol) || '--';
     return CRYPTO_CN_NAMES[symbol] || '--';
   }
 
@@ -6331,11 +6426,15 @@
       if (domRef.loEl.textContent !== s) domRef.loEl.textContent = s;
     }
     if (domRef.volEl && nextVol > 0) {
-      const s = `$${fmtCompact(nextVol)}`;
+      const s = `${getMarketCurrencySymbol(market)}${fmtCompact(nextVol)}`;
       if (domRef.volEl.textContent !== s) domRef.volEl.textContent = s;
     }
     if (domRef.cnEl && nextCn && domRef.cnEl.textContent !== nextCn) {
       domRef.cnEl.textContent = nextCn;
+    }
+    if (domRef.narrowNameEl && nextCn && (market === 'hk' || market === 'cn')) {
+      const shortCn = nextCn.length > 5 ? nextCn.slice(0, 5) : nextCn;
+      if (domRef.narrowNameEl.textContent !== shortCn) domRef.narrowNameEl.textContent = shortCn;
     }
 
     const sig = computeWatchlistSignal(market, symbol);
@@ -6347,7 +6446,7 @@
     }
 
     if (nextVol || nextCn) {
-      const volTip = nextVol ? ` · 24h额 $${fmtCompact(nextVol)}` : '';
+      const volTip = nextVol ? ` · 24h额 ${getMarketCurrencySymbol(market)}${fmtCompact(nextVol)}` : '';
       const cnTip = nextCn ? ` ${nextCn}` : '';
       const nextTitle = `${symbol}${cnTip} (${getMarketDisplayLabel(market)})${volTip}`;
       if (domRef.row.title !== nextTitle) domRef.row.title = nextTitle;
@@ -6377,11 +6476,15 @@
     row.dataset.wlSymbol = item.symbol;
     row.draggable = state.watchlistSort === 'none';
 
-    const baseText = item.market === 'us'
+    const baseCodeText = isStockMarket(item.market)
       ? item.symbol
       : (item.symbol.endsWith('USDT') ? item.symbol.slice(0, -4) : item.symbol);
-    const cnTip = quote?.cnName ? ` ${quote.cnName}` : '';
-    const volTip = quote?.quoteVolume ? ` · 24h额 $${fmtCompact(quote.quoteVolume)}` : '';
+    const cnText = getWatchlistDisplayCn(item.market, item.symbol, quote?.cnName || '');
+    const narrowBaseText = (item.market === 'hk' || item.market === 'cn') && cnText && cnText !== '--'
+      ? (cnText.length > 5 ? cnText.slice(0, 5) : cnText)
+      : baseCodeText;
+    const cnTip = (quote?.cnName || (cnText !== '--' ? cnText : '')) ? ` ${quote?.cnName || cnText}` : '';
+    const volTip = quote?.quoteVolume ? ` · 24h额 ${getMarketCurrencySymbol(item.market)}${fmtCompact(quote.quoteVolume)}` : '';
     row.title = `${item.symbol}${cnTip} (${getMarketDisplayLabel(item.market)})${volTip}`;
 
     const priceStr = quote && quote.lastPrice ? formatWlPrice(quote.lastPrice, item.market) : '--';
@@ -6393,8 +6496,7 @@
     const isPush = isInPushList(item.market, item.symbol);
     const hiStr = quote && quote.highPrice > 0 ? formatWlPrice(quote.highPrice, item.market) : '--';
     const loStr = quote && quote.lowPrice > 0 ? formatWlPrice(quote.lowPrice, item.market) : '--';
-    const volStr = quote && quote.quoteVolume > 0 ? `$${fmtCompact(quote.quoteVolume)}` : '--';
-    const cnText = getWatchlistDisplayCn(item.market, item.symbol, quote?.cnName || '');
+    const volStr = quote && quote.quoteVolume > 0 ? `${getMarketCurrencySymbol(item.market)}${fmtCompact(quote.quoteVolume)}` : '--';
     const sig = computeWatchlistSignal(item.market, item.symbol);
     const ov = wlOverviewMap.get(key);
     const has7d = ov && Number.isFinite(ov.pct7d);
@@ -6403,6 +6505,9 @@
     const has30d = ov && Number.isFinite(ov.pct30d);
     const pct30dStr = has30d ? `${ov.pct30d >= 0 ? '+' : ''}${ov.pct30d.toFixed(2)}%` : '--';
     const pct30dCls = has30d ? (ov.pct30d >= 0 ? 'up' : 'down') : '';
+    const baseInner = (item.market === 'hk' || item.market === 'cn')
+      ? `<span class="wl-base-narrow">${narrowBaseText}</span><span class="wl-base-code">${baseCodeText}</span>`
+      : baseCodeText;
     row.innerHTML = `
       <div class="wl-row-left">
         <button type="button" class="wl-star-btn ${isFav ? 'is-fav' : ''}" data-wl-star="${key}" title="${isFav ? '点击取消收藏（移出自选）' : '点击加入自选'}">
@@ -6415,7 +6520,7 @@
             <path d="M8 2.2a3.6 3.6 0 00-3.6 3.6v2.3L3.2 10.2h9.6l-1.2-2.1V5.8A3.6 3.6 0 008 2.2zM6.6 12.2a1.4 1.4 0 002.8 0" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
-        <span class="wl-base">${baseText}</span>
+        <span class="wl-base">${baseInner}</span>
         <span class="wl-mkt-tag ${item.market}">${getMarketDisplayLabel(item.market)}</span>
         <span class="wl-sig-slot"></span>
       </div>
@@ -6444,8 +6549,9 @@
     const riskFsEl = row.querySelector('.wl-risk-col');
     const sparkEl = row.querySelector('.wl-spark-cell');
     const cnEl = row.querySelector('.wl-cn-col');
+    const narrowNameEl = row.querySelector('.wl-base-narrow');
     applyWatchlistSignalDom(sigEl, sig);
-    wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, pct7dEl, pct30dEl, hiEl, loEl, mtfEl, volEl, riskFsEl, sparkEl, cnEl, flashTimer: null });
+    wlRowDomMap.set(key, { row, priceEl, chgEl, sigEl, pct7dEl, pct30dEl, hiEl, loEl, mtfEl, volEl, riskFsEl, sparkEl, cnEl, narrowNameEl, flashTimer: null });
 
     row.addEventListener('pointerenter', () => {
       feed.prefetchChart(item.market, item.symbol, state.interval, state.usPrePost);
@@ -6558,6 +6664,9 @@
     if (!state.wlFullscreen && state.watchlistFilter === 'resonance') {
       state.watchlistFilter = 'all';
     }
+    if (!['all', 'futures', 'spot', 'us', 'hk', 'cn', 'resonance'].includes(state.watchlistFilter)) {
+      state.watchlistFilter = 'all';
+    }
     updateWlResonanceTabCount();
     if (el.wlFilterGroup) {
       el.wlFilterGroup.querySelectorAll('button').forEach((b) => {
@@ -6601,9 +6710,11 @@
             const ov = wlOverviewMap.get(`${x.market}:${x.symbol}`);
             return Boolean(ov && getWlMtfResonance(ov.mtf));
           })
-        : filter === 'all'
-          ? state.watchlist
-          : state.watchlist.filter((x) => x.market === filter);
+        : filter === 'stocks'
+          ? state.watchlist.filter((x) => isStockMarket(x.market))
+          : filter === 'all'
+            ? state.watchlist
+            : state.watchlist.filter((x) => x.market === filter);
 
     el.wlList.innerHTML = '';
     if (!filtered.length) {
@@ -6611,9 +6722,11 @@
         ? '推送品种'
         : filter === 'resonance'
           ? '三周期共振标的'
-          : filter === 'all'
-            ? '交易对'
-            : `${getMarketDisplayLabel(filter)}品种`;
+          : filter === 'stocks'
+            ? '股市品种（美股/港股/A股）'
+            : filter === 'all'
+              ? '交易对'
+              : `${getMarketDisplayLabel(filter)}品种`;
       const empty = document.createElement('div');
       empty.className = 'wl-empty';
       if (filter === 'resonance') {
@@ -6623,7 +6736,11 @@
           ? `<span>推送列表为空（点自选行左侧 🔔 即可加入 TG 推送）</span><button type="button" class="wl-empty-btn">＋ 添加品种到推送列表</button>`
           : `<span>暂无收藏的${mktLabel}</span><button type="button" class="wl-empty-btn">＋ 添加${mktLabel}</button>`;
         empty.querySelector('.wl-empty-btn').addEventListener('click', () => {
-          const preset = (filter === 'all' || filter === 'push') ? state.market : filter;
+          const preset = (filter === 'all' || filter === 'push')
+            ? state.market
+            : filter === 'stocks'
+              ? (isStockMarket(state.market) ? state.market : (state.lastStockMarket || 'us'))
+              : filter;
           openSymbolModal(false, true, preset, filter === 'push');
         });
       }
@@ -6652,12 +6769,20 @@
         frag.appendChild(hdr);
         g.items.forEach((it) => frag.appendChild(createWatchlistRowEl(it)));
       });
-    } else if (filter === 'all' || filter === 'push') {
-      const groups = [
-        { market: 'futures', title: '永续合约' },
-        { market: 'spot', title: '币安现货' },
-        { market: 'us', title: '美股 / ETF' },
-      ];
+    } else if (filter === 'all' || filter === 'push' || filter === 'stocks') {
+      const groups = filter === 'stocks'
+        ? [
+            { market: 'us', title: '美股 / ETF' },
+            { market: 'hk', title: '港股 / 恒指' },
+            { market: 'cn', title: 'A股 / 指数' },
+          ]
+        : [
+            { market: 'futures', title: '永续合约' },
+            { market: 'spot', title: '币安现货' },
+            { market: 'us', title: '美股 / ETF' },
+            { market: 'hk', title: '港股 / 恒指' },
+            { market: 'cn', title: 'A股 / 指数' },
+          ];
       groups.forEach((g) => {
         const items = sortWatchlistSlice(filtered.filter((x) => x.market === g.market));
         if (!items.length) return;
@@ -6693,37 +6818,61 @@
     });
   }
 
+  function rememberLastSymbol(mkt, sym) {
+    if (!sym) return;
+    if (mkt === 'us') state.lastUsSymbol = sym;
+    else if (mkt === 'hk') state.lastHkSymbol = sym;
+    else if (mkt === 'cn') state.lastCnSymbol = sym;
+    else state.lastCryptoSymbol = sym;
+  }
+
+  function getLastSymbolForMarket(mkt) {
+    if (mkt === 'us') return state.lastUsSymbol || 'NVDA';
+    if (mkt === 'hk') return state.lastHkSymbol || '00700';
+    if (mkt === 'cn') return state.lastCnSymbol || 'SH000001';
+    return state.lastCryptoSymbol || 'BTCUSDT';
+  }
+
+  function syncMarketSwitcherUI() {
+    if (!el.marketTypeGroup) return;
+    const mkt = state.market;
+    if (isStockMarket(mkt)) state.lastStockMarket = mkt;
+    el.marketTypeGroup.querySelectorAll('button[data-market]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.market === mkt);
+    });
+  }
+
   function switchMarketAndSymbol(targetMarket, targetSymbol, tickSize = null) {
-    const mkt = targetMarket === 'spot' || targetMarket === 'us' ? targetMarket : 'futures';
+    const mkt = normalizeMarket(targetMarket);
     const sym = String(targetSymbol || '').trim().toUpperCase();
     if (!sym) return;
     if (mkt === state.market && sym === state.symbol) return;
 
     const prevMarket = state.market;
     saveCurrentSymbolProfile(false);
-    if (prevMarket === 'us') state.lastUsSymbol = state.symbol;
-    else state.lastCryptoSymbol = state.symbol;
+    rememberLastSymbol(prevMarket, state.symbol);
 
     state.market = mkt;
     state.symbol = sym;
-    if (mkt === 'us') state.lastUsSymbol = sym;
-    else state.lastCryptoSymbol = sym;
+    rememberLastSymbol(mkt, sym);
+    if (isStockMarket(mkt)) state.lastStockMarket = mkt;
     state.tickSize = tickSize;
 
     if (mkt !== prevMarket) {
       state.symbolFilter = 'all';
       el.symbolFilterTabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
-      el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === mkt));
-      el.symbolCountBadge.textContent = mkt === 'us' ? '全美股' : '全部';
+      syncMarketSwitcherUI();
+      el.symbolCountBadge.textContent = getMarketBadgeCountText(mkt, null);
       if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', mkt !== 'us');
       if (el.oiWrap) el.oiWrap.classList.toggle('hidden', mkt !== 'futures');
       state.catalogLoadedMarket = null;
       renderPinnedTabs();
+      syncRightLayout(false, { skipSimFetch: true, skipWatchlistRender: true });
     } else {
       syncActivePinnedTab();
     }
 
-    el.activeSymbolName.textContent = formatDisplaySymbol(sym);
+    el.activeSymbolName.textContent = formatDisplaySymbol(sym, mkt);
     updateToolControlStates();
     applySymbolProfileSettings(state.market, state.symbol);
     syncActiveWatchlistRow();
@@ -6736,7 +6885,7 @@
     state.catalogLoadedMarket = mkt;
     state.catalogLoadingMarket = null;
     if (mkt === state.market) {
-      el.symbolCountBadge.textContent = mkt === 'us' ? '全美股' : `${list.length} 对`;
+      el.symbolCountBadge.textContent = getMarketBadgeCountText(mkt, list);
       const cur = list.find((s) => s.symbol === state.symbol);
       if (cur && cur.tickSize) state.tickSize = cur.tickSize;
     }
@@ -6744,6 +6893,9 @@
       wlQuoteMap.set(`${mkt}:${s.symbol}`, {
         lastPrice: s.lastPrice,
         priceChangePct: s.priceChangePct,
+        highPrice: s.highPrice || 0,
+        lowPrice: s.lowPrice || 0,
+        quoteVolume: s.quoteVolume || 0,
         cnName: s.cnName || '',
         tickSize: s.tickSize || null,
       });
@@ -6751,7 +6903,7 @@
   }
 
   async function ensureSymbolCatalog(forceRefresh = false, targetMarket = state.modalMarket || state.market) {
-    const mkt = targetMarket === 'spot' || targetMarket === 'us' ? targetMarket : 'futures';
+    const mkt = normalizeMarket(targetMarket);
     const snap = !forceRefresh && typeof feed.getCachedCatalog === 'function' ? feed.getCachedCatalog(mkt) : null;
     const hasInstantSnap = Boolean(snap && snap.list && snap.list.length > 0);
 
@@ -6787,21 +6939,42 @@
     }
   }
 
-  function getActivePinnedTabs() {
-    return state.market === 'us' ? state.usPinnedTabs : state.pinnedTabs;
+  function getPinnedTabsForMarket(mkt = state.market) {
+    if (mkt === 'us') return state.usPinnedTabs;
+    if (mkt === 'hk') return state.hkPinnedTabs;
+    if (mkt === 'cn') return state.cnPinnedTabs;
+    return state.pinnedTabs;
   }
 
-  function setActivePinnedTabs(nextArr) {
-    if (state.market === 'us') state.usPinnedTabs = nextArr;
+  function setPinnedTabsForMarket(mkt, nextArr) {
+    if (mkt === 'us') state.usPinnedTabs = nextArr;
+    else if (mkt === 'hk') state.hkPinnedTabs = nextArr;
+    else if (mkt === 'cn') state.cnPinnedTabs = nextArr;
     else state.pinnedTabs = nextArr;
   }
 
-  function getTabDisplayLabel(sym) {
+  function getActivePinnedTabs() {
+    return getPinnedTabsForMarket(state.market);
+  }
+
+  function setActivePinnedTabs(nextArr) {
+    setPinnedTabsForMarket(state.market, nextArr);
+  }
+
+  function getTabDisplayLabel(sym, mkt = state.market) {
     if (sym === 'XAUUSDT') return '黄金 XAU';
     if (sym === 'XAGUSDT') return '白银 XAG';
     if (sym === '^IXIC') return '纳指';
     if (sym === '^GSPC') return '标普500';
     if (sym === '^DJI') return '道琼斯';
+    if (mkt === 'hk' || mkt === 'cn') {
+      const rawCn = getStockCnName(mkt, sym);
+      if (rawCn) {
+        const cn = rawCn.replace(/(华泰柏瑞|易方达|华夏|南方|广发|国泰|博时|嘉实)$/, '');
+        return cn.length > 8 ? cn.slice(0, 8) : cn;
+      }
+      return sym;
+    }
     return sym.endsWith('USDT') ? sym.slice(0, -4) : sym;
   }
 
@@ -6890,13 +7063,24 @@
   function renderSymbolList() {
     const query = el.symbolSearchInput.value.trim().toUpperCase();
     const mkt = state.modalMarket || state.market;
+    const isStk = isStockMarket(mkt);
+    const tradfiTab = el.symbolFilterTabs ? el.symbolFilterTabs.querySelector('[data-filter="tradfi"]') : null;
+    if (tradfiTab) tradfiTab.classList.toggle('hidden', isStk);
+
     if (state.catalogLoadingMarket === mkt && !state.symbolCatalog.length) {
-      el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${mkt === 'us' ? '正在加载热门美股 / ETF 行情...' : '正在加载币安全量交易对...'}</div>`;
+      const loadTxt = mkt === 'us'
+        ? '正在加载热门美股 / ETF 行情...'
+        : mkt === 'hk'
+          ? '正在加载热门港股 / 恒指行情...'
+          : mkt === 'cn'
+            ? '正在加载热门 A 股 / 指数行情...'
+            : '正在加载币安全量交易对...';
+      el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${loadTxt}</div>`;
       return;
     }
     let items = state.symbolCatalog.slice();
 
-    if (mkt === 'us' && query && state.usRemoteSearch.length) {
+    if (isStk && query && state.usRemoteSearch.length) {
       const seen = new Set(items.map((x) => x.symbol));
       state.usRemoteSearch.forEach((r) => {
         if (!seen.has(r.symbol)) {
@@ -6906,7 +7090,7 @@
       });
     }
 
-    if (state.symbolFilter === 'tradfi') {
+    if (state.symbolFilter === 'tradfi' && !isStk) {
       items = items.filter((s) => s.isTradFi);
     } else if (state.symbolFilter === 'gainers') {
       items.sort((a, b) => b.priceChangePct - a.priceChangePct);
@@ -6915,26 +7099,37 @@
     }
 
     if (query) {
+      const qDigits = query.replace(/^(SH|SZ|BJ|HK)/, '').replace(/\.(HK|SS|SZ|BJ)$/, '');
       items = items.filter(
         (s) =>
           s.symbol.includes(query) ||
           s.baseAsset.includes(query) ||
-          (s.cnName && s.cnName.toUpperCase().includes(query))
+          (qDigits && qDigits.length >= 2 && s.symbol.includes(qDigits)) ||
+          (s.cnName && s.cnName.toUpperCase().includes(query)) ||
+          (isStk && state.usRemoteSearch.some((r) => r.symbol === s.symbol))
       );
       items.sort((a, b) => {
-        const aExact = a.baseAsset === query || a.symbol === query ? 2 : a.baseAsset.startsWith(query) ? 1 : 0;
-        const bExact = b.baseAsset === query || b.symbol === query ? 2 : b.baseAsset.startsWith(query) ? 1 : 0;
+        const aExact = a.baseAsset === query || a.symbol === query || (qDigits && a.symbol.endsWith(qDigits)) ? 2 : a.baseAsset.startsWith(query) ? 1 : 0;
+        const bExact = b.baseAsset === query || b.symbol === query || (qDigits && b.symbol.endsWith(qDigits)) ? 2 : b.baseAsset.startsWith(query) ? 1 : 0;
         if (aExact !== bExact) return bExact - aExact;
         return (b.quoteVolume || 0) - (a.quoteVolume || 0);
       });
     }
 
     if (!items.length) {
-      el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${mkt === 'us' ? '正在全网搜索美股代码，请稍候或输入准确美股代码（如 NVDA / AAPL / SPY）...' : '未找到匹配的币安交易对'}</div>`;
+      const emptyMsg = mkt === 'us'
+        ? '正在全网搜索美股代码，请稍候或输入准确美股代码（如 NVDA / AAPL / SPY）...'
+        : mkt === 'hk'
+          ? '正在全网搜索港股（支持中文/拼音/代码，如 00700 / 腾讯 / 恒生科技）...'
+          : mkt === 'cn'
+            ? '正在全网搜索 A 股（支持中文/拼音/代码，如 600519 / 茅台 / 300750 / 沪深300）...'
+            : '未找到匹配的币安交易对';
+      el.symbolListContainer.innerHTML = `<div class="symbol-list-empty">${emptyMsg}</div>`;
       return;
     }
 
-    const activeTabs = mkt === 'us' ? state.usPinnedTabs : state.pinnedTabs;
+    const activeTabs = getPinnedTabsForMarket(mkt);
+    const curSym = getMarketCurrencySymbol(mkt);
     const fragment = document.createDocumentFragment();
     const slice = items.slice(0, 150);
     for (const s of slice) {
@@ -6945,14 +7140,10 @@
       const chgClass = s.priceChangePct >= 0 ? 'up' : 'down';
       const priceStr = !s.lastPrice
         ? '--'
-        : s.lastPrice >= 100
-          ? s.lastPrice.toFixed(2)
-          : s.lastPrice >= 1
-            ? s.lastPrice.toFixed(4)
-            : s.lastPrice.toFixed(6);
-      const subQuote = mkt === 'us' ? (s.cnName || 'USD') : '/USDT';
+        : formatWlPrice(s.lastPrice, mkt);
+      const subQuote = isStk ? (s.cnName || s.quoteAsset || '') : '/USDT';
       const chgTxt = s.lastPrice ? `${s.priceChangePct >= 0 ? '+' : ''}${s.priceChangePct.toFixed(2)}%` : '--';
-      const volTxt = s.quoteVolume ? `$${fmtCompact(s.quoteVolume)}` : (s.category || 'US');
+      const volTxt = s.quoteVolume ? `${curSym}${fmtCompact(s.quoteVolume)}` : (s.category || getMarketDisplayLabel(mkt));
 
       row.innerHTML = `
         <div class="sym-name-cell">
@@ -6969,7 +7160,18 @@
       row.addEventListener('pointerenter', () => {
         feed.prefetchChart(mkt, s.symbol, state.interval, state.usPrePost);
       });
-    row.addEventListener('click', (e) => {
+      row.addEventListener('click', (e) => {
+        if (s.cnName) {
+          const prevQ = wlQuoteMap.get(`${mkt}:${s.symbol}`) || {};
+          wlQuoteMap.set(`${mkt}:${s.symbol}`, {
+            ...prevQ,
+            lastPrice: s.lastPrice || prevQ.lastPrice || 0,
+            priceChangePct: Number.isFinite(s.priceChangePct) ? s.priceChangePct : (prevQ.priceChangePct || 0),
+            quoteVolume: s.quoteVolume || prevQ.quoteVolume || 0,
+            cnName: s.cnName,
+            tickSize: s.tickSize || prevQ.tickSize || null,
+          });
+        }
         const favBtn = e.target.closest('.fav-wl-btn');
         if (favBtn) {
           e.stopPropagation();
@@ -6981,14 +7183,13 @@
         if (pinBtn) {
           e.stopPropagation();
           const sym = pinBtn.dataset.pin;
-          const arr = mkt === 'us' ? state.usPinnedTabs : state.pinnedTabs;
+          const arr = getPinnedTabsForMarket(mkt);
           if (arr.includes(sym)) {
             if (arr.length <= 1) {
               showToast('至少保留 1 个快捷标签', true);
             } else {
               const nextArr = arr.filter((x) => x !== sym);
-              if (mkt === 'us') state.usPinnedTabs = nextArr;
-              else state.pinnedTabs = nextArr;
+              setPinnedTabsForMarket(mkt, nextArr);
               persistPrefs();
               renderPinnedTabs();
             }
@@ -6996,7 +7197,7 @@
             arr.push(sym);
             persistPrefs();
             renderPinnedTabs();
-            showToast(`已将 ${getTabDisplayLabel(sym)} 添加到下方标签栏`);
+            showToast(`已将 ${getTabDisplayLabel(sym, mkt)} 添加到下方标签栏`);
           }
           renderSymbolList();
           return;
@@ -7007,12 +7208,12 @@
           addToWatchlist(mkt, s.symbol);
         }
         if (state.symbolModalAddMode) {
-          const arr = mkt === 'us' ? state.usPinnedTabs : state.pinnedTabs;
+          const arr = getPinnedTabsForMarket(mkt);
           if (!arr.includes(s.symbol)) {
             arr.push(s.symbol);
             persistPrefs();
             renderPinnedTabs();
-            showToast(`已添加 ${getTabDisplayLabel(s.symbol)} 到下方快捷标签`);
+            showToast(`已添加 ${getTabDisplayLabel(s.symbol, mkt)} 到下方快捷标签`);
           }
         }
         if (mkt !== state.market) {
@@ -7031,22 +7232,31 @@
 
   function updateSymbolModalPlaceholder() {
     const mkt = state.modalMarket || state.market;
+    const mktLabel = getMarketDisplayLabel(mkt);
     if (state.symbolModalPushMode) {
-      el.symbolSearchInput.placeholder = mkt === 'us'
-        ? '搜索美股/ETF 加入 Telegram 推送列表...'
-        : `搜索币安${getMarketDisplayLabel(mkt)}交易对加入 Telegram 推送列表...`;
+      el.symbolSearchInput.placeholder = isStockMarket(mkt)
+        ? `搜索${mktLabel}（代码/中文名）加入 Telegram 推送列表...`
+        : `搜索币安${mktLabel}交易对加入 Telegram 推送列表...`;
     } else if (state.symbolModalWatchlistMode) {
-      el.symbolSearchInput.placeholder = mkt === 'us'
-        ? '搜索美股/ETF 加入自选（点 ★ 批量收藏，或点击直接切换）...'
-        : `搜索币安${getMarketDisplayLabel(mkt)}交易对加入自选（点 ★ 批量收藏）...`;
+      el.symbolSearchInput.placeholder = isStockMarket(mkt)
+        ? `搜索${mktLabel}（代码/中文名）加入自选（点 ★ 批量收藏，或点击切换）...`
+        : `搜索币安${mktLabel}交易对加入自选（点 ★ 批量收藏）...`;
     } else if (state.symbolModalAddMode) {
-      el.symbolSearchInput.placeholder = mkt === 'us'
-        ? '搜索任意美股/ETF 添加到下方标签（如 NVDA / AAPL / 英伟达 / SPY）...'
-        : '搜索并点击交易对，直接添加到下方快捷标签栏...';
+      el.symbolSearchInput.placeholder = mkt === 'hk'
+        ? '搜索任意港股添加到下方标签（如 00700 / 腾讯 / 09988 / 恒生科技）...'
+        : mkt === 'cn'
+          ? '搜索任意 A 股/ETF 添加到下方标签（如 600519 / 茅台 / 300750 / 沪深300）...'
+          : mkt === 'us'
+            ? '搜索任意美股/ETF 添加到下方标签（如 NVDA / AAPL / 英伟达 / SPY）...'
+            : '搜索并点击交易对，直接添加到下方快捷标签栏...';
     } else {
-      el.symbolSearchInput.placeholder = mkt === 'us'
-        ? '搜索全部美股/ETF/指数，如 NVDA / AAPL / TSLA / SPY / 英伟达...'
-        : `搜索全部币安${getMarketDisplayLabel(mkt)}交易对，如 BTC / XAU / ETH / SOL / PEPE...`;
+      el.symbolSearchInput.placeholder = mkt === 'hk'
+        ? '搜索全部港股/ETF/指数，如 00700 / 腾讯 / 09988 / 阿里 / 恒生科技...'
+        : mkt === 'cn'
+          ? '搜索全部 A 股/ETF/指数，如 600519 / 茅台 / 300750 / 宁德 / 沪深300...'
+          : mkt === 'us'
+            ? '搜索全部美股/ETF/指数，如 NVDA / AAPL / TSLA / SPY / 英伟达...'
+            : `搜索全部币安${mktLabel}交易对，如 BTC / XAU / ETH / SOL / PEPE...`;
     }
   }
 
@@ -7054,7 +7264,7 @@
     state.symbolModalAddMode = Boolean(addToTab);
     state.symbolModalWatchlistMode = Boolean(forWatchlist);
     state.symbolModalPushMode = Boolean(forPush);
-    state.modalMarket = presetMarket && ['futures', 'spot', 'us'].includes(presetMarket) ? presetMarket : state.market;
+    state.modalMarket = presetMarket && VALID_MARKETS.has(presetMarket) ? presetMarket : state.market;
     state.usRemoteSearch = [];
     if (el.modalMarketGroup) {
       el.modalMarketGroup.querySelectorAll('button').forEach((b) => {
@@ -7075,8 +7285,16 @@
     el.symbolModalBackdrop.classList.add('hidden');
   }
 
-  function formatDisplaySymbol(sym) {
-    if (state.market === 'us') return sym;
+  function formatDisplaySymbol(sym, mkt = state.market) {
+    if (mkt === 'us') return sym;
+    if (mkt === 'hk' || mkt === 'cn') {
+      const rawCn = getStockCnName(mkt, sym);
+      if (rawCn) {
+        const cn = rawCn.replace(/(华泰柏瑞|易方达|华夏|南方|广发|国泰|博时|嘉实)$/, '');
+        return cn.length > 7 ? cn.slice(0, 7) : cn;
+      }
+      return sym;
+    }
     return sym.endsWith('USDT') ? `${sym.slice(0, -4)}/USDT` : sym;
   }
 
@@ -7085,10 +7303,9 @@
       saveCurrentSymbolProfile(false);
     }
     state.symbol = symbol;
-    if (state.market === 'us') state.lastUsSymbol = symbol;
-    else state.lastCryptoSymbol = symbol;
+    rememberLastSymbol(state.market, symbol);
     state.tickSize = tickSize;
-    el.activeSymbolName.textContent = formatDisplaySymbol(symbol);
+    el.activeSymbolName.textContent = formatDisplaySymbol(symbol, state.market);
     applySymbolProfileSettings(state.market, state.symbol);
     syncActivePinnedTab();
     syncActiveWatchlistRow();
@@ -7157,7 +7374,8 @@
     updateToolControlStates();
 
     // Sync active buttons from saved prefs
-    el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === state.market));
+    syncMarketSwitcherUI();
+    el.symbolCountBadge.textContent = getMarketBadgeCountText(state.market, state.catalogLoadedMarket === state.market ? state.symbolCatalog : null);
     renderPinnedTabs();
     renderWatchlistPanel();
     el.calcModeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.mode === state.calcMode));
@@ -7731,7 +7949,7 @@
         chip.title = '已开启风控框仓位推送 (+2R / +3R / 止盈止损)';
       }
       const markHtml = hasPosPush ? '<span class="tg-chip-pos-mark" aria-label="仓位推送">⚡</span>' : '';
-      chip.innerHTML = `${markHtml}${getTabDisplayLabel(item.symbol)} <em>${getMarketDisplayLabel(item.market)}</em><button type="button" title="移出推送列表">×</button>`;
+      chip.innerHTML = `${markHtml}${getTabDisplayLabel(item.symbol, item.market)} <em>${getMarketDisplayLabel(item.market)}</em><button type="button" title="移出推送列表">×</button>`;
       chip.querySelector('button').addEventListener('click', () => {
         removeFromPushList(item.market, item.symbol);
       });
@@ -8307,6 +8525,8 @@
           const p = parsed.prefs;
           if (Array.isArray(p.pinnedTabs) && p.pinnedTabs.length) state.pinnedTabs = p.pinnedTabs;
           if (Array.isArray(p.usPinnedTabs) && p.usPinnedTabs.length) state.usPinnedTabs = p.usPinnedTabs;
+          if (Array.isArray(p.hkPinnedTabs) && p.hkPinnedTabs.length) state.hkPinnedTabs = p.hkPinnedTabs;
+          if (Array.isArray(p.cnPinnedTabs) && p.cnPinnedTabs.length) state.cnPinnedTabs = p.cnPinnedTabs;
           if (Array.isArray(p.watchlist)) {
             state.watchlist = normalizeWatchlistItems(p.watchlist);
             state.watchlistUpdatedAt = Date.now();
@@ -8315,7 +8535,7 @@
             state.pushList = normalizeWatchlistItems(p.pushList);
             state.pushListUpdatedAt = Date.now();
           }
-          if (['all', 'futures', 'spot', 'us', 'push'].includes(p.watchlistFilter)) {
+          if (['all', 'futures', 'spot', 'us', 'hk', 'cn'].includes(p.watchlistFilter)) {
             state.watchlistFilter = p.watchlistFilter;
           }
           if (p.chartTheme === 'light' || p.chartTheme === 'dark') {
@@ -8740,31 +8960,44 @@
     });
   }
 
-  bindSegGroup(el.marketTypeGroup, 'market', (val) => {
+  function selectTopbarMarket(nextMarket) {
+    const val = normalizeMarket(nextMarket);
+    if (val === state.market) {
+      syncMarketSwitcherUI();
+      return;
+    }
     const prevMarket = state.market;
     saveCurrentSymbolProfile(false);
+    rememberLastSymbol(prevMarket, state.symbol);
     state.market = val;
-    if (val === 'us' && prevMarket !== 'us') {
-      state.lastCryptoSymbol = state.symbol;
-      state.symbol = state.lastUsSymbol || 'NVDA';
-    } else if (val !== 'us' && prevMarket === 'us') {
-      state.lastUsSymbol = state.symbol;
-      state.symbol = state.lastCryptoSymbol || 'BTCUSDT';
+    if (isStockMarket(val)) state.lastStockMarket = val;
+    if (isStockMarket(val) || isStockMarket(prevMarket)) {
+      state.symbol = getLastSymbolForMarket(val);
     }
     state.symbolFilter = 'all';
     el.symbolFilterTabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
-    el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol);
+    syncMarketSwitcherUI();
+    el.activeSymbolName.textContent = formatDisplaySymbol(state.symbol, state.market);
     updateToolControlStates();
-    el.symbolCountBadge.textContent = state.market === 'us' ? '全美股' : '全部';
+    el.symbolCountBadge.textContent = getMarketBadgeCountText(state.market, null);
     if (el.usPrePostWrap) el.usPrePostWrap.classList.toggle('hidden', state.market !== 'us');
     if (el.oiWrap) el.oiWrap.classList.toggle('hidden', state.market !== 'futures');
     applySymbolProfileSettings(state.market, state.symbol);
     renderPinnedTabs();
+    syncRightLayout(false, { skipSimFetch: true, skipWatchlistRender: true });
     renderWatchlistPanel();
     state.catalogLoadedMarket = null;
     persistPrefs(false);
     loadMarket();
-  });
+  }
+
+  if (el.marketTypeGroup) {
+    el.marketTypeGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-market]');
+      if (!btn || btn.disabled) return;
+      selectTopbarMarket(btn.dataset.market);
+    });
+  }
 
   bindSegGroup(el.intervalGroup, 'interval', (val) => {
     saveCurrentSymbolProfile(false);
@@ -8857,7 +9090,7 @@
       saveCurrentSymbolProfile(false);
       switchedMarket = true;
       state.market = 'futures';
-      el.marketTypeGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.market === 'futures'));
+      syncMarketSwitcherUI();
       if (el.usPrePostWrap) el.usPrePostWrap.classList.add('hidden');
       if (el.oiWrap) el.oiWrap.classList.remove('hidden');
       state.catalogLoadedMarket = null;
@@ -9024,9 +9257,9 @@
 
   if (el.wlAddBtn) {
     el.wlAddBtn.addEventListener('click', () => {
-      const isPush = state.watchlistFilter === 'push';
-      const preset = (state.watchlistFilter === 'all' || isPush) ? state.market : state.watchlistFilter;
-      openSymbolModal(false, true, preset, isPush);
+      const f = state.watchlistFilter;
+      const preset = (f === 'all' || f === 'resonance') ? state.market : f;
+      openSymbolModal(false, true, preset, false);
     });
   }
 
@@ -9189,26 +9422,27 @@
   el.symbolModalBackdrop.addEventListener('click', (e) => {
     if (e.target === el.symbolModalBackdrop) closeSymbolModal();
   });
-  let usSearchTimer = null;
+  let stockSearchTimer = null;
   el.symbolSearchInput.addEventListener('input', () => {
     renderSymbolList();
-    if ((state.modalMarket || state.market) === 'us') {
+    const curModalMkt = state.modalMarket || state.market;
+    if (isStockMarket(curModalMkt)) {
       const q = el.symbolSearchInput.value.trim();
-      clearTimeout(usSearchTimer);
+      clearTimeout(stockSearchTimer);
       if (!q) {
         state.usRemoteSearch = [];
         renderSymbolList();
         return;
       }
-      usSearchTimer = setTimeout(async () => {
+      stockSearchTimer = setTimeout(async () => {
         try {
-          const found = await feed.searchUsSymbols(q);
-          if ((state.modalMarket || state.market) === 'us' && el.symbolSearchInput.value.trim() === q) {
+          const found = await feed.searchStockSymbols(curModalMkt, q);
+          if ((state.modalMarket || state.market) === curModalMkt && el.symbolSearchInput.value.trim() === q) {
             state.usRemoteSearch = found;
             renderSymbolList();
           }
         } catch (_) {}
-      }, 280);
+      }, 240);
     }
   });
   el.symbolFilterTabs.addEventListener('click', (e) => {
@@ -10796,7 +11030,8 @@
   // =========================================================================
   // MTF Recursive Full-Candle Probability Simulator (Core Math in sim-math.js)
   // =========================================================================
-  function isSimSupportedInterval(interval) {
+  function isSimSupportedInterval(interval, market = state.market) {
+    if (!isSimSupportedMarket(market)) return false;
     const iv = interval || state.interval;
     return window.RiskSimMath ? window.RiskSimMath.isSimSupportedInterval(iv) : (iv === '15m' || iv === '1h' || iv === '4h');
   }
@@ -11761,7 +11996,7 @@
   setInterval(() => {
     if (document.hidden) return;
     updateLiveClock();
-    if (state.isLive && state.candles.length && state.market !== 'us') {
+    if (state.isLive && state.candles.length && !isStockMarket(state.market)) {
       const now = Date.now();
       if (now - lastLiveCanvasTs >= 900) {
         lastLiveCanvasTs = now;
@@ -11827,12 +12062,12 @@
     const primary = state.market || 'futures';
     feed.fetchAllSymbols(primary, false).then((list) => {
       if (list && list.length && primary === state.market && el.symbolCountBadge) {
-        el.symbolCountBadge.textContent = primary === 'us' ? '全美股' : `${list.length} 对`;
+        el.symbolCountBadge.textContent = getMarketBadgeCountText(primary, list);
       }
     }).catch(() => {});
   }, 1200);
   setTimeout(() => {
-    const others = ['futures', 'spot', 'us'].filter((m) => m !== (state.market || 'futures'));
+    const others = ['futures', 'spot', 'us', 'hk', 'cn'].filter((m) => m !== (state.market || 'futures'));
     others.forEach((m) => {
       if (!feed.getCachedCatalog(m)) {
         feed.fetchAllSymbols(m, false).catch(() => {});
